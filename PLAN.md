@@ -964,3 +964,50 @@ nValid=8 · nMissing=0 · nDropped=0 · dataset 回显正常
 | 节省 | ≈58% |
 
 新增水文包后，若运行环境从 211 MB 显著增长，应先回答"多出来的每个包是否真的是运行必需"，再决定是否接受。
+
+### P3-c / P3-d / P4：产物库 + 画图 + 体检 + 换算（2026-11-29 完成）
+
+**交付**：`artifacts/{keys,layout,store,mirror,prune}` 全部实现 · `hydro_plot`（8 种图）· `hydro_inspect` · `hydro_convert`。
+规格 `specs/03|06|08|09` 全部 implemented。测试从 324 条 → **593 条全绿**（JS）+ Python 179 条。
+
+**真机联调（`scripts/smoke-p4.mjs`，真实装配 + 真实 venv + 真实产物库）**
+
+```
+注册工具   hydro_workspace, hydro_diagnose, hydro_inspect, hydro_plot, hydro_convert
+inspect    rows 365 / interval 1d / date:time flow:number
+diagnose   NSE 0.9638 · KGE 0.9179 · RMSE 1.347
+plot       1350x675 / 100109B → artifacts/smoke-p4/smoke-001/plot/timeseries-<key8>/
+镜像       .dsh-hydrosystem/plot/smoke-p4/smoke-001/timeseries-<key8>.png
+复用       同参数二次调用：artifactId 相同、reused=true、不起 Python
+convert    mm/d → m^3/s，factor 11.574，365 样本，产物落库
+workspace  list 返回 2 条真实产物
+```
+
+8 种图各自的真机尺寸/字节与镜像证据见交付报告；生产 venv（`~/.dsh`，211MB）复验 `mm↔in` 换算（25.4 / 0.03937）与绘图均通过。
+
+**审阅与边界破坏（两位独立角色，互不共享上下文）**
+
+- 审阅者：给出 3 阻塞 + 11 重要 + 15 次要，并用**变异测试**证明 6 处"改坏实现测试仍绿"（`dpi` 未进 key、facet 阈值边界、复用判定只比前缀、`unit` 未进指纹、`.gitignore` 覆盖守卫、列类型降级）。
+- 边界破坏者：新增 49 条真实场景用例（并发同 key、载荷半删、meta 手改、EXDEV、只读目录、已删工作区、10 万列、`mm→mm`、宽表 stdout、两会话交替…），其中 **10 条直接写成失败用例**复现缺陷。
+
+**合计修复 21 个缺陷，全部有测试守护**（摘要）
+
+| 级别 | 缺陷 | 后果 |
+|---|---|---|
+| 阻塞 | 三个新工具在真实接线下一调用就 `INTERNAL`（解释器路径写在两份引用里） | 工具全废 |
+| 阻塞 | convert 复用命中时返回**旧列**的数据（`inputs` 指纹缺 `column`） | 用旧数据冒充新结果 |
+| 阻塞 | 绝对深度同族换算（`mm→mm`、`in→mm`）必然失败 | 文档说支持、实际必炸 |
+| 阻塞 | **`ctx.logger` 方法被解构，`this` 丢失** → 激活时报 `this is not a function` | 插件无法激活 |
+| 阻塞 | 参数 schema 在 `oneOf` 变体内写 `required` → DSH 拒收**整个包** | 5 个工具一起消失 |
+| 重要 | key8 撞车时返回别人的产物；空载荷被当命中；EXDEV 回退必失败；半成品槽位永久卡死 | 产物错配/不可用 |
+| 重要 | `legend`/`series.label`/`basinId` 未进 key；`dpi` 边界未测 | 改了图面却复用旧图 |
+| 重要 | 复用命中不镜像；镜像可逃出工作区、可复活已删目录、跨流域段写成 `basins[0]` | 用户看不到图 / 污染文件系统 |
+| 重要 | `keepPerKey` 跨数据集删产物；`separate` 把 dataset 拆散 | 删错数据 / 产物组织混乱 |
+| 重要 | plot 静默丢数据（scatter 奇数条、heatmap 截断、rainfall 借用降水时间轴） | 图表错误且无信号 |
+| 重要 | 体检脏 token 让整列失去数值语义；宽表 stdout 被截断成 INTERNAL | 坏数据隐身 |
+| 次要 | 镜像/磁盘错误误判为上游故障、`retention` 负数退化为 30 天删除、重复列名静默取第一列、无扩展名报错文案等 | 误导排查 |
+
+**由此新增的两条工程约束**
+
+1. **DSH 参数 DSL 静态体检**（`test/tool-schema-dsl.test.mjs`）：禁止 `oneOf` 变体内出现 `required`、禁止 `required` 写成数组。这类错误会让 `defineTool` **整体拒收**，单测完全看不出来。
+2. **依赖 `this` 的回调必须绑定**（`test/unit/node-io.test.mjs`）：`ctx.logger` 是 cordis 服务，解构方法会丢 `this`；且它发生在装配失败的 `catch` 里，会把真正的错误掩盖成 `this is not a function`。

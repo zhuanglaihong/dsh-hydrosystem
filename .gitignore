@@ -20,3 +20,9 @@ coverage/
 
 # 健壮性测试临时目录
 test/robustness/.tmp/
+
+# Python 测试字节码缓存
+.pycache-tmp/
+
+# 联调临时目录
+.smoke-p4/

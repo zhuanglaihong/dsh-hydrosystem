@@ -147,7 +147,10 @@ const NETWORK_MARKERS = ['could not find a version', 'connection', 'temporary fa
  * 能同时覆盖「包缺失」与「dlopen 签名不匹配」两类失败。
  */
 const IMPORT_CHECK_MODULE = 'hydroutils'
-const IMPORT_CHECK_TIMEOUT_MS = 10_000
+// 首次 `import hydroutils` 会连带 import matplotlib，可能触发**字体缓存构建**
+// （实测冷启动可达十几秒）。10s 会把正常环境误判为失败并触发无谓重建，
+// 因此放宽到 60s：校验只在激活后与 ensure 时各跑一次，放宽不会拖慢工具调用。
+const IMPORT_CHECK_TIMEOUT_MS = 60_000
 
 /**
  * 可选能力（specs/04 §3.4）。

@@ -84,10 +84,10 @@ Python 运行脚本时会把**脚本所在目录**插入 `sys.path[0]`。因此 
 | [04-env-provision](04-env-provision.md) | `env/*` | P2 | implemented（真机验证） |
 | [05-tool-workspace](05-tool-workspace.md) | `tools/workspace` | P2 | implemented |
 | [07-tool-diagnose](07-tool-diagnose.md) | `tools/diagnose` | P3-a | implemented（真机验证） |
-| 03-artifact-store | `artifacts/*` | P3-b | 待写 |
-| 06-tool-inspect | `tools/inspect` | P3 | 待写 |
-| 08-tool-plot | `tools/plot` | P3 | 待写 |
-| 09-tool-convert | `tools/convert` | P4 | 待写 |
+| [03-artifact-store](03-artifact-store.md) | `artifacts/*` | P3-c | implemented（真机验证） |
+| [08-tool-plot](08-tool-plot.md) | `tools/plot` | P3-d | implemented（8 种图真机验证） |
+| [06-tool-inspect](06-tool-inspect.md) | `tools/inspect` | P4 | implemented（真机验证） |
+| [09-tool-convert](09-tool-convert.md) | `tools/convert` | P4 | implemented（真机验证） |
 | 10-datasets-registry | `datasets/registry` | P8 | 待写 |
 
 ## 豁免

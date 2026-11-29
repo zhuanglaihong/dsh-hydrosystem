@@ -22,7 +22,11 @@ import { ERROR_CODES, HydroToolError } from '../../bridge/errors.js'
 import { invokePython } from '../../bridge/invoke.js'
 import { readRuntimeState } from '../../env/runtime-state.js'
 import { ensureEnvironment, readProvisioning, startAutoProvision } from '../../env/provision.js'
+import { createArtifactStore } from '../../artifacts/store.js'
+import { registerConvertTool } from './tools/convert.js'
 import { registerDiagnoseTool } from './tools/diagnose.js'
+import { registerInspectTool } from './tools/inspect.js'
+import { registerPlotTool } from './tools/plot.js'
 import { registerWorkspaceTool } from './tools/workspace.js'
 
 /**
@@ -47,22 +51,63 @@ export function registerHydroutils(ctx, deps) {
   const { config, io } = deps
   const isToolEnabled = deps.isToolEnabled ?? (() => true)
 
-  // diagnose 的解释器路径只能在调用时确定：venv 可能在插件注册之后才 ensure 出来。
-  // 环境适配器每次 status() 都会把解析到的解释器写回这里，工具层经 paths.python 读取。
-  const diagnoseRuntime = { python: '' }
+  // 解释器路径只能在调用时确定：venv 可能在插件注册之后才 ensure 出来。
+  // **所有工具共用同一份 runtime**——历史上 diagnose 与其它工具各持一份引用，
+  // 导致 env.status() 只回填了 diagnose 的那份，新工具读到空路径而报"未接线"。
+  const toolRuntime = { python: '' }
   const env = createEnvAdapter({
     config,
     io,
     onInterpreter(python) {
-      diagnoseRuntime.python = python
+      toolRuntime.python = python
     },
+  })
+
+  // 会话工作目录与解释器都必须在**调用时**解析（插件进程内只注册一次）：
+  //  - workspaceRef：任何工具解析出会话目录后写回，产物层镜像据此确定目标
+  //  - toolRuntime.python：env.status() 解析出解释器后写回（venv 可能晚于注册才就绪）
+  // 固定 Python 侧缓存目录（specs/04 §3.2）：
+  //  - MPLCONFIGDIR：matplotlib 字体缓存。不注入时每个子进程都重建（数十秒）且无法写 ~/.matplotlib
+  //  - PYTHONPYCACHEPREFIX：字节码缓存，避免散落到 site-packages 里把瘦身成果又涨回去
+  const pythonEnv = {
+    MPLCONFIGDIR: join(config.cacheRoot, 'matplotlib'),
+    PYTHONPYCACHEPREFIX: join(config.cacheRoot, 'pycache'),
+  }
+
+  const workspaceRef = { value: null }
+  const workingDirectory = createWorkingDirectoryView(ctx, workspaceRef)
+  const artifacts = createArtifactStore({
+    config,
+    io,
+    getWorkspaceRoot: () => workspaceRef.value,
   })
 
   const adapters = {
     config,
     env,
-    artifacts: createArtifactAdapter(),
+    artifacts,
     datasets: createDatasetAdapter(),
+  }
+
+  /**
+   * 为单个工具构造 deps：绑定该工具的 Python 脚本与共享的调用器。
+   * @param {string} scriptRelative - 相对本文件的脚本路径。
+   */
+  const toolDeps = (scriptRelative) => {
+    const script = fileURLToPath(new URL(scriptRelative, import.meta.url))
+    return {
+      config,
+      env,
+      workingDirectory,
+      artifacts,
+      paths: {
+        get python() {
+          return toolRuntime.python
+        },
+        script,
+      },
+      invokePython: makeInvoker({ config, io, runtime: toolRuntime, script }),
+    }
   }
 
   /** @type {Array<() => void>} */
@@ -76,9 +121,22 @@ export function registerHydroutils(ctx, deps) {
       config,
       io,
       env,
-      runtime: diagnoseRuntime,
-      workingDirectory: createWorkingDirectoryView(ctx),
+      runtime: toolRuntime,
+      // 必须复用同一个视图实例：它负责把解析到的会话目录写回 workspaceRef，
+      // 产物层镜像依赖该值。另建一个不传 ref 的实例会直接抛 TypeError。
+      workingDirectory,
     })))
+  }
+
+  // P3-d / P4：数据体检、画图、单位换算
+  if (isToolEnabled('hydro_inspect')) {
+    disposers.push(registerInspectTool(ctx, toolDeps('./python/inspect_data.py')))
+  }
+  if (isToolEnabled('hydro_plot')) {
+    disposers.push(registerPlotTool(ctx, toolDeps('./python/plot.py')))
+  }
+  if (isToolEnabled('hydro_convert')) {
+    disposers.push(registerConvertTool(ctx, toolDeps('./python/convert.py')))
   }
 
   // specs/04 §3.5 A1：激活即在后台准备环境。
@@ -102,7 +160,7 @@ export function registerHydroutils(ctx, deps) {
  * @param {any} ctx - cordis Context。
  * @returns {{ ensure: (agent: unknown, signal?: unknown) => Promise<string|undefined> }}
  */
-function createWorkingDirectoryView(ctx) {
+function createWorkingDirectoryView(ctx, workspaceRef) {
   return {
     /**
      * @param {unknown} agent - 本次调用所属 Agent。
@@ -113,8 +171,53 @@ function createWorkingDirectoryView(ctx) {
       const service = typeof ctx?.get === 'function' ? ctx.get('workingDirectory') : undefined
       if (!service || typeof service.ensure !== 'function') return undefined
       const directory = await service.ensure(agent, signal)
-      return typeof directory === 'string' && directory !== '' ? directory : undefined
+      const resolved = typeof directory === 'string' && directory !== '' ? directory : undefined
+      // 产物层镜像需要"本次调用"的会话目录，因此在这里顺手记录。
+      workspaceRef.value = resolved ?? null
+      return resolved
     },
+  }
+}
+
+/**
+ * 构造收窄的 `invokePython`：每次调用前重新解析解释器，并**转发 artifactDir**。
+ *
+ * `artifactDir` 是信封协议要求字段：
+ *   - 画图/换算会传自己的 staging 目录（产物必须落在那里才能被 commit）
+ *   - 不落产物的工具（诊断/体检）缺省落到 stateRoot/tmp/<operation>，Python 侧不写文件
+ *
+ * @param {{config: any, io: any, runtime: {python: string}, script: string}} input
+ * @returns {(options: {operation: string, params: Record<string, unknown>, artifactDir?: string}) => Promise<any>}
+ */
+function makeInvoker({ config, io, runtime, script }) {
+  return async function invokePythonForTool(options) {
+    const state = await readRuntimeState(config.stateRoot, io)
+    const resolved = typeof state?.venv?.python === 'string' ? state.venv.python : ''
+    const python = resolved !== '' ? resolved : runtime.python
+    if (python === '') {
+      throw new HydroToolError(
+        ERROR_CODES.ENV_NOT_READY,
+        'Python 环境尚未就绪：找不到 venv 解释器（本工具不会自行安装环境）。',
+        {
+          details: {
+            hints: ['调用 hydro_workspace({action:\'ensure\'}) 准备 Python 环境（约 3–8 分钟，需网络）。'],
+            hint: '先 ensure 再重试。',
+          },
+        },
+      )
+    }
+    runtime.python = python
+    const artifactDir = typeof options.artifactDir === 'string' && options.artifactDir !== ''
+      ? options.artifactDir
+      : join(config.stateRoot, 'tmp', options.operation ?? 'tool')
+    return invokePython({
+      python,
+      script,
+      operation: options.operation,
+      params: options.params,
+      artifactDir,
+      io,
+    })
   }
 }
 

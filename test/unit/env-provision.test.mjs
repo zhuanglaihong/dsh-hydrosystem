@@ -1058,7 +1058,9 @@ describe('TC-04-21 快速路径必须实测 import hydroutils', () => {
     const checks = importCheckRuns(io)
     assert.equal(checks.length, 1, '快速路径必须实测一次 import，且每 ensure 至多一次')
     assert.deepEqual(checks[0].argv, [VENV_PYTHON, '-c', 'import hydroutils'], '必须在 venv 解释器上实测 import')
-    assert.equal(checks[0].timeoutMs, 10_000, '轻量验证必须有 10s 超时')
+    // 60s 而非 10s：首次 import 会连带 import matplotlib 并可能构建字体缓存，
+    // 实测冷启动可达十几秒；10s 会把正常环境误判为失败并触发无谓的整包重建。
+    assert.equal(checks[0].timeoutMs, 60_000, '轻量验证必须有 60s 超时')
     assert.deepEqual(pipRuns(io), [], '验证通过时不得调用 pip')
     assert.equal(io.runs.length, 1, '复用路径不应再起 -V 等其它子进程')
     assert.deepEqual(io.ops, [], '复用路径不得有任何写入')
@@ -1966,11 +1968,11 @@ describe('TC-04-30/31 激活后的后台真实校验（A2b）', () => {
     const handle = startAutoProvision({ config: makeConfig(), io })
     const outcome = await handle.promise
 
-    // A2b：真实校验跑在 venv 解释器上，且带 10s 超时
+    // A2b：真实校验跑在 venv 解释器上，且带 60s 超时（字体缓存冷启动可能十几秒）
     const checks = importCheckRuns(io)
     assert.ok(checks.length >= 1, '必须做一次真实 import 校验')
     assert.deepEqual(checks[0].argv, [VENV_PYTHON, '-c', 'import hydroutils'])
-    assert.equal(checks[0].timeoutMs, 10_000)
+    assert.equal(checks[0].timeoutMs, 60_000)
 
     // 状态被标记失效：从写入历史取证（随后的重建会用新状态覆盖同名文件）。
     // 失效记录是直接写 runtime.json；正常状态走 runtime.json.tmp + rename。

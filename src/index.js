@@ -12,6 +12,8 @@
  */
 
 
+import { join } from 'node:path'
+
 import { normalizeConfig } from './config.normalize.js'
 import { createNodeIo } from './bridge/node-io.js'
 import { startAutoProvision } from './env/provision.js'
@@ -59,7 +61,15 @@ export function apply(ctx, config) {
   const resolved = normalizeConfig(config)
 
   ctx.effect(() => {
-    const io = createNodeIo({ logger: pickLogger(ctx) })
+    // 固定 Python 缓存目录：见 packages/hydroutils/index.js 的同名说明。
+    // 这里创建一次（后台准备也可能在目录不存在时先跑起来）。
+    const pythonEnv = {
+      MPLCONFIGDIR: join(resolved.cacheRoot, 'matplotlib'),
+      PYTHONPYCACHEPREFIX: join(resolved.cacheRoot, 'pycache'),
+    }
+    const io = createNodeIo({ logger: pickLogger(ctx), extraEnv: pythonEnv })
+    void io.fs.mkdir(pythonEnv.MPLCONFIGDIR).catch(() => {})
+    void io.fs.mkdir(pythonEnv.PYTHONPYCACHEPREFIX).catch(() => {})
     // bridge/node-io.js 与其它包共用，保持最小面；因此在装配层补这一项。
     const isToolEnabled = (toolName) =>
       resolved.enabledTools.length === 0 || resolved.enabledTools.includes(toolName)

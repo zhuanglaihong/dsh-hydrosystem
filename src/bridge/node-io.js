@@ -10,12 +10,20 @@
  */
 
 import { spawn } from 'node:child_process'
-import { mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile, mkdir } from 'node:fs/promises'
+import { copyFile, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-/** 单次子进程输出的内存上限（字节），超出后停止累积，防止 OOM。 */
-const MAX_CAPTURE_BYTES = 8 * 1024 * 1024
+/**
+ * 单次子进程输出的内存上限（字节）。
+ *
+ * 64 MiB 而不是 8 MiB：合法信封可以很大——10 万列的 `hydro_inspect` 体检结果就有
+ * 19 MB（specs/06 §2.2 没有列数上限）。旧值会把这类合法输出**静默截断**成半个
+ * JSON，下游只能报"无法解析信封"，完全看不出真实原因。
+ *
+ * 仍保留上限防止 OOM；但**超限必须抛错**而不是截断（specs/06 §4 边界条款 B15）。
+ */
+const MAX_CAPTURE_BYTES = 64 * 1024 * 1024
 
 /**
  * @typedef {object} NodeIoOptions
@@ -41,12 +49,16 @@ export function createNodeIo(options = {}) {
     platform = process.platform,
     arch = process.arch,
     env = process.env,
+    extraEnv = {},
   } = options
 
+  // 必须 `bind(logger)`：DSH 的 ctx.logger 是 cordis LoggerService，其方法靠 `this`
+  // 取自身字段。解构出来直接调用会 `this` 丢失 → `TypeError: this is not a function`，
+  // 而且它发生在装配失败的 catch 里，会把真正的装配错误掩盖掉。
   const log = {
-    info: typeof logger.info === 'function' ? logger.info : () => {},
-    warn: typeof logger.warn === 'function' ? logger.warn : () => {},
-    debug: typeof logger.debug === 'function' ? logger.debug : () => {},
+    info: typeof logger.info === 'function' ? logger.info.bind(logger) : () => {},
+    warn: typeof logger.warn === 'function' ? logger.warn.bind(logger) : () => {},
+    debug: typeof logger.debug === 'function' ? logger.debug.bind(logger) : () => {},
   }
 
   return {
@@ -66,6 +78,21 @@ export function createNodeIo(options = {}) {
       },
       /** @param {string} path */
       readFile: (path) => readFile(path, 'utf8'),
+      /**
+       * 读原始字节（不按 UTF-8 解码）。
+       *
+       * 产物的 sha256 指纹要用它：若用 `readFile(path,'utf8')` 去哈希二进制
+       * （如 .npz），字节会被解码/替换，指纹就不等于文件内容。
+       * @param {string} path
+       * @returns {Promise<Buffer>}
+       */
+      readFileBytes: (path) => readFile(path),
+      /**
+       * 复制文件（镜像与跨设备 rename 回退用）。
+       * @param {string} from
+       * @param {string} to
+       */
+      copyFile: (from, to) => copyFile(from, to),
       /**
        * @param {string} path
        * @param {string} text
@@ -170,6 +197,10 @@ export function createNodeIo(options = {}) {
             windowsHide: true,
             env: {
               ...process.env,
+              // 插件注入的固定环境（如 MPLCONFIGDIR）：必须在所有子进程间一致，
+              // 否则 matplotlib 每次都会重建字体缓存（数十秒）并打印警告，
+              // 既拖慢调用，也会让"环境校验"因超时被误判为失败。
+              ...extraEnv,
               // 不缓冲输出，否则超时/崩溃时拿不到半截诊断信息
               PYTHONUNBUFFERED: '1',
               PYTHONIOENCODING: 'utf-8',
@@ -188,6 +219,9 @@ export function createNodeIo(options = {}) {
 
         let stdout = ''
         let stderr = ''
+        let stdoutBytes = 0
+        let stderrBytes = 0
+        let overflow = false
         let settled = false
         let timedOut = false
         let aborted = false
@@ -211,11 +245,37 @@ export function createNodeIo(options = {}) {
           signal?.removeEventListener('abort', onAbort)
         }
 
+        const overflowError = () => {
+          const error = new Error(
+            `Python 输出超过 ${formatMiB(MAX_CAPTURE_BYTES)}（已收到 ${formatMiB(stdoutBytes)}），`
+            + '已中止本次调用；请缩小输入或减少列数后重试。',
+          )
+          error.code = 'EOUTPUTLIMIT'
+          error.details = {
+            limitBytes: MAX_CAPTURE_BYTES,
+            receivedBytes: stdoutBytes,
+            hint: '缩小输入或减少列（用 maxInputBytes / timeRange 切片，或减 valueColumns）；本上限是防止 OOM 的保护，不是可调参数。',
+          }
+          return error
+        }
+
         child.stdout?.on('data', (chunk) => {
-          if (stdout.length < MAX_CAPTURE_BYTES) stdout += chunk.toString('utf8')
+          if (overflow) return
+          stdoutBytes += chunk.length
+          if (stdoutBytes > MAX_CAPTURE_BYTES) {
+            // 超限：立刻停掉子进程并标记，close 时抛明确错误（绝不返回半个 JSON）。
+            overflow = true
+            stdout = ''
+            child.kill('SIGKILL')
+            return
+          }
+          stdout += chunk.toString('utf8')
         })
         child.stderr?.on('data', (chunk) => {
-          if (stderr.length < MAX_CAPTURE_BYTES) stderr += chunk.toString('utf8')
+          if (overflow) return
+          stderrBytes += chunk.length
+          if (stderrBytes > MAX_CAPTURE_BYTES) return
+          stderr += chunk.toString('utf8')
         })
 
         child.once('error', (error) => {
@@ -229,6 +289,10 @@ export function createNodeIo(options = {}) {
           if (settled) return
           settled = true
           cleanup()
+          if (overflow) {
+            reject(overflowError())
+            return
+          }
           resolve({
             code,
             stdout,
@@ -246,6 +310,16 @@ export function createNodeIo(options = {}) {
     arch,
     env,
   }
+}
+
+/**
+ * 字节数 → 人类可读的 MiB 文本。
+ *
+ * @param {number} bytes
+ * @returns {string}
+ */
+function formatMiB(bytes) {
+  return `${(Number(bytes) / (1024 * 1024)).toFixed(1)} MiB`
 }
 
 /**
