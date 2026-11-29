@@ -147,9 +147,21 @@ win32: <runtimeDir>/dependencies/python/python.exe
    └─ 锁存在但 stale → 删除后重试一次
 3. locateBasePython
 4. 创建到 <dataRoot>/venv.tmp-<8hex>          ← 先写临时目录
-5. <tmp>/bin/python -m pip install --disable-pip-version-check hydroutils==<version>
-   （config.pipIndexUrl 非空时追加 --index-url）
-6. probeCapabilities(<tmp>/bin/python)
+5. 分两步安装（**最小依赖策略**，config.slimEnvironment 默认 true）：
+   5a. pip install --no-deps hydroutils==<version>
+   5b. pip install <显式运行时依赖清单>：
+       numpy pandas scipy matplotlib seaborn cartopy xarray pint pint-xarray
+       hydroerr tzfpy pytz requests async-retriever
+   为何不能直接 `pip install hydroutils`：上游把**文档工具声明成了运行时依赖**
+   （mkdocs 全家桶、mkdocstrings、gitpython、numba、rich、tqdm），实测多装约 190 MB
+   且运行时完全用不到。
+   5c. 清理（config.slimEnvironment）：**递归**删除 site-packages 内任意层级的
+       `tests/`、`test/`、`__pycache__/`，以及顶层 `pip/`、`pip-*.dist-info/`
+       与 venv `bin/pip*`（装完不再需要；修复靠重建 venv）。
+       安全护栏：只在 site-packages 之内操作，`realpath` 校验，不跟随跳出该目录的符号链接。
+       依据：运行时不会 import 包内测试目录；清理后由 probe 与冒烟兜底。
+       实测：387 MB → 212 MB（其中嵌套 tests 占 156 MB、61 个目录）
+6. probeCapabilities(<tmp>/bin/python)（清理之后再探测，确保削掉的不是运行必需）
 7. 校验通过 → 删除旧 venv（若存在且不可用）→ rename(tmp → venv)   ← 原子就位
 8. writeRuntimeState（含 fingerprint）
 9. 释放锁
@@ -173,7 +185,16 @@ win32: <runtimeDir>/dependencies/python/python.exe
 }
 ```
 
-`fingerprint` = sha256(`base.version` + `hydroutilsVersion` + 排序后的 `packages` 键值 + 插件版本) 前 16 字节 hex。
+`fingerprint` = sha256(`base.version` + `hydroutilsVersion` + 排序后的 `packages` 键值 + 插件版本
++ `slim=<true|false>`) 前 16 字节 hex。
+
+`slimEnvironment` **必须**纳入指纹：它改变环境内容（是否含文档工具、是否清理），
+不纳入会出现"切换开关后仍复用旧环境"的状态撒谎。`autoProvision` **不**纳入：
+它不改变环境内容，纳入只会让"关掉自动安装"触发一次分钟级重建。
+
+**探测后二次清扫**：`probe` 会 import 各包、重新生成 `.pyc`（实测约 43 MB）。因此在探测成功后再扫一次
+`__pycache__`，使**安装痕迹**停在 211 MB；首次实际调用后 Python 会重新生成字节码，稳态约 254 MB
+（属解释器缓存机制，与包内容无关）。
 
 `isStateUsable(state, expected)` 为**纯谓词**：schemaVersion 匹配、fingerprint 与期望一致、`venv.python` 存在（存在性由调用方先查），三者皆真才复用。
 
@@ -208,6 +229,21 @@ win32: <runtimeDir>/dependencies/python/python.exe
 - darwin：说明基底的 hardened runtime 与 wheel 签名冲突，建议改用独立解释器（uv/pyenv）或设置 `pythonPath`
 - 其他平台：指向 `stateRoot/logs/` 与 pip stderr 末段
 
+### 3.5 自动准备（autoProvision，默认 true）
+
+插件**激活即开始准备环境**，不需要任何对话指令。这是产品要求：用户点完安装就应能用。
+
+| 规则 | 说明 |
+|---|---|
+| A1 | `apply()` 中启动**后台**任务，绝不 `await`（否则 DSH 启动被阻塞 90 秒） |
+| A2 | **同步轻量检查**：只读 `runtime.json` + 检查 venv python 存在，**零子进程**（启动不被拖慢） |
+| A2b | **异步真实校验**：激活后不阻塞地跑一次 `[venvPython,'-c','import hydroutils']`（10s 超时）。通过 → 不做任何事；失败 → 判定"假绿"，把 `runtime.json` 标记失效并启动后台重建。该校验同样受 `stop()` 约束 |
+| A3 | 进度写入 `<stateRoot>/provision-progress.json`（阶段、百分比、开始时间、消息），供 `status` 读取 |
+| A4 | 与手动 `ensure` 共用同一把锁；锁被占时后台任务直接退出（说明已有实例在装） |
+| A5 | 失败不抛到激活流程，只写 `last-failure.json` + 日志；`status` 据此给出可执行提示 |
+| A6 | `config.autoProvision: false` 时不启动后台任务，退回按需 `ensure` |
+| A7 | 工具在准备期间被调用 → `ENV_NOT_READY`，但 hint 必须说明"正在准备，约剩 N 秒"，**不得**要求用户再发起一次准备 |
+
 ## 4. 错误与失败码
 
 | 条件 | code | retryable | hints |
@@ -216,6 +252,7 @@ win32: <runtimeDir>/dependencies/python/python.exe
 | 加锁失败且锁新鲜 | 返回 `busy:true` | true | "已有安装进行中，稍后调用 status" |
 | venv 创建失败 | `ENV_NOT_READY` | false | 检查 `dataRoot` 可写性 |
 | 安装完成但 `import hydroutils` 失败 | `ENV_NOT_READY` | false | darwin 指向签名/解释器问题；其他平台指向 logs |
+| 清理后探测缺件（瘦身削过头） | `ENV_NOT_READY` | false | 提示把 `slimEnvironment` 设为 false 后重试（自动重建 venv） |
 | pip 失败（网络） | `UPSTREAM_ERROR` | true | 建议设 `pipIndexUrl` 镜像；附 stderr 末 500 字符 |
 | pip 失败（编译/依赖） | `UPSTREAM_ERROR` | false | 指向 `stateRoot/logs/` 完整日志；提示可能是 cartopy/GEOS |
 | 超时 | `TIMEOUT` | true | 已用时、建议重试或换镜像 |
@@ -254,6 +291,15 @@ win32: <runtimeDir>/dependencies/python/python.exe
 | TC-04-21 | state 有效且 `import hydroutils` 成功 | `ensureEnvironment` | `ready:true`、`reused:true`；仅一次 `-c` 调用，**不得** pip |
 | TC-04-22 | state 有效但 `import hydroutils` 失败（模拟签名不匹配） | `ensureEnvironment` | 视为不可用 → 走重建（pip 被调用） |
 | TC-04-23 | 重建后探测结果 `missing` 含 `hydroutils` | `ensureEnvironment` | **抛 `ENV_NOT_READY`**（不得 ready）；hints 含签名/解释器或 logs 指引 |
+| TC-04-24 | slimEnvironment=true | `ensureEnvironment` | pip 调用为两条：`--no-deps hydroutils` + 显式依赖清单；**不得**出现 `mkdocs`/`numba`/`rich`/`tqdm` |
+| TC-04-25 | slimEnvironment=true | 清理阶段 | `tests/`、`test/`、`__pycache__`、`pip` 被删除；清理**在探测之前** |
+| TC-04-26 | 清理后探测缺 hydroutils | `ensureEnvironment` | `ENV_NOT_READY`，hint 提示关闭 slimEnvironment 重试 |
+| TC-04-27 | autoProvision=true 且环境就绪 | 激活 | 不启动后台任务、不建目录、零子进程 |
+| TC-04-28 | autoProvision=true 且未就绪 | 激活 | **不阻塞**；进度文件出现；`apply` 立即返回 |
+| TC-04-29 | 准备期间调用工具 | `status` | 返回 `provisioning:true` 与剩余时间；工具报 `ENV_NOT_READY` 且 hint 含"正在准备" |
+| TC-04-30 | 轻量就绪 + 后台 import 失败 | 激活 | 状态被标记失效，并触发一次真实重建（pip 被调用） |
+| TC-04-31 | 轻量就绪 + 后台 import 成功 | 激活 | 零写入、零 pip、零重建 |
+| TC-04-32 | 仅切换 `slimEnvironment` | 指纹计算 | fingerprint 变化 → 不复用旧环境 |
 
 ## 7. 未决问题
 

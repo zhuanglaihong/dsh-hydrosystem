@@ -566,6 +566,77 @@ test('TC-05-13b datasets：非空时透传字段并统计 total', async () => {
 })
 
 /* ------------------------------------------------------------------ *
+ * TC-04-29 —— 准备中的 status（specs/04 §3.5 A3/A7 · specs/05 §2.2）
+ * ------------------------------------------------------------------ */
+
+/** 环境未就绪且后台正在准备时的 env.status() 返回值。 */
+const PROVISIONING_ENV = {
+  ...NOT_READY_ENV,
+  provisioning: { active: true, stage: 'install', percent: 60, etaSeconds: 95 },
+}
+
+test('TC-04-29 status：准备中返回 provisioning（阶段/百分比/剩余秒数），hint 说明无需操作', async () => {
+  const { deps } = makeDeps({ status: async () => PROVISIONING_ENV })
+
+  const result = await handleWorkspaceAction({ action: 'status' }, deps)
+
+  assert.equal(result.ready, false)
+  assert.deepEqual(result.provisioning, { active: true, stage: 'install', percent: 60, etaSeconds: 95 })
+
+  const hints = result.hints.join('\n')
+  assert.ok(hints.includes('正在准备'), `hints 应说明正在准备：${hints}`)
+  assert.ok(hints.includes('95'), `hints 应给出剩余时间：${hints}`)
+  assert.ok(hints.includes('无需操作'), `hints 应说明无需操作：${hints}`)
+  // A7：准备期间不得再要求用户/模型发起一次 ensure
+  assert.equal(/action:'ensure'|action:"ensure"|action: 'ensure'/.test(hints), false, `准备中不得再提示 ensure：${hints}`)
+})
+
+test('TC-04-29 status：准备中但拿不到剩余时间 → 仍说明正在准备，不出现 ensure', async () => {
+  const { deps } = makeDeps({
+    status: async () => ({ ...NOT_READY_ENV, provisioning: { active: true, stage: 'venv', percent: 15, etaSeconds: null } }),
+  })
+
+  const result = await handleWorkspaceAction({ action: 'status' }, deps)
+
+  assert.deepEqual(result.provisioning, { active: true, stage: 'venv', percent: 15, etaSeconds: null })
+  const hints = result.hints.join('\n')
+  assert.ok(hints.includes('正在准备'), hints)
+  assert.equal(hints.includes('ensure'), false, `无剩余时间时也不得提示 ensure：${hints}`)
+})
+
+test('TC-04-29 status：没有进度（从未准备）→ provisioning 为 null，保留 ensure 自救提示', async () => {
+  const { deps } = makeDeps()
+
+  const result = await handleWorkspaceAction({ action: 'status' }, deps)
+
+  assert.equal(result.provisioning, null)
+  assert.ok(result.hints.some((hint) => hint.includes('ensure')), `无进度时应指向 ensure：${result.hints}`)
+})
+
+test('TC-04-29 status：环境就绪时 provisioning 为 null（不展示历史进度）', async () => {
+  const { deps } = makeDeps({
+    status: async () => ({ ...READY_ENV, provisioning: { active: true, stage: 'install', percent: 60, etaSeconds: 30 } }),
+  })
+
+  const result = await handleWorkspaceAction({ action: 'status' }, deps)
+
+  assert.equal(result.ready, true)
+  assert.equal(result.provisioning, null, '已就绪时不得展示准备中状态')
+  assert.deepEqual(result.hints, [])
+})
+
+test('TC-04-29 status：inactive / 非法 provisioning 一律归一为 null', async () => {
+  for (const provisioning of [null, undefined, {}, { active: false }, 'install', 42]) {
+    const { deps } = makeDeps({
+      status: async () => ({ ...NOT_READY_ENV, provisioning }),
+    })
+    const result = await handleWorkspaceAction({ action: 'status' }, deps)
+    assert.equal(result.provisioning, null, `provisioning=${JSON.stringify(provisioning)} 应归一为 null`)
+    assert.ok(result.hints.some((hint) => hint.includes('ensure')))
+  }
+})
+
+/* ------------------------------------------------------------------ *
  * 并发安全标记与描述质量
  * ------------------------------------------------------------------ */
 

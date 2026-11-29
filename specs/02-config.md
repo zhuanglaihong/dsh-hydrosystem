@@ -39,6 +39,8 @@ export * from './config.normalize.js'
 | cacheRoot | string | `$DSH_HOME/cache/hydrosystem` | 临时请求与中间文件 |
 | pythonPath | string\|null | null | 非空则跳过自管环境 |
 | allowBundledPythonOnDarwin | boolean | false | darwin 上是否允许用 DSH 自带（hardened）解释器作 venv 基底；默认禁用，因为其无法加载 pip wheel |
+| autoProvision | boolean | true | 插件激活即后台准备环境，无需对话指令 |
+| slimEnvironment | boolean | true | 最小依赖安装 + 清理测试目录/字节码/pip，实测 399 MB → 212 MB |
 | pipIndexUrl | string\|null | null | pip 镜像 |
 | hydroutilsVersion | string | `'0.2.0'` | 固定版本 |
 | installTimeoutMs | number | 900000 | ensure 超时 |
@@ -96,6 +98,8 @@ export * from './config.normalize.js'
 | TC-02-13 | raw `{retentionPlotDays:0}` | 同上 | `retention.plot===0`（表示永不删除，**不得**回退 30） |
 | TC-02-14 | 回归：P1 缺陷 | 读 `src/index.js` 源码文本 | 含 `export { Config }`（防止再次漏导出） |
 | TC-02-15 | 回归：P1 缺陷 | 读 `cordis.patch.yml` | 不含 `!!js dshPath(` |
+| TC-02-16 | raw `{}` | `normalizeConfig` | `autoProvision===true`、`slimEnvironment===true` |
+| TC-02-17 | raw `{autoProvision:false, slimEnvironment:false}` | 同上 | 均为 false，且不被默认值覆盖 |
 
 TC-02-14/15 属回归保护，可留在静态测试文件里。
 

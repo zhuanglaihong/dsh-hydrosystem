@@ -36,13 +36,15 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { join } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../bridge/errors.js'
 import { locateBasePython } from './locate.js'
 import {
   SCHEMA_VERSION,
+  STATE_FILE,
+  computeFingerprint,
   fingerprintForState,
   isStateUsable,
   readRuntimeState,
@@ -86,6 +88,55 @@ export const LOCK_FILE = 'ensure.lock'
 /** 失败记录文件名（位于 stateRoot，便于 status 展示上次失败原因）。 */
 export const FAILURE_FILE = 'last-failure.json'
 
+/** 安装进度文件名（位于 stateRoot，供 status 展示「准备中」与剩余时间）。 */
+export const PROGRESS_FILE = 'provision-progress.json'
+
+/**
+ * 最小依赖清单（specs/04 §3.2 步骤 5b）。
+ *
+ * 为什么需要它：上游 `hydroutils` 把**文档工具声明成了运行时依赖**
+ * （`mkdocs-*`、`mkdocstrings-python`、`gitpython`、`numba`、`rich`、`tqdm`），
+ * 直接 `pip install hydroutils` 实测多占约 190 MB，而运行时完全用不到。
+ * 因此改为 `--no-deps` 装本体 + 这份显式清单。
+ *
+ * 顺序按「基础数值栈 → 绘图 → 水文/时间 → 网络」排列，仅影响可读性。
+ *
+ * @type {readonly string[]}
+ */
+export const SLIM_DEPENDENCIES = Object.freeze([
+  'numpy',
+  'pandas',
+  'scipy',
+  'matplotlib',
+  'seaborn',
+  'cartopy',
+  'xarray',
+  'pint',
+  'pint-xarray',
+  'hydroerr',
+  'tzfpy',
+  'pytz',
+  'requests',
+  'async-retriever',
+])
+
+/**
+ * 进度阶段 → 百分比（specs/04 §3.5 A3）。
+ *
+ * 每阶段只更新一次，不做精细进度条：目的是让 `status` 能说
+ * 「正在准备 + 约剩 N 秒」，而不是实时百分比。
+ *
+ * @type {Readonly<Record<string, number>>}
+ */
+export const PROVISION_STAGES = Object.freeze({
+  locate: 5,
+  venv: 15,
+  install: 60,
+  prune: 80,
+  probe: 90,
+  done: 100,
+})
+
 /** pip 网络类失败的特征串（小写比较）。 */
 const NETWORK_MARKERS = ['could not find a version', 'connection', 'temporary failure', 'timed out', 'ssl']
 
@@ -127,6 +178,9 @@ const IMPORT_CHECK_TIMEOUT_MS = 10_000
  * @property {string|null} [pipIndexUrl]
  * @property {string} hydroutilsVersion
  * @property {number} installTimeoutMs
+ * @property {boolean} [slimEnvironment] - 默认 true：最小依赖安装 + 清理（specs/04 §3.2 步骤 5）。
+ * @property {boolean} [autoProvision] - 默认 true：插件激活即后台准备（specs/04 §3.5）。
+ * @property {boolean} [allowBundledPythonOnDarwin]
  */
 
 /**
@@ -141,6 +195,7 @@ const IMPORT_CHECK_TIMEOUT_MS = 10_000
  *   rename(from: string, to: string): Promise<void>,
  *   stat(p: string): Promise<{mtimeMs: number, isDirectory: boolean, isFile: boolean, size: number}>,
  *   readdir(p: string): Promise<string[]>,
+ *   realpath?(p: string): Promise<string>,
  *   lock(p: string): Promise<{acquired: true, release(): Promise<void>} | {acquired: false, mtimeMs: number}>,
  * }} fs
  * @property {(argv: string[], opts: { signal?: AbortSignal, timeoutMs?: number }) => Promise<{code: number, stdout: string, stderr: string}>} run
@@ -337,8 +392,391 @@ export async function probeCapabilities({ python, io, modules, signal }) {
 }
 
 /* ------------------------------------------------------------------ *
+ * 进度文件 / 准备中快照 / venv 瘦身（specs/04 §3.2 步骤 5c · §3.5 A3）
+ * ------------------------------------------------------------------ */
+
+/**
+ * 写一次安装进度（best-effort：写失败绝不影响安装主流程）。
+ *
+ * 阶段是粗粒度的：`locate → venv → install → prune → probe → done`，
+ * 目的是让并发调用 `status` 的会话能回答「在干嘛、大概还要多久」。
+ *
+ * @param {{io: EnsureIo, stateRoot: string, startedAt: number, stage: string, message: string}} input
+ * @returns {Promise<void>}
+ */
+async function writeProgress({ io, stateRoot, startedAt, stage, message }) {
+  try {
+    await io.fs.mkdir(stateRoot)
+    /** @type {Record<string, unknown>} */
+    const record = {
+      stage,
+      percent: PROVISION_STAGES[stage] ?? 0,
+      startedAt: new Date(startedAt).toISOString(),
+      message,
+      updatedAt: new Date(io.now()).toISOString(),
+    }
+    await io.fs.writeFile(join(stateRoot, PROGRESS_FILE), `${JSON.stringify(record, null, 2)}\n`)
+  } catch {
+    // 进度是辅助信息：写不出来只影响可见性，不影响安装
+  }
+}
+
+/**
+ * 把 ISO 字符串 / 毫秒数归一为毫秒时间戳。
+ * @param {unknown} value
+ * @returns {number|null}
+ */
+function toMillis(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value !== '') {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+/**
+ * 把百分比夹到 0–100；非法值按 0。
+ * @param {unknown} value
+ * @returns {number}
+ */
+function clampPercent(value) {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return 0
+  return Math.min(100, Math.max(0, parsed))
+}
+
+/**
+ * 用「已用时 × 剩余百分比 / 已完成百分比」粗估剩余秒数。
+ *
+ * 这是刻意做的**粗估**：阶段百分比本身是阶梯（5/15/60/80/90/100），
+ * 只要求量级可用（例如「约剩 90 秒」），不承诺精度。拿不到就返回 null，
+ * 由调用方给不带秒数的提示。
+ *
+ * @param {{startedAt: number|null, now: number, percent: number}} input
+ * @returns {number|null}
+ */
+function estimateEtaSeconds({ startedAt, now, percent }) {
+  if (startedAt === null || percent <= 0 || percent >= 100) return null
+  const elapsedMs = Math.max(0, now - startedAt)
+  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return null
+  const seconds = (elapsedMs * (100 - percent)) / percent / 1000
+  if (!Number.isFinite(seconds) || seconds < 0) return null
+  return Math.round(seconds)
+}
+
+/**
+ * 「准备中」快照（`status` 的 `provisioning` 字段来源，specs/05 §2.2）。
+ * @typedef {object} ProvisioningSnapshot
+ * @property {true} active
+ * @property {string|null} stage
+ * @property {number} percent
+ * @property {number|null} etaSeconds
+ */
+
+/**
+ * 只读地读取「是否正在准备环境」。
+ *
+ * 判定为「准备中」需要三个条件同时成立（缺一即视为没有在准备）：
+ *   1. 进度文件存在且阶段不是 `done` / `failed`；
+ *   2. 进度在 `installTimeoutMs` 内更新过（进程被强杀留下的陈旧进度不算）；
+ *   3. `ensure.lock` 仍存在——它证明真的有一次 ensure 在持有锁；
+ *      取消/卸载/崩溃后锁会被释放，进度文件残留也不会误报「正在准备」。
+ *
+ * 绝不抛错：任何读写异常都返回 null（`status` 必须永不失败）。
+ *
+ * @param {{stateRoot: string, io: EnsureIo, installTimeoutMs?: number}} input
+ * @returns {Promise<ProvisioningSnapshot|null>} 准备中返回快照，否则 null。
+ */
+export async function readProvisioning({ stateRoot, io, installTimeoutMs }) {
+  const timeoutMs = Number.isFinite(installTimeoutMs) && Number(installTimeoutMs) > 0
+    ? Number(installTimeoutMs)
+    : 900_000
+
+  /** @type {unknown} */
+  let parsed
+  try {
+    parsed = JSON.parse(await io.fs.readFile(join(stateRoot, PROGRESS_FILE)))
+  } catch {
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+
+  const record = /** @type {Record<string, unknown>} */ (parsed)
+  const stage = typeof record.stage === 'string' && record.stage !== '' ? record.stage : null
+  if (stage === null || stage === 'done' || stage === 'failed') return null
+
+  const updatedAt = toMillis(record.updatedAt)
+  if (updatedAt === null) return null
+  const age = Math.max(0, io.now() - updatedAt)
+  if (!(age < timeoutMs)) return null
+
+  let running = false
+  try {
+    running = (await io.fs.exists(join(stateRoot, LOCK_FILE))) === true
+  } catch {
+    running = false
+  }
+  if (!running) return null
+
+  const percent = clampPercent(record.percent)
+  const startedAt = toMillis(record.startedAt)
+  return {
+    active: true,
+    stage,
+    percent,
+    etaSeconds: estimateEtaSeconds({ startedAt, now: io.now(), percent }),
+  }
+}
+
+/** 递归清理的最大深度（site-packages 实际只有 3–5 层，留足余量即可）。 */
+const PRUNE_MAX_DEPTH = 16
+
+/** 任意层级都要删除的目录名（包内测试与字节码）。 */
+const NESTED_JUNK_NAMES = new Set(['tests', 'test', '__pycache__'])
+
+/**
+ * 解析真实路径；I/O 未提供 `realpath` 或解析失败时返回 null。
+ *
+ * `realpath` 是「不跟随逃逸符号链接」这一安全护栏的唯一可靠依据：
+ * 词法检查（`startsWith`）挡不住 `pkg/tests -> /somewhere/else` 这类链接。
+ *
+ * @param {EnsureIo} io
+ * @param {string} target
+ * @returns {Promise<string|null>}
+ */
+async function realpathOf(io, target) {
+  try {
+    if (typeof io.fs?.realpath !== 'function') return null
+    const resolved = await io.fs.realpath(target)
+    return typeof resolved === 'string' && resolved !== '' ? resolved : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * `targetReal` 是否确实位于 `rootReal` 之下（两者都应是 realpath 归一后的绝对路径）。
+ * @param {string} rootReal
+ * @param {string} targetReal
+ * @returns {boolean}
+ */
+function isWithinRealRoot(rootReal, targetReal) {
+  if (targetReal === rootReal) return true
+  const rel = relative(rootReal, targetReal)
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+/**
+ * 递归清理某个 site-packages 目录（specs/04 §3.2 步骤 5c）。
+ *
+ * 删除规则：
+ *   - **任意层级**名为 `tests` / `test` / `__pycache__` 的条目（实测真实 venv 里
+ *     嵌套 `tests/` 共 61 个、约 156 MB，是瘦身的最大头）；
+ *   - 仅**顶层**的 `pip/` 与 `pip-*.dist-info/`（更深的同名目录不一定是 pip 本体）。
+ *
+ * 安全护栏：
+ *   1. 只在传入的 site-packages 目录内走动；
+ *   2. 每个候选路径先 `realpath`，确认仍在 site-packages 的真实路径之下，否则
+ *      **不跟随、也不删除**（逃逸符号链接原样保留）；
+ *   3. 单条失败继续（best-effort）；深度上限防止病态链接成环。
+ *
+ * `bytecodeOnly` 用于「探测成功后的第二次清扫」：此时只删 `__pycache__`
+ * （probe 自己 import 时会重新生成 .pyc，实测约 43 MB），不再碰 `tests/`。
+ *
+ * @param {{io: EnsureIo, dir: string, realRoot: string, removed: string[], bytecodeOnly?: boolean, depth?: number}} input
+ * @returns {Promise<void>}
+ */
+async function pruneSitePackagesTree({ io, dir, realRoot, removed, bytecodeOnly = false, depth = 0 }) {
+  if (depth > PRUNE_MAX_DEPTH) return
+
+  /** @type {string[]} */
+  let entries
+  try {
+    entries = await io.fs.readdir(dir)
+  } catch {
+    return
+  }
+
+  const topLevel = depth === 0
+  for (const name of entries) {
+    const child = join(dir, name)
+    const junk = bytecodeOnly ? name === '__pycache__' : NESTED_JUNK_NAMES.has(name)
+    const topLevelPip = !bytecodeOnly && topLevel && (name === 'pip' || /^pip-.*\.dist-info$/.test(name))
+    if (!junk && !topLevelPip) {
+      // 既不是要删的条目，也不是目录 → 无需再 stat；目录才需要继续下钻
+      const stats = await safeStat(io, child)
+      if (stats === null || stats.isDirectory !== true) continue
+      const childReal = await realpathOf(io, child)
+      if (childReal === null || !isWithinRealRoot(realRoot, childReal)) continue
+      await pruneSitePackagesTree({ io, dir: child, realRoot, removed, bytecodeOnly, depth: depth + 1 })
+      continue
+    }
+
+    // 待删候选：先做逃逸校验，确认没有跳出 site-packages
+    const targetReal = await realpathOf(io, child)
+    if (targetReal === null || !isWithinRealRoot(realRoot, targetReal)) continue
+    try {
+      await io.fs.rm(child)
+      removed.push(child)
+    } catch {
+      // 单个条目删不掉不影响其余清理
+    }
+  }
+}
+
+/**
+ * 无 `realpath` 时的降级清理：只处理 site-packages 顶层（不递归、不跟随链接）。
+ *
+ * 之所以这里不需要 realpath 护栏：`fs.rm` 对符号链接是 lstat 语义（删链接本身），
+ * 而且我们不进入任何子目录，因此不存在「跳到 site-packages 之外删除」的路径。
+ *
+ * @param {{io: EnsureIo, sitePackages: string, removed: string[]}} input
+ * @returns {Promise<void>}
+ */
+async function pruneTopLevelOnly({ io, sitePackages, removed }) {
+  /** @type {string[]} */
+  let entries
+  try {
+    entries = await io.fs.readdir(sitePackages)
+  } catch {
+    return
+  }
+  for (const name of entries) {
+    const junk = NESTED_JUNK_NAMES.has(name) || name === 'pip' || /^pip-.*\.dist-info$/.test(name)
+    if (!junk) continue
+    const child = join(sitePackages, name)
+    try {
+      await io.fs.rm(child)
+      removed.push(child)
+    } catch {
+      // 单条失败不影响其余
+    }
+  }
+}
+
+/**
+ * `stat` 的安全包装（条目可能刚被删/无权限）。
+ * @param {EnsureIo} io
+ * @param {string} target
+ * @returns {Promise<{isDirectory: boolean, isFile: boolean}|null>}
+ */
+async function safeStat(io, target) {
+  try {
+    return await io.fs.stat(target)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 瘦身：删除 venv 里装完就不再需要的东西（specs/04 §3.2 步骤 5c）。
+ *
+ * 删除清单（全部 best-effort，删不掉也不失败）：
+ *   - **任意层级**的 `tests/`、`test/`、`__pycache__/`（见 {@link pruneSitePackagesTree}）；
+ *   - **仅顶层**的 `pip/` 与 `pip-*.dist-info/`；
+ *   - venv 的 `bin/pip*`（win32 为 `Scripts/pip*.exe`）。
+ *
+ * 为什么递归删 `tests/` 是**不可逆**的取舍：真实 venv 里嵌套 `tests/` 共 61 个、
+ * 约 156 MB，是 386 MB → 212 MB 的全部来源；依据是「运行时不会 import 包内测试
+ * 目录」（pip 的 wheel 里测试目录只是打包副产物）。它由两道证据兜底：
+ *   1. 清理之后才做 `probeCapabilities`——真削到运行必需件会立刻 `ENV_NOT_READY`；
+ *   2. 真机冒烟（`scripts/smoke-ensure.mjs`）会跑 import + 绘图 + 指标计算。
+ * 若某天某个包真把 `test` 当运行时模块，把 `slimEnvironment` 设为 `false` 重建即可。
+ *
+ * **绝不触碰** `bin/python*` 与任何非测试类包。pip 被删后无法在 venv 内自升级，
+ * 修复方式是重建 venv（`ensure` 会原子替换）。
+ *
+ * 布局差异：posix 是 `<venv>/lib/python3.X/site-packages`（可能多个 python 目录），
+ * win32 是 `<venv>/Lib/site-packages`。
+ *
+ * @param {{io: EnsureIo, venvDir: string, platform: string, bytecodeOnly?: boolean}} input
+ *   `bytecodeOnly`：只清扫 `__pycache__`（探测成功后的第二次清扫用）。
+ * @returns {Promise<string[]>} 实际删除的路径（供 hint 与测试断言）。
+ */
+async function pruneVenv({ io, venvDir, platform, bytecodeOnly = false }) {
+  /** @type {string[]} */
+  const removed = []
+  const isWindows = platform === 'win32'
+
+  /** @type {string[]} */
+  const sitePackagesDirs = []
+  if (isWindows) {
+    sitePackagesDirs.push(join(venvDir, 'Lib', 'site-packages'))
+  } else {
+    try {
+      const libDir = join(venvDir, 'lib')
+      for (const name of await io.fs.readdir(libDir)) {
+        sitePackagesDirs.push(join(libDir, name, 'site-packages'))
+      }
+    } catch {
+      // 没有 lib/ 或读不动：没有可清理的 site-packages
+    }
+  }
+
+  for (const sitePackages of sitePackagesDirs) {
+    const realRoot = await realpathOf(io, sitePackages)
+    if (realRoot === null) {
+      // 拿不到 realpath 就无法证明「没有跟随逃逸链接」，因此**不做递归**，
+      // 只清顶层（删 symlink 只会删链接本身，不会动目标，所以顶层仍安全）。
+      io.logger?.warn?.(
+        `hydrosystem: 无法解析 ${sitePackages} 的真实路径，跳过递归清理（仅清顶层）。`,
+      )
+      if (!bytecodeOnly) await pruneTopLevelOnly({ io, sitePackages, removed })
+      continue
+    }
+    await pruneSitePackagesTree({ io, dir: sitePackages, realRoot, removed, bytecodeOnly })
+  }
+
+  if (bytecodeOnly) return removed
+
+  // venv 自带的 pip 脚本（bin/pip、bin/pip3、bin/pip3.12、Scripts/pip.exe …）。
+  // 正则刻意只匹配 pip 本身，绝不动 python / python3.12。
+  const binDir = join(venvDir, isWindows ? 'Scripts' : 'bin')
+  /** @type {string[]} */
+  let binEntries = []
+  try {
+    binEntries = await io.fs.readdir(binDir)
+  } catch {
+    binEntries = []
+  }
+  for (const name of binEntries) {
+    if (!/^pip(\d+(\.\d+)*)?(\.exe)?$/i.test(name)) continue
+    const target = join(binDir, name)
+    try {
+      await io.fs.rm(target)
+      removed.push(target)
+    } catch {
+      // 同上
+    }
+  }
+
+  return removed
+}
+
+/* ------------------------------------------------------------------ *
  * ensureEnvironment —— 快速路径实测 / 硬否决 / 锁 / 装配 / 失败分类
  * ------------------------------------------------------------------ */
+
+/**
+ * 「用**当前配置**重算出的期望指纹」。
+ *
+ * 与 {@link fingerprintForState}（用**状态自身**记录复算）配对使用：
+ *   - 自身复算 = 状态文件没被手改、packages 没被换掉；
+ *   - 配置复算 = 这一次调用想要的指纹（含 `slimEnvironment`）。
+ * 两者都等于 `state.fingerprint` 才允许复用，缺一不可。
+ *
+ * @param {{state: any, config: EnsureConfig}} input
+ * @returns {string} 期望指纹。
+ */
+function expectedFingerprintFor({ state, config }) {
+  return computeFingerprint({
+    baseVersion: typeof state?.base?.version === 'string' ? state.base.version : '',
+    hydroutilsVersion: typeof state?.packages?.hydroutils === 'string' ? state.packages.hydroutils : '',
+    packages: state?.packages ?? {},
+    slimEnvironment: config.slimEnvironment !== false,
+  })
+}
 
 /**
  * 快速路径的轻量可用性验证（specs/04 §3.2 步骤 1 / TC-04-21·22）。
@@ -387,20 +825,26 @@ async function verifyHydroutilsImport({ io, python, signal }) {
  * hint 按平台分化：
  * - darwin：点明 hardened runtime 与 wheel 签名冲突，建议换独立解释器或设 pythonPath；
  * - 其它平台：指向 `<stateRoot>/logs/` 与 pip stderr 末段。
+ * - 若本次走了瘦身（`slim`）：在最前面追加「把 slimEnvironment 设为 false 重试」。
  *
- * @param {{io: EnsureIo, stateRoot: string, base: {python: string, version: string, source: string}, capabilities: Capabilities, pipResult: {stdout: string, stderr: string}}} input
+ * @param {{io: EnsureIo, stateRoot: string, base: {python: string, version: string, source: string}, capabilities: Capabilities, pipResult: {stdout: string, stderr: string}, slim?: boolean}} input
  * @returns {HydroToolError} `ENV_NOT_READY`（不可重试）。
  */
-function hydroutilsUnusableError({ io, stateRoot, base, capabilities, pipResult }) {
+function hydroutilsUnusableError({ io, stateRoot, base, capabilities, pipResult, slim = false }) {
   const logsDir = join(stateRoot, 'logs')
-  const hint = io.platform === 'darwin'
+  const platformHint = io.platform === 'darwin'
     ? `基底解释器（${base.python}）可能是 hardened runtime：macOS 强制 library validation，只允许加载同 Team ID 签名的动态库，因此 pip 安装的二进制扩展会 dlopen 失败。请改用独立解释器（如 \`uv python install 3.12\`），或在配置里设置 pythonPath 指向非 hardened 的解释器。完整日志见 ${logsDir}。`
     : `venv 已建好且 pip 报告成功，但 hydroutils 无法 import。请查看 ${logsDir} 下的完整日志与 pip stderr 末段，确认是否缺少系统库（cartopy 需要 GEOS/PROJ）或 wheel 与解释器不匹配。`
+  // 瘦身削过头是最容易自救的一类失败（specs/04 §4）：把「改配置重试」放在 hint 最前面。
+  const hint = slim
+    ? `瘦身（slimEnvironment）可能削掉了必需文件，请把 slimEnvironment 设为 false 后重试（会自动重建 venv）。${platformHint}`
+    : platformHint
 
   return new HydroToolError(ERROR_CODES.ENV_NOT_READY, `环境已安装但无法 import ${IMPORT_CHECK_MODULE}（环境不可用）`, {
     retryable: false,
     details: {
       hint,
+      slim,
       missing: capabilities.missing,
       unknown: capabilities.unknown === true,
       basePython: base.python,
@@ -525,6 +969,8 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
       state !== null &&
       isStateUsable(state) &&
       state.fingerprint === fingerprintForState(state) &&
+      // 配置指纹：瘦身开关变了也必须重建（TC-04-32）
+      state.fingerprint === expectedFingerprintFor({ state, config }) &&
       state.packages?.hydroutils === config.hydroutilsVersion &&
       state.venv?.python === venvPython &&
       (await io.fs.exists(venvPython))
@@ -634,6 +1080,7 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
     throwIfAborted(controller.signal)
 
     /* ── 3. 定位基底解释器（显式配置失败即报错，绝不降级）────────── */
+    await writeProgress({ io, stateRoot, startedAt, stage: 'locate', message: '正在定位可用的 Python 解释器' })
     const base = await locateBasePython({ config, io, signal: controller.signal })
     hints.push(`基底解释器：${base.python}（Python ${base.version}，来源 ${base.source}）。`)
     if (base.source !== 'config') {
@@ -641,6 +1088,7 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
     }
 
     /* ── 4. 先建到 venv.tmp-<8hex>（绝不直接写目标目录）──────────── */
+    await writeProgress({ io, stateRoot, startedAt, stage: 'venv', message: '正在创建插件自有 venv' })
     await io.fs.mkdir(dataRoot)
     tmpDir = join(dataRoot, `venv.tmp-${randomSuffix()}`)
     const tmpPython = venvPythonPath(tmpDir, io.platform)
@@ -657,34 +1105,77 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
       })
     }
 
-    /* ── 5. pip install（一次，不先升级 pip，避免多重失败点）─────── */
+    /* ── 5. pip install（最小依赖策略，不先升级 pip 以避免多重失败点）── */
+    // slim（默认）：5a 只装 hydroutils 本体（--no-deps）+ 5b 显式运行时依赖。
+    // 直接 `pip install hydroutils` 会把上游声明成运行时依赖的文档工具
+    // （mkdocs 全家桶 / mkdocstrings / gitpython / numba / rich / tqdm）一起装进来，
+    // 实测多占约 190 MB，而运行时完全用不到。
+    const slim = config.slimEnvironment !== false
     const spec = `hydroutils==${config.hydroutilsVersion}`
     /** @type {string[]} */
-    const pipArgv = [tmpPython, '-m', 'pip', 'install', '--disable-pip-version-check', spec]
-    if (typeof config.pipIndexUrl === 'string' && config.pipIndexUrl !== '') {
-      pipArgv.push('--index-url', config.pipIndexUrl)
+    const indexArgs = typeof config.pipIndexUrl === 'string' && config.pipIndexUrl !== ''
+      ? ['--index-url', config.pipIndexUrl]
+      : []
+    /** @param {string[]} packages */
+    const buildPipArgv = (packages) => [
+      tmpPython, '-m', 'pip', 'install', '--disable-pip-version-check', ...packages, ...indexArgs,
+    ]
+    /** @type {string[][]} */
+    const pipArgvList = slim
+      ? [buildPipArgv(['--no-deps', spec]), buildPipArgv([...SLIM_DEPENDENCIES])]
+      : [buildPipArgv([spec])]
+
+    await writeProgress({
+      io,
+      stateRoot,
+      startedAt,
+      stage: 'install',
+      message: slim ? '正在安装 hydroutils 与最小运行时依赖' : '正在安装 hydroutils 及其全部依赖',
+    })
+
+    /** @type {{argv: string[], result: {code: number, stdout: string, stderr: string}}|null} */
+    let pipFailure = null
+    /** @type {{argv: string[], result: {code: number, stdout: string, stderr: string}}|null} */
+    let lastPip = null
+    for (const pipArgv of pipArgvList) {
+      const pip = await io.run(pipArgv, { signal: controller.signal })
+      throwIfAborted(controller.signal)
+      lastPip = { argv: pipArgv, result: pip }
+      if (pip.code !== 0) {
+        pipFailure = lastPip
+        break
+      }
     }
 
-    const pip = await io.run(pipArgv, { signal: controller.signal })
-    throwIfAborted(controller.signal)
-    if (pip.code !== 0) {
-      const logsDir = await writePipLog({ io, stateRoot, argv: pipArgv, result: pip, spec })
-      const network = isNetworkFailure(pip)
+    if (pipFailure !== null) {
+      const { argv: failedArgv, result: failedResult } = pipFailure
+      const logsDir = await writePipLog({ io, stateRoot, argv: failedArgv, result: failedResult, spec })
+      const network = isNetworkFailure(failedResult)
       const hint = network
         ? `疑似网络问题：请在配置里设置 pipIndexUrl 指向可用镜像源后重试。完整日志见 ${logsDir}。`
         : `安装可能在编译依赖时失败（cartopy 需要 GEOS/PROJ 系统库）。完整日志见 ${logsDir}；也可设置 pipIndexUrl 换源重试。`
-      throw new HydroToolError(ERROR_CODES.UPSTREAM_ERROR, `pip 安装 ${spec} 失败（退出码 ${pip.code}）`, {
+      throw new HydroToolError(ERROR_CODES.UPSTREAM_ERROR, `pip 安装 ${spec} 失败（退出码 ${failedResult.code}）`, {
         retryable: network,
         details: {
           hint,
-          stderrTail: tail(pip.stderr, 500),
-          stdoutTail: tail(pip.stdout, 500),
+          stderrTail: tail(failedResult.stderr, 500),
+          stdoutTail: tail(failedResult.stdout, 500),
           logs: logsDir,
         },
       })
     }
 
-    /* ── 6. 探测能力（失败不等于安装失败）────────────────────────── */
+    /* ── 5c. 瘦身清理（必须在探测之前，specs/04 §3.2 步骤 5c）──────── */
+    if (slim) {
+      await writeProgress({ io, stateRoot, startedAt, stage: 'prune', message: '正在清理测试目录、字节码与 pip' })
+      const pruned = await pruneVenv({ io, venvDir: tmpDir, platform: io.platform })
+      if (pruned.length > 0) {
+        hints.push(`已按 slimEnvironment 清理 ${pruned.length} 项（测试目录 / 字节码 / pip），缩小 venv 体积。`)
+      }
+    }
+
+    /* ── 6. 探测能力（清理之后再探测：确保削掉的不是运行必需）────── */
+    await writeProgress({ io, stateRoot, startedAt, stage: 'probe', message: '正在探测环境能力' })
     const capabilities = await probeCapabilities({ python: tmpPython, io, signal: controller.signal })
     throwIfAborted(controller.signal)
     for (const warning of capabilities.warnings ?? []) warnings.push(warning)
@@ -698,8 +1189,9 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
     const hydroutilsVersionKnown = typeof hydroutilsVersion === 'string' && hydroutilsVersion !== ''
     if (hydroutilsMissing || (capabilities.unknown !== true && hydroutilsVersionKnown === false)) {
       // 把 pip 的完整输出落盘，供 darwin 的签名问题 / 其它平台的缺库问题排障。
-      await writePipLog({ io, stateRoot, argv: pipArgv, result: pip, spec })
-      throw hydroutilsUnusableError({ io, stateRoot, base, capabilities, pipResult: pip })
+      const last = lastPip ?? { argv: pipArgvList[0] ?? [], result: { code: 0, stdout: '', stderr: '' } }
+      await writePipLog({ io, stateRoot, argv: last.argv, result: last.result, spec })
+      throw hydroutilsUnusableError({ io, stateRoot, base, capabilities, pipResult: last.result, slim })
     }
 
     if (capabilities.unknown === true) {
@@ -709,12 +1201,23 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
       warnings.push(`探测到的 hydroutils 版本 ${hydroutilsVersion} 与期望 ${config.hydroutilsVersion} 不一致。`)
     }
 
+    /* ── 6b. 探测成功后再清一次字节码（specs/04 §3.2 步骤 5c 的收尾）──── */
+    // probe 自己 import matplotlib/cartopy 时会重新生成 .pyc（实测 206 个
+    // __pycache__、约 43 MB）。这一步只删字节码、不碰任何包或 tests/：
+    // 探测已经证明「删掉 tests 之后环境仍可用」，字节码本来就是可再生缓存。
+    if (slim) {
+      const swept = await pruneVenv({ io, venvDir: tmpDir, platform: io.platform, bytecodeOnly: true })
+      if (swept.length > 0) {
+        hints.push(`探测完成后又清理了 ${swept.length} 个 __pycache__ 目录（字节码可再生，省出约 40 MB）。`)
+      }
+    }
+
     /* ── 8. 原子就位：删旧 venv → rename(tmp → venv) ─────────────── */
     if (await io.fs.exists(venvDir)) await io.fs.rm(venvDir)
     await io.fs.rename(tmpDir, venvDir)
     tmpDir = null
     changed.venvCreated = true
-    changed.packagesInstalled = [spec]
+    changed.packagesInstalled = slim ? [spec, ...SLIM_DEPENDENCIES] : [spec]
     hints.push('环境已就绪：hydroutils 及其依赖已装入插件自有 venv。')
 
     /* ── 9. 写 runtime.json（含指纹）────────────────────────────── */
@@ -737,10 +1240,13 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
         ...(capabilities.unknown === true ? { unknown: true } : {}),
         ...(capabilities.warnings?.length ? { warnings: capabilities.warnings } : {}),
       },
+      // 指纹输入之一（specs/04 §3.3 修订）：记录本次是否瘦身，供下次复算与比对
+      slimEnvironment: slim,
       fingerprint: '',
     }
     state.fingerprint = fingerprintForState(state)
     await writeRuntimeState(stateRoot, state, io)
+    await writeProgress({ io, stateRoot, startedAt, stage: 'done', message: '环境已就绪' })
 
     return ensureResult({
       ready: true,
@@ -858,4 +1364,258 @@ async function recordFailure({ io, stateRoot, failure, elapsedMs }) {
   } catch {
     // 失败记录是诊断辅助，不允许影响主流程
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * 自动准备（specs/04 §3.5 A1–A7）
+ * ------------------------------------------------------------------ */
+
+/**
+ * 后台一次 ensure 的结局（**永不 reject**：激活流程只看到 resolved 值）。
+ * @typedef {object} AutoProvisionOutcome
+ * @property {boolean} skipped - 本次没有执行安装（已就绪 / 被配置关闭 / 已取消）。
+ * @property {boolean} ready - 结束后环境是否就绪。
+ * @property {true} [busy] - 锁被别的实例占用（另一个 ensure 正在装）。
+ * @property {true} [aborted] - 被 `stop()` 或外部取消中止。
+ * @property {'ready'|'disabled'} [reason] - `skipped` 的具体原因。
+ * @property {true} [verified] - 轻量就绪且后台真实校验（A2b）也通过。
+ * @property {string} [code] - 失败时的稳定错误码（如 `UPSTREAM_ERROR`）。
+ * @property {number} [elapsedMs]
+ */
+
+/**
+ * `startAutoProvision` 返回的句柄。
+ *
+ * `promise` 用于测试/排障（永不 reject）；生产代码在 `ctx.effect` 里
+ * 只 `void` 掉它，绝不 await（否则 DSH 激活会被安装阻塞）。
+ *
+ * `stop()` 幂等：中止内部 AbortController 并从注册表摘除，
+ * 因此插件卸载后不会残留悬挂的定时器/子进程引用，重新激活还能重新启动。
+ *
+ * @typedef {object} AutoProvisionHandle
+ * @property {boolean} started - 本次调用是否真的启动了后台任务。
+ * @property {string} stateRoot - 去重键（同一 stateRoot 同时只允许一个后台任务）。
+ * @property {Promise<AutoProvisionOutcome>} promise
+ * @property {() => void} stop
+ */
+
+/**
+ * 正在运行的后台准备任务：`stateRoot → handle`。
+ *
+ * 这是**幂等的唯一事实来源**：`apply()` 与适配层都可能触发启动，
+ * 重复调用会拿到同一个进行中的任务，而不会并行装两遍。
+ * @type {Map<string, AutoProvisionHandle>}
+ */
+const AUTO_PROVISION_RUNS = new Map()
+
+/**
+ * 轻量就绪判定（specs/04 §3.5 A2）：只读 `runtime.json`，**零子进程**。
+ *
+ * 判据与 `ensureEnvironment` 的复用路径**完全一致**（自洽指纹 + 配置指纹 +
+ * hydroutils 版本 + venv 路径），差别只在于「看文件、不实测 import」：
+ * 激活路径不能付 1–2 秒的 Python 启动代价（TC-04-27）。
+ *
+ * @param {{state: any, config: EnsureConfig, io: EnsureIo}} input
+ * @returns {string|null} 轻量就绪时返回 venv 解释器路径（存在性由调用方查），否则 null。
+ */
+function lightReadyPython({ state, config, io }) {
+  if (state === null || isStateUsable(state) !== true) return null
+  if (state.fingerprint !== fingerprintForState(state)) return null
+  if (state.fingerprint !== expectedFingerprintFor({ state, config })) return null
+  if (state.packages?.hydroutils !== config.hydroutilsVersion) return null
+  const venvPython = venvPythonPath(join(config.dataRoot, 'venv'), io.platform)
+  if (state.venv?.python !== venvPython) return null
+  return venvPython
+}
+
+/**
+ * 把 `runtime.json` 标记为失效（A2b 的「假绿」处理）。
+ *
+ * 选择**重写为失效记录**而不是直接删除文件，理由：
+ *   1. 保留 `invalidatedAt` / `invalidReason`，出问题时能回答「什么时候、为什么
+ *      被判无效」，而不是文件凭空消失；
+ *   2. **清掉 `venv` 与 `fingerprint`** 是关键——`isStateUsable()` 要求两者都在，
+ *      清掉后任何复用判定（手动 ensure 的快速路径、自动准备的轻量检查、status）
+ *      都不可能把它当可用环境，避免「标记了却仍被复用」的自欺。
+ *
+ * best-effort：写不进去也不影响后续 ensure（那时快速路径会实测 import 并失败，
+ * 同样会走重建），只影响可诊断性。
+ *
+ * @param {{io: EnsureIo, stateRoot: string, state: any, reason: string, invalidatedAt: string}} input
+ * @returns {Promise<void>}
+ */
+async function invalidateRuntimeState({ io, stateRoot, state, reason, invalidatedAt }) {
+  try {
+    await io.fs.mkdir(stateRoot)
+    /** @type {Record<string, unknown>} */
+    const record = {
+      schemaVersion: SCHEMA_VERSION,
+      invalidatedAt,
+      invalidReason: reason,
+      // 只留诊断信息；venv / fingerprint 刻意不写（见上面的理由 2）
+      base: state?.base ?? null,
+      packages: state?.packages ?? {},
+    }
+    await io.fs.writeFile(join(stateRoot, STATE_FILE), `${JSON.stringify(record, null, 2)}\n`)
+  } catch {
+    // 失效标记是诊断辅助，不允许影响重建流程
+  }
+}
+
+/**
+ * 后台任务主体（specs/04 §3.5 A2 / A2b）。
+ *
+ * 顺序：
+ *   1. 轻量就绪（零子进程）→ 2. **后台真实校验** `-c "import hydroutils"`；
+ *   3. 校验通过 → 什么都不做；失败 → 判「假绿」：标记 `runtime.json` 失效，
+ *      然后继续走 `ensureEnvironment` 重建（同一条后台任务，不另起进程/任务）；
+ *   4. 轻量就不就绪 → 直接 ensure。
+ *
+ * 失败**不向外抛**（A5）：`ensureEnvironment` 已经把分类信息写进
+ * `last-failure.json` 与 logs，这里只把稳定错误码回传给 `promise`，供日志/测试查看。
+ *
+ * @param {{config: EnsureConfig, io: EnsureIo, signal: AbortSignal}} input
+ * @returns {Promise<AutoProvisionOutcome>}
+ */
+async function runAutoProvision({ config, io, signal }) {
+  /** @type {any} */
+  let state = null
+  try {
+    state = await readRuntimeState(config.stateRoot, io)
+  } catch {
+    // 读状态失败不阻塞激活：按未就绪处理，ensure 会给出分类错误
+    state = null
+  }
+
+  const readyPython = lightReadyPython({ state, config, io })
+  if (readyPython !== null && (await io.fs.exists(readyPython)) === true) {
+    /* ── A2b：后台真实校验（整个任务本就在后台，不阻塞激活）─────── */
+    /** @type {{ok: boolean, reason?: string}} */
+    let verification
+    try {
+      verification = await verifyHydroutilsImport({ io, python: readyPython, signal })
+    } catch (error) {
+      if (signal.aborted) return { skipped: true, ready: false, aborted: true, code: ERROR_CODES.INTERNAL }
+      throw error
+    }
+
+    if (verification.ok === true) {
+      // 通过 → 不写盘、不更新任何 mtime（TC-04-31）
+      return { skipped: true, ready: true, reason: 'ready', verified: true }
+    }
+
+    if (signal.aborted) return { skipped: true, ready: false, aborted: true, code: ERROR_CODES.INTERNAL }
+
+    // 假绿：状态说可用、实测 import 失败（典型：darwin hardened runtime 的 Team ID）。
+    const reason = typeof verification.reason === 'string' && verification.reason !== ''
+      ? verification.reason
+      : 'import hydroutils 失败'
+    await invalidateRuntimeState({
+      io,
+      stateRoot: config.stateRoot,
+      state,
+      reason,
+      invalidatedAt: new Date(io.now()).toISOString(),
+    })
+    try {
+      io.logger?.warn?.(
+        `hydrosystem: 环境校验失败（${tail(reason, 200)}），已把 runtime.json 标记失效并开始后台重建。`,
+      )
+    } catch {
+      // 日志器不可用不影响重建
+    }
+  }
+
+  if (signal.aborted) return { skipped: true, ready: false, aborted: true }
+
+  try {
+    const result = await ensureEnvironment({ config, io, signal })
+    return {
+      skipped: false,
+      ready: result.ready === true,
+      ...(result.busy === true ? { busy: true } : {}),
+      elapsedMs: result.elapsedMs,
+    }
+  } catch (error) {
+    const code = isHydroToolError(error) ? error.code : ERROR_CODES.INTERNAL
+    if (signal.aborted) return { skipped: false, ready: false, aborted: true, code }
+    const message = error instanceof Error ? error.message : String(error)
+    io.logger?.warn?.(
+      `hydrosystem: 后台环境准备失败（${code}）：${message}（详见 ${join(config.stateRoot, FAILURE_FILE)}）`,
+    )
+    return { skipped: false, ready: false, code }
+  }
+}
+
+/**
+ * 在后台准备环境（specs/04 §3.5；**同步返回，绝不阻塞调用方**）。
+ *
+ * 行为要点：
+ *   - A1：只启动、不 await —— 调用方（`apply`）拿到句柄立即返回；
+ *   - A2：同步轻量检查（只读 runtime.json，零子进程）；
+ *   - A2b：随后在后台跑一次真实 `-c "import hydroutils"`（10s 超时）。通过 →
+ *     `skipped:true, reason:'ready', verified:true` 且零写入；失败 → 标记
+ *     `runtime.json` 失效并继续重建。该校验同样受 `stop()` 约束；
+ *   - A4：安装锁与手动 ensure 共用；锁被占时 ensure 返回 `busy`，任务直接退出；
+ *   - A5：失败只写 `last-failure.json` + 日志，`promise` 永远 resolve；
+ *   - A6：`config.autoProvision === false` 时完全不启动；
+ *   - 幂等：同一 `stateRoot` 同时只跑一个任务，重复调用返回同一个 `promise`；
+ *   - 卸载安全：`stop()` 中止任务并清理注册表，重新激活可再次启动。
+ *
+ * @param {{config: EnsureConfig, io: EnsureIo}} input
+ * @returns {AutoProvisionHandle} 句柄（`started` 表示本次是否真的启动了新任务）。
+ */
+export function startAutoProvision({ config, io }) {
+  const stateRoot = typeof config?.stateRoot === 'string' ? config.stateRoot : ''
+
+  if (config?.autoProvision === false) {
+    return {
+      started: false,
+      stateRoot,
+      promise: Promise.resolve(/** @type {AutoProvisionOutcome} */ ({ skipped: true, ready: false, reason: 'disabled' })),
+      stop() {},
+    }
+  }
+
+  const existing = stateRoot === '' ? undefined : AUTO_PROVISION_RUNS.get(stateRoot)
+  if (existing !== undefined) {
+    return { started: false, stateRoot, promise: existing.promise, stop: existing.stop }
+  }
+
+  /** @type {AbortController} */
+  const controller = new AbortController()
+  let stopped = false
+
+  /** @type {AutoProvisionHandle} */
+  const handle = {
+    started: true,
+    stateRoot,
+    promise: /** @type {any} */ (null),
+    stop() {
+      if (stopped) return
+      stopped = true
+      if (stateRoot !== '' && AUTO_PROVISION_RUNS.get(stateRoot) === handle) AUTO_PROVISION_RUNS.delete(stateRoot)
+      controller.abort()
+    },
+  }
+
+  if (stateRoot !== '') AUTO_PROVISION_RUNS.set(stateRoot, handle)
+
+  handle.promise = runAutoProvision({ config, io, signal: controller.signal })
+    // 兜底：即使 runAutoProvision 自身出了意外（例如 logger 抛错），也绝不让
+    // 激活流程看到未处理的 rejection。
+    .catch(/** @returns {AutoProvisionOutcome} */ (error) => {
+      const message = error instanceof Error ? error.message : String(error)
+      try {
+        io.logger?.warn?.(`hydrosystem: 后台环境准备异常：${message}`)
+      } catch {
+        // 日志器本身不可用时静默
+      }
+      return { skipped: false, ready: false, code: ERROR_CODES.INTERNAL }
+    })
+    .finally(() => {
+      if (stateRoot !== '' && AUTO_PROVISION_RUNS.get(stateRoot) === handle) AUTO_PROVISION_RUNS.delete(stateRoot)
+    })
+
+  return handle
 }

@@ -94,6 +94,30 @@ const MIN_INLINE_SAMPLES = 2
 /** 环境未就绪时统一的自救提示（spec R11）。 */
 const ENSURE_HINT = '调用 hydro_workspace({action:\'ensure\'}) 准备 Python 环境（约 3–8 分钟，需网络）。'
 
+/**
+ * 环境**正在准备**时的提示（specs/04 §3.5 A7）。
+ *
+ * 后台自动准备已经在跑时，绝不能再让模型 `ensure`：那只会撞安装锁。
+ * 这里给出的动作是「不动作」——等它装完再重试。
+ *
+ * @param {ProvisioningStatus} provisioning
+ * @returns {string}
+ */
+function provisioningHint(provisioning) {
+  const stage = provisioning.stage === null ? '' : `阶段 ${provisioning.stage}，`
+  if (typeof provisioning.etaSeconds === 'number' && Number.isFinite(provisioning.etaSeconds)) {
+    return `Python 环境正在准备（${stage}约剩 ${provisioning.etaSeconds} 秒），无需操作，稍后重试即可。`
+  }
+  return `Python 环境正在准备（${stage}暂时估不出剩余时间），无需操作，稍后重试即可。`
+}
+
+/**
+ * `env.status()` 里的准备中状态（specs/04 §3.5 A3 / specs/05 §2.2）。
+ * @typedef {object} ProvisioningStatus
+ * @property {string|null} stage
+ * @property {number|null} etaSeconds
+ */
+
 /** `YYYY-MM-DD` 形状校验（spec §2.1）。 */
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
@@ -110,7 +134,7 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
  *
  * @typedef {object} DiagnoseDeps
  * @property {{ maxInlineSamples?: number, allowDataOutsideWorkspace?: boolean, maxInputBytes?: number }} [config] - 已解析配置。
- * @property {{ status?: () => Promise<{ ready: boolean, hints?: string[] }> }} [env] - 环境层适配器。
+ * @property {{ status?: () => Promise<{ ready: boolean, hints?: string[], provisioning?: unknown }> }} [env] - 环境层适配器。
  * @property {{ ensure?: (agent: unknown, signal?: unknown) => Promise<string|undefined> }} [workingDirectory]
  *   `ctx.get('workingDirectory')` 的收窄视图（**可选服务**）；`ensure` 返回会话工作目录。
  * @property {unknown} [agent] - 本次调用所属 Agent（原样交给 `workingDirectory.ensure`）。
@@ -694,12 +718,47 @@ async function assertEnvironmentReady(deps) {
   if (isPlainObject(status) && status.ready === true) return
 
   const hints = normalizeStringArray(isPlainObject(status) ? status.hints : undefined)
+  const provisioning = normalizeProvisioningStatus(status)
+
+  // A7：后台自动准备已在跑 → 只报告进度，**不得**要求用户再发起一次准备
+  if (provisioning !== null) {
+    const hint = provisioningHint(provisioning)
+    hints.push(hint)
+    const eta = typeof provisioning.etaSeconds === 'number' && Number.isFinite(provisioning.etaSeconds)
+      ? `（约剩 ${provisioning.etaSeconds} 秒）`
+      : ''
+    throw new HydroToolError(
+      ERROR_CODES.ENV_NOT_READY,
+      `Python 环境正在准备中${eta}，无需操作，稍后重试。`,
+      { retryable: false, details: { hints, hint, provisioning } },
+    )
+  }
+
   hints.push(ENSURE_HINT)
   throw new HydroToolError(
     ERROR_CODES.ENV_NOT_READY,
     'Python 环境尚未就绪，无法计算指标（本工具不会自行安装环境）。',
     { details: { hints, hint: ENSURE_HINT } },
   )
+}
+
+/**
+ * 从 `env.status()` 里取出准备中状态；`active !== true` 或形状不对时返回 null。
+ *
+ * @param {unknown} status
+ * @returns {ProvisioningStatus|null}
+ */
+function normalizeProvisioningStatus(status) {
+  if (!isPlainObject(status)) return null
+  const raw = status.provisioning
+  if (!isPlainObject(raw) || raw.active !== true) return null
+  const stage = typeof raw.stage === 'string' && raw.stage.trim() !== '' ? raw.stage.trim() : null
+  /** @type {number|null} */
+  let etaSeconds = null
+  if (typeof raw.etaSeconds === 'number' && Number.isFinite(raw.etaSeconds) && raw.etaSeconds >= 0) {
+    etaSeconds = Math.round(raw.etaSeconds)
+  }
+  return { stage, etaSeconds }
 }
 
 /* ------------------------------------------------------------------ *

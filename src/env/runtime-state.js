@@ -46,6 +46,7 @@ export const STATE_FILE = 'runtime.json'
  * @property {Record<string, string>} packages - 关键包名 → 版本（hydroutils、matplotlib、cartopy…）。
  * @property {{ plotKinds: string[], missing: string[], chineseFont?: boolean, warnings?: string[], unknown?: boolean }} capabilities
  *   可选能力：可用 plot kind、缺失依赖。
+ * @property {boolean} [slimEnvironment] - 建这个 venv 时是否启用了最小依赖 + 清理（参与指纹）。
  * @property {string} fingerprint - `sha256:…`；两端任一变化都视为失效。
  */
 
@@ -59,23 +60,43 @@ export const STATE_FILE = 'runtime.json'
 /**
  * 计算运行时指纹。
  *
- * 摘要输入 = `base.version` + `hydroutilsVersion` + 排序后的 packages 键值 + 插件版本，
- * 各自成行拼接，取 sha256 前 16 字节（32 位 hex）。排序保证键序无关，
- * 因此状态文件被重排不会误判失效。
+ * 摘要输入（各自成行拼接，取 sha256 前 16 字节 = 32 位 hex）：
+ *   1. `base.version`（基底解释器版本）
+ *   2. `hydroutilsVersion`（配置里锁定的版本）
+ *   3. 排序后的 packages 键值（排序保证状态文件被重排不会误判失效）
+ *   4. 插件版本
+ *   5. **`slimEnvironment`**（是否最小依赖 + 清理）
+ *
+ * 为什么瘦身开关必须进指纹：它会实打实改变环境内容——装不装文档工具
+ * （mkdocs/gitpython/numba/rich/tqdm）、清不清 tests/__pycache__/pip。
+ * 若不进指纹，用户从 `true` 切到 `false` 后仍会复用旧环境（旧 venv 里没有
+ * 文档工具、pip 也被删了），既不符合配置、又会把「重建」藏起来不说。
+ * 代价是老状态失效一次（一次性重建），本项目尚无外部用户，可接受。
+ *
+ * `autoProvision` **刻意不**进指纹：它只决定「激活时是否自动装」，
+ * 不改变环境内容；纳入会让用户单纯关掉自动装也触发一次分钟级重建，纯亏。
  *
  * @param {object} input
  * @param {string} [input.baseVersion] - 基底解释器版本（如 `3.12.14`）。
  * @param {string} [input.hydroutilsVersion] - 配置里锁定的 hydroutils 版本。
  * @param {Record<string, string|null|undefined>} [input.packages] - 包名 → 版本。
  * @param {string} [input.pluginVersion] - 插件版本，默认 {@link PLUGIN_VERSION}。
+ * @param {boolean} [input.slimEnvironment] - 是否采用最小依赖 + 清理；缺省 false（老状态兼容）。
  * @returns {string} `sha256:<32 位 hex>`。
  */
-export function computeFingerprint({ baseVersion = '', hydroutilsVersion = '', packages = {}, pluginVersion = PLUGIN_VERSION } = {}) {
+export function computeFingerprint({
+  baseVersion = '',
+  hydroutilsVersion = '',
+  packages = {},
+  pluginVersion = PLUGIN_VERSION,
+  slimEnvironment = false,
+} = {}) {
   const packageLines = Object.keys(packages)
     .sort()
     .map((name) => `${name}=${packages[name] ?? ''}`)
     .join(';')
-  const material = [baseVersion, hydroutilsVersion, packageLines, pluginVersion].join('\n')
+  const slimLine = `slim=${slimEnvironment === true ? 'true' : 'false'}`
+  const material = [baseVersion, hydroutilsVersion, packageLines, pluginVersion, slimLine].join('\n')
   const digest = createHash('sha256').update(material, 'utf8').digest('hex')
   return `sha256:${digest.slice(0, 32)}`
 }
@@ -84,18 +105,22 @@ export function computeFingerprint({ baseVersion = '', hydroutilsVersion = '', p
  * 用状态自身记录的数据复算指纹。
  *
  * 这样「已 ready 时零子进程」才成立：不需要先 locate 基底就能判断状态是否
- * 仍与 packages 自洽（被手改或包被换掉会立刻暴露）。
+ * 仍与 packages + 瘦身开关自洽（被手改或包被换掉会立刻暴露）。
+ *
+ * `slimEnvironment` 缺省取状态里记录的开关；老状态文件没有该字段时按 false，
+ * 与 {@link computeFingerprint} 的缺省一致（升级后会因此触发一次重建）。
  *
  * @param {RuntimeState|null|undefined} state
- * @param {{ pluginVersion?: string }} [options]
+ * @param {{ pluginVersion?: string, slimEnvironment?: boolean }} [options]
  * @returns {string} 复算出的指纹（状态为 null 时给出空输入的指纹）。
  */
-export function fingerprintForState(state, { pluginVersion = PLUGIN_VERSION } = {}) {
+export function fingerprintForState(state, { pluginVersion = PLUGIN_VERSION, slimEnvironment } = {}) {
   return computeFingerprint({
     baseVersion: typeof state?.base?.version === 'string' ? state.base.version : '',
     hydroutilsVersion: typeof state?.packages?.hydroutils === 'string' ? state.packages.hydroutils : '',
     packages: state?.packages ?? {},
     pluginVersion,
+    slimEnvironment: slimEnvironment ?? state?.slimEnvironment === true,
   })
 }
 

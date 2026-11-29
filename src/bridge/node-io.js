@@ -10,7 +10,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -76,6 +76,14 @@ export function createNodeIo(options = {}) {
       /** @param {string} path */
       rm: (path) => rm(path, { recursive: true, force: true }),
       rename,
+      /**
+       * 解析符号链接到真实路径。
+       *
+       * 瘦身清理（specs/04 §3.2 5c）用它证明"没有跟随逃逸出 site-packages 的链接"；
+       * 路径不存在时抛 ENOENT，由调用方降级处理。
+       * @param {string} target
+       */
+      realpath: (target) => realpath(target),
       /**
        * 在系统临时目录下创建唯一目录。
        * @param {string} prefix

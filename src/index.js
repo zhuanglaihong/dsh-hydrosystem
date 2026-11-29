@@ -11,8 +11,10 @@
  * @module dsh-hydrosystem
  */
 
+
 import { normalizeConfig } from './config.normalize.js'
 import { createNodeIo } from './bridge/node-io.js'
+import { startAutoProvision } from './env/provision.js'
 import { registerHydroutils } from './packages/hydroutils/index.js'
 
 /**
@@ -58,8 +60,21 @@ export function apply(ctx, config) {
 
   ctx.effect(() => {
     const io = createNodeIo({ logger: pickLogger(ctx) })
+    // bridge/node-io.js 与其它包共用，保持最小面；因此在装配层补这一项。
     const isToolEnabled = (toolName) =>
       resolved.enabledTools.length === 0 || resolved.enabledTools.includes(toolName)
+
+    /**
+     * 激活即在后台准备 Python 环境（specs/04 §3.5 A1）。
+     *
+     * **绝不 await**：`startAutoProvision` 是同步函数，只登记一个后台任务就返回；
+     * 首次安装要 3–8 分钟，await 会把 DSH 激活一起卡住。
+     * 同步路径只读 runtime.json（A2：零子进程、零写入）；随后在后台做一次
+     * 真实 `import hydroutils` 校验（A2b）：通过就什么都不做，失败则把状态标记
+     * 失效并重建。失败只写 `last-failure.json` 与日志，不影响激活（A5）。
+     * `autoProvision: false` 时 `startAutoProvision` 直接返回未启动的句柄（A6）。
+     */
+    const autoProvision = startAutoProvision({ config: resolved, io })
 
     /** @type {Array<() => void>} */
     const disposers = []
@@ -82,6 +97,14 @@ export function apply(ctx, config) {
     }
 
     return () => {
+      // 先停后台任务：卸载后不得留下悬挂的定时器/子进程引用
+      try {
+        autoProvision.stop()
+      } catch (error) {
+        io.logger.warn(
+          `hydrosystem: 停止后台环境准备失败：${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
       // 逆序释放：后注册的先卸载，避免依赖顺序倒挂
       for (const dispose of disposers.reverse()) {
         try {

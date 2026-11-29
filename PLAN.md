@@ -885,3 +885,37 @@ nValid=8 · nMissing=0 · nDropped=0 · dataset 回显正常
 **由此固化的规则**：新增 R13–R19（重复时间戳、丢弃必报、路径边界、编码、字段数完整性、
 非有限值即缺测、合理性质检），以及 `test/integration/invoke-real-io.test.mjs`——
 **不造假 io**、用真实文件系统与真实子进程守护桥接契约，正是 P0 两条的根因所在。
+
+### P3-b 安装即自动准备 + 环境瘦身（2026-11-29 完成）
+
+**用户诉求**：插件装完就该直接能用，不该还要在对话里让它"准备环境"；且 500 MB 环境太重。
+
+**实现**
+
+1. **激活即自动准备**（`autoProvision` 默认 true）
+   - `apply()` 内同步只做"读 runtime.json + 检查解释器存在"（零子进程，启动不变慢）
+   - 随后**后台**启动真实准备，绝不 await
+   - 进度写 `<stateRoot>/provision-progress.json`：`locate(5) → venv(15) → install(60) → prune(80) → probe(90) → done(100)`
+   - 准备期间调用工具 → 提示"环境正在准备（约剩 N 秒），无需操作"，**不再要求用户发起准备**
+   - 幂等：按 stateRoot 去重，重复激活只装一次；`stop()` 可中止且无悬挂
+   - **防假绿**：轻量就绪后异步跑一次 `import hydroutils`，失败则把 `runtime.json` 标记失效并自动重建
+
+2. **环境瘦身**（`slimEnvironment` 默认 true）
+   - 根因：上游把**文档工具声明成运行时依赖**（mkdocs 全家桶、mkdocstrings、gitpython、numba、rich、tqdm），实测多装约 190 MB
+   - 做法：`pip install --no-deps hydroutils` + 显式最小依赖清单；随后**递归**清理 site-packages 内
+     `tests/`（61 个、156 MB）、`__pycache__/`、顶层 `pip` 与 `bin/pip*`
+   - 安全护栏：只在 site-packages 内、每路径 `realpath` 校验、不跟随逃逸符号链接、单条失败继续
+   - 清理在探测之前；探测后再次清扫字节码
+
+**真实用户流程验收**（关掉再打开插件，全程不说一句话）
+
+| 时刻 | 事件 |
+|---|---|
+| 0:00 | 启用插件（`application: applied`） |
+| 0:08 | 进度文件出现：`stage=install 60%`，`venv.tmp-763c926f` 已建 |
+| 1:33 | `stage=done 100%`「环境已就绪」；`venv` 就位，无 tmp 残留 |
+| — | 体积 **211 MB**（≈原方案 500 MB 的 42%） |
+| — | 生产解释器 `sys.prefix = ~/.dsh/data/hydrosystem/venv`，10 个依赖版本齐全 |
+| — | 真实诊断跑通：NSE 0.9978 · KGE 0.9835 · RMSE 0.1342 |
+
+**已知边界（诚实记录）**：首次实际调用后 Python 会重新生成字节码，稳态约 **254 MB**（缓存机制，非包内容）。

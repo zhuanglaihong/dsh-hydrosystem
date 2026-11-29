@@ -13,10 +13,20 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { PLOT_KINDS, PROBE_MODULES, ensureEnvironment, probeCapabilities } from '../../src/env/provision.js'
+import {
+  PLOT_KINDS,
+  PROBE_MODULES,
+  PROGRESS_FILE,
+  SLIM_DEPENDENCIES,
+  ensureEnvironment,
+  probeCapabilities,
+  readProvisioning,
+  startAutoProvision,
+} from '../../src/env/provision.js'
 import {
   PLUGIN_VERSION,
   SCHEMA_VERSION,
+  computeFingerprint,
   fingerprintForState,
   writeRuntimeState,
 } from '../../src/env/runtime-state.js'
@@ -88,6 +98,8 @@ function createFakeIo(options = {}) {
   const files = new Map(Object.entries(options.files ?? {}))
   /** @type {Set<string>} */
   const dirs = new Set()
+  /** @type {Map<string, string>} 符号链接：链接路径 → 目标路径（模拟 lstat 与 realpath 的差异） */
+  const links = new Map(Object.entries(options.symlinks ?? {}))
   /** @type {{ op: string, args: string[] }[]} */
   const ops = []
   /** @type {{ argv: string[], aborted: boolean, timeoutMs?: number }[]} */
@@ -113,6 +125,7 @@ function createFakeIo(options = {}) {
   const io = {
     files,
     dirs,
+    links,
     ops,
     runs,
     addDir,
@@ -124,7 +137,7 @@ function createFakeIo(options = {}) {
     fs: {
       /** @param {string} p */
       async exists(p) {
-        return files.has(p) || dirs.has(p)
+        return files.has(p) || dirs.has(p) || links.has(p)
       },
       /** @param {string} p */
       async readFile(p) {
@@ -145,6 +158,10 @@ function createFakeIo(options = {}) {
       /** @param {string} p */
       async rm(p) {
         ops.push({ op: 'rm', args: [p] })
+        // 符号链接只删链接本身，绝不动目标（与真实 fs.rm 的 lstat 语义一致）
+        for (const key of [...links.keys()]) {
+          if (key === p || key.startsWith(p + path.sep)) links.delete(key)
+        }
         for (const key of [...files.keys()]) {
           if (key === p || key.startsWith(p + path.sep)) files.delete(key)
         }
@@ -170,6 +187,14 @@ function createFakeIo(options = {}) {
             moved = true
           }
         }
+        // 符号链接随目录一起搬迁（链接目标不变）
+        for (const [key, value] of [...links.entries()]) {
+          if (key === from || key.startsWith(from + path.sep)) {
+            links.delete(key)
+            links.set(to + key.slice(from.length), value)
+            moved = true
+          }
+        }
         if (!moved && files.has(from)) {
           const value = files.get(from)
           files.delete(from)
@@ -180,6 +205,8 @@ function createFakeIo(options = {}) {
       },
       /** @param {string} p */
       async stat(p) {
+        // stat 跟随符号链接（与 node:fs/promises.stat 一致）；lstat 才看链接本身
+        if (links.has(p)) return io.fs.stat(/** @type {string} */ (links.get(p)))
         return {
           mtimeMs: NOW,
           isFile: files.has(p),
@@ -187,12 +214,33 @@ function createFakeIo(options = {}) {
           size: files.has(p) ? String(files.get(p)).length : 0,
         }
       },
+      /**
+       * 解析符号链接后的真实路径（模拟 node:fs/promises.realpath）。
+       * 支持「链接本身就是路径」与「路径落在被链接目录之下」两种形态。
+       * @param {string} p
+       */
+      async realpath(p) {
+        const resolved = path.resolve(p)
+        if (links.has(resolved)) return io.fs.realpath(/** @type {string} */ (links.get(resolved)))
+        // 最长前缀匹配：路径的某一级祖先若是指向别处的链接，整体要重定位
+        let dir = path.dirname(resolved)
+        while (dir !== path.dirname(dir)) {
+          if (links.has(dir)) {
+            return io.fs.realpath(path.join(/** @type {string} */ (links.get(dir)), path.relative(dir, resolved)))
+          }
+          dir = path.dirname(dir)
+        }
+        if (!files.has(resolved) && !dirs.has(resolved)) {
+          throw Object.assign(new Error(`ENOENT: ${resolved}`), { code: 'ENOENT' })
+        }
+        return resolved
+      },
       /** @param {string} p */
       async readdir(p) {
         if (!dirs.has(p)) throw Object.assign(new Error(`ENOENT: ${p}`), { code: 'ENOENT' })
         const names = new Set()
         const prefix = p.endsWith(path.sep) ? p : p + path.sep
-        for (const candidate of [...files.keys(), ...dirs]) {
+        for (const candidate of [...files.keys(), ...dirs, ...links.keys()]) {
           if (candidate.startsWith(prefix) && candidate !== p) {
             const rest = candidate.slice(prefix.length)
             if (rest !== '' && !rest.includes(path.sep)) names.add(rest)
@@ -259,6 +307,8 @@ function usableState(overrides = {}) {
     venv: { python: VENV_PYTHON, createdAt: '2026-11-29T00:00:00.000Z' },
     packages: { hydroutils: '0.2.0', matplotlib: '3.9.2', seaborn: '0.13.2', cartopy: '0.23.0' },
     capabilities: { plotKinds: PLOT_KINDS.filter((kind) => kind !== 'map'), missing: [], chineseFont: false },
+    // 指纹输入（specs/04 §3.3 修订）：瘦身开关会改变环境内容，必须记录并参与指纹
+    slimEnvironment: true,
     fingerprint: '',
     ...overrides,
   }
@@ -394,7 +444,8 @@ describe('TC-04-07 首次安装先写 tmp 再原子就位', () => {
     assert.equal(io.dirs.has(VENV_DIR), true)
     assert.ok(io.files.has(VENV_PYTHON), 'venv 内应有 python')
     assert.equal(result.python, VENV_PYTHON)
-    assert.deepEqual(result.changed.packagesInstalled, ['hydroutils==0.2.0'])
+    // slim 是默认（specs/04 §3.2 步骤 5a/5b）：安装清单 = hydroutils 本体 + 显式运行时依赖
+    assert.deepEqual(result.changed.packagesInstalled, ['hydroutils==0.2.0', ...SLIM_DEPENDENCIES])
     assert.equal(result.changed.venvCreated, true)
     assert.equal(result.changed.reused, false)
     // runtime.json 已写入
@@ -403,7 +454,8 @@ describe('TC-04-07 首次安装先写 tmp 再原子就位', () => {
 
   test('TC-04-07 pip 在 venv 内的 tmp python 上执行，且带 --disable-pip-version-check', async () => {
     const io = createFakeIo()
-    await ensureEnvironment({ config: makeConfig(), io })
+    // 本条验「退回完整安装」的 argv（slim 默认的两条 pip 见 TC-04-24）
+    await ensureEnvironment({ config: makeConfig({ slimEnvironment: false }), io })
     const tmpDir = tmpDirFromRuns(io)
 
     const pipRun = io.runs.find((r) => r.argv.includes('pip'))
@@ -1043,7 +1095,8 @@ describe('TC-04-22 快速路径实测失败 → 视为不可用并重建', () =>
     assert.equal(result.changed.reused, false)
     assert.equal(result.changed.venvCreated, true)
     assert.equal(importCheckRuns(io).length, 1, '验证失败后不得重复验证')
-    assert.equal(pipRuns(io).length, 1, '必须走一次 pip 安装')
+    // slim 默认（specs/04 §3.2 步骤 5a/5b）：一条 --no-deps + 一条显式依赖
+    assert.equal(pipRuns(io).length, 2, '必须走 pip 安装（slim 默认两条）')
     assert.ok(
       result.warnings.some((warning) => warning.includes('hydroutils')),
       '重建时必须留下「复用验证失败」的 warning，便于排障',
@@ -1079,7 +1132,7 @@ describe('TC-04-22 快速路径实测失败 → 视为不可用并重建', () =>
 
     assert.equal(result.ready, true, '验证抛错不得变成未分类异常')
     assert.equal(result.changed.venvCreated, true)
-    assert.equal(pipRuns(io).length, 1)
+    assert.equal(pipRuns(io).length, 2)
   })
 })
 
@@ -1184,6 +1237,928 @@ describe('TC-04-23 探测结果显示 hydroutils 缺失 → 硬否决', () => {
     assert.equal(result.capabilities.plotKinds.includes('map'), false)
     assert.equal(result.capabilities.plotKinds.length, 7)
     assert.ok(io.files.has(VENV_PYTHON))
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * TC-04-24..26 —— 最小依赖安装 + 清理（specs/04 §3.2 步骤 5a/5b/5c）
+ * ------------------------------------------------------------------ */
+
+/** venv 的 site-packages 目录（posix 布局，与实现的扫描口径一致）。 */
+function sitePackagesOf(venvDir, version = 'python3.12') {
+  return path.join(venvDir, 'lib', version, 'site-packages')
+}
+
+/**
+ * 往新造的 venv 里塞「可清理的垃圾」：测试目录、字节码目录、pip 与其 dist-info、
+ * 以及 bin 下的 pip 脚本。用来验证 §3.2 步骤 5c 的删除清单。
+ *
+ * @param {any} io - 假 io（此刻已存在）。
+ * @param {string} venvDir
+ */
+/** site-packages 内真实业务包的文件（清理后必须一个不少）。 */
+const KEPT_MODULE_FILES = [
+  'pkg/__init__.py',
+  'pkg/core.py',
+  'pkg/sub/__init__.py',
+  'pkg/sub/util.py',
+]
+
+/** site-packages 内嵌套的测试目录/字节码（递归清理必须删掉）。 */
+const NESTED_JUNK_FILES = [
+  'pkg/tests/test_core.py',
+  'pkg/tests/conftest.py',
+  'pkg/sub/tests/test_util.py',
+  'pkg/sub/__pycache__/util.cpython-312.pyc',
+  'pkg/__pycache__/core.cpython-312.pyc',
+]
+
+function seedVenvJunk(io, venvDir) {
+  const sitePackages = sitePackagesOf(venvDir)
+  // 顶层垃圾：pip 类只清顶层；tests/test/__pycache__ 由递归清理负责
+  for (const name of ['tests', 'test', '__pycache__', 'pip', 'pip-24.0.dist-info']) {
+    io.addDir(path.join(sitePackages, name))
+    io.files.set(path.join(sitePackages, name, 'MARKER'), name)
+  }
+  // 真实第三方包：不得删
+  for (const name of ['numpy', 'hydroutils']) {
+    io.addDir(path.join(sitePackages, name))
+    io.files.set(path.join(sitePackages, name, 'MARKER'), name)
+  }
+  // 真实业务包 + 其中的嵌套垃圾（对应实测的 61 个嵌套 tests/）
+  for (const rel of [...KEPT_MODULE_FILES, ...NESTED_JUNK_FILES]) {
+    const full = path.join(sitePackages, rel)
+    io.addDir(path.dirname(full))
+    io.files.set(full, rel)
+  }
+  // 真实 venv 的 pip 脚本：posix 是 bin/pip*，win32 是 Scripts/pip*.exe
+  for (const name of ['pip', 'pip3', 'pip3.12']) {
+    io.files.set(path.join(venvDir, 'bin', name), '')
+  }
+  io.files.set(path.join(venvDir, 'bin', 'python3'), '')
+}
+
+/** 取 VENV_DIR 的 site-packages 下剩余文件（相对路径，posix 分隔，排好序）。 */
+function remainingSitePackagesFiles(io) {
+  const sitePackages = sitePackagesOf(VENV_DIR)
+  return [...io.files.keys()]
+    .filter((p) => p.startsWith(sitePackages + path.sep))
+    .map((p) => path.relative(sitePackages, p).split(path.sep).join('/'))
+    .sort()
+}
+
+/**
+ * 在假 io 上记录 rm 与 run 的**统一时间线**，用于断言「清理发生在探测之前」。
+ *
+ * `io.ops` 与 `io.runs` 是两个独立数组，单看其中一个无法判断跨类顺序，
+ * 因此这里把两类事件合到一个数组里。
+ *
+ * @param {any} io
+ * @returns {Array<{kind: 'rm'|'run', at: string}>}
+ */
+function trackTimeline(io) {
+  /** @type {Array<{kind: 'rm'|'run', at: string}>} */
+  const timeline = []
+  const realRm = io.fs.rm
+  io.fs.rm = async (p) => {
+    timeline.push({ kind: 'rm', at: p })
+    return realRm(p)
+  }
+  const realRun = io.run
+  io.run = async (argv, opts) => {
+    timeline.push({ kind: 'run', at: argv.join(' ') })
+    return realRun(argv, opts)
+  }
+  return timeline
+}
+
+/**
+ * 记录每一次 writeFile，用于还原进度文件（其内容会被后续阶段覆盖）。
+ * @param {any} io
+ * @returns {Array<{path: string, text: string}>}
+ */
+function trackWrites(io) {
+  /** @type {Array<{path: string, text: string}>} */
+  const writes = []
+  const real = io.fs.writeFile
+  io.fs.writeFile = async (p, text) => {
+    writes.push({ path: p, text })
+    return real(p, text)
+  }
+  return writes
+}
+
+/** 从写入历史里取出进度快照序列（按写入顺序）。 */
+function progressSnapshots(writes) {
+  const progressPath = path.join(STATE_ROOT, PROGRESS_FILE)
+  return writes
+    .filter((item) => item.path === progressPath)
+    .map((item) => JSON.parse(item.text))
+}
+
+describe('TC-04-24 slimEnvironment 最小依赖安装', () => {
+  test('TC-04-24 slim 默认：pip 恰好两条（--no-deps hydroutils + 显式依赖清单），绝不出现文档工具', async () => {
+    const io = createFakeIo()
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+
+    assert.equal(result.ready, true)
+    const tmpDir = tmpDirFromRuns(io)
+    const tmpPython = path.join(tmpDir, 'bin', 'python')
+    const pips = pipRuns(io)
+
+    assert.equal(pips.length, 2, 'slim 模式必须且只需两条 pip 调用（specs/04 §3.2 步骤 5a/5b）')
+    assert.deepEqual(pips[0].argv, [
+      tmpPython, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-deps', 'hydroutils==0.2.0',
+    ], '5a：先以 --no-deps 只装 hydroutils 本体')
+    assert.deepEqual(pips[1].argv, [
+      tmpPython, '-m', 'pip', 'install', '--disable-pip-version-check', ...SLIM_DEPENDENCIES,
+    ], '5b：再显式安装运行时依赖清单')
+
+    // 显式清单必须覆盖运行必需项
+    for (const name of ['numpy', 'pandas', 'scipy', 'matplotlib', 'seaborn', 'cartopy', 'xarray', 'pint', 'pint-xarray', 'hydroerr', 'tzfpy', 'pytz', 'requests', 'async-retriever']) {
+      assert.ok(SLIM_DEPENDENCIES.includes(name), `显式依赖清单缺少 ${name}`)
+    }
+
+    // 文档工具绝不出现（直接 pip install hydroutils 会把它们拖进来，实测多占约 190 MB）
+    const argvText = pips.flatMap((run) => run.argv).join(' ').toLowerCase()
+    for (const banned of ['mkdocs', 'mkdocstrings', 'gitpython', 'numba', 'rich', 'tqdm']) {
+      assert.equal(argvText.includes(banned), false, `pip argv 中不得出现 ${banned}`)
+    }
+  })
+
+  test('TC-04-24 pipIndexUrl 在两条 pip 上都追加 --index-url', async () => {
+    const io = createFakeIo()
+    await ensureEnvironment({ config: makeConfig({ pipIndexUrl: 'https://mirror.example/simple' }), io })
+    const pips = pipRuns(io)
+    assert.equal(pips.length, 2)
+    for (const run of pips) {
+      const indexAt = run.argv.indexOf('--index-url')
+      assert.ok(indexAt > 0, `每条 pip 都必须带 --index-url：${run.argv.join(' ')}`)
+      assert.equal(run.argv[indexAt + 1], 'https://mirror.example/simple')
+    }
+  })
+
+  test('TC-04-24 slimEnvironment:false：退回单条完整安装（含文档工具），且不做清理', async () => {
+    /** @type {any} */
+    let io
+    io = createFakeIo({ onCreateVenv: (venvDir) => seedVenvJunk(io, venvDir) })
+    const timeline = trackTimeline(io)
+
+    const result = await ensureEnvironment({ config: makeConfig({ slimEnvironment: false }), io })
+
+    assert.equal(result.ready, true)
+    const pips = pipRuns(io)
+    assert.equal(pips.length, 1, '关闭瘦身时只允许一条 pip')
+    assert.equal(pips[0].argv[5], 'hydroutils==0.2.0', '退回 pip install hydroutils==<ver>')
+    assert.equal(pips[0].argv.includes('--no-deps'), false, '关闭瘦身时不得加 --no-deps')
+    assert.deepEqual(result.changed.packagesInstalled, ['hydroutils==0.2.0'])
+
+    // 不清理：seed 进去的 tests / pip 目录必须还在（就位后在 VENV_DIR 里看）
+    const sitePackages = sitePackagesOf(VENV_DIR)
+    assert.equal(io.files.has(path.join(sitePackages, 'tests', 'MARKER')), true, '关闭瘦身时不得删除 tests/')
+    assert.equal(io.files.has(path.join(VENV_DIR, 'bin', 'pip')), true, '关闭瘦身时不得删除 bin/pip')
+    assert.equal(timeline.filter((event) => event.kind === 'rm').length, 0, '关闭瘦身时不得有任何 rm')
+  })
+})
+
+describe('TC-04-25 slim 清理阶段（必须在探测之前）', () => {
+  test('TC-04-25 递归删除任意层级的 tests/test/__pycache__ + 顶层 pip，真实模块零误删，且清理先于探测', async () => {
+    /** @type {any} */
+    let io
+    io = createFakeIo({ onCreateVenv: (venvDir) => seedVenvJunk(io, venvDir) })
+    const timeline = trackTimeline(io)
+    const writes = trackWrites(io)
+
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+    assert.equal(result.ready, true)
+
+    // 清理发生在 tmp 阶段、就位发生在清理之后：因此存活文件要去 VENV_DIR 里看
+    const sitePackages = sitePackagesOf(VENV_DIR)
+    // 顶层：tests / test / __pycache__ / pip / pip-*.dist-info 全部消失
+    for (const name of ['tests', 'test', '__pycache__', 'pip', 'pip-24.0.dist-info']) {
+      assert.equal(
+        io.files.has(path.join(sitePackages, name, 'MARKER')),
+        false,
+        `site-packages/${name} 必须被删除`,
+      )
+      assert.equal(io.dirs.has(path.join(sitePackages, name)), false, `site-packages/${name} 目录必须被删除`)
+    }
+    // 嵌套（实测里 61 个、共 156 MB 的那一类）：任意层级的 tests/__pycache__ 也要删
+    for (const rel of ['pkg/tests', 'pkg/sub/tests', 'pkg/__pycache__', 'pkg/sub/__pycache__']) {
+      assert.equal(io.dirs.has(path.join(sitePackages, rel)), false, `${rel} 目录必须被删除（递归）`)
+    }
+    for (const rel of NESTED_JUNK_FILES) {
+      assert.equal(io.files.has(path.join(sitePackages, rel)), false, `${rel} 必须被删除（递归）`)
+    }
+
+    // 真实模块零误删：同名目录的兄弟文件、包内 .py 全部保留
+    for (const rel of KEPT_MODULE_FILES) {
+      assert.equal(io.files.has(path.join(sitePackages, rel)), true, `${rel} 不得被误删`)
+    }
+    assert.equal(io.files.has(path.join(sitePackages, 'pkg', 'tests')), false)
+    assert.equal(io.dirs.has(path.join(sitePackages, 'pkg')), true, 'pkg 包目录必须保留')
+
+    // 运行必需的东西不能被削掉
+    assert.equal(io.files.has(path.join(sitePackages, 'numpy', 'MARKER')), true, 'numpy 不得被删')
+    assert.equal(io.files.has(path.join(sitePackages, 'hydroutils', 'MARKER')), true, 'hydroutils 不得被删')
+    assert.equal(io.files.has(path.join(VENV_DIR, 'bin', 'python')), true, 'venv 解释器不得被删')
+    assert.equal(io.files.has(path.join(VENV_DIR, 'bin', 'python3')), true, 'bin/python3 不得被删')
+
+    for (const name of ['pip', 'pip3', 'pip3.12']) {
+      assert.equal(io.files.has(path.join(VENV_DIR, 'bin', name)), false, `venv bin/${name} 必须被删除`)
+    }
+
+    // 递归清理后 site-packages 的剩余文件清单（用例报告需要这个数字）
+    const remaining = remainingSitePackagesFiles(io)
+    assert.deepEqual(remaining, [
+      'hydroutils/MARKER',
+      'numpy/MARKER',
+      ...KEPT_MODULE_FILES,
+    ].sort(), `递归清理后应只剩 6 个文件，实际：${remaining.join(', ')}`)
+    assert.equal(remaining.length, 6, '剩余条目数应为 6（2 个第三方包 marker + 4 个真实模块文件）')
+
+    // 顺序：清理（rm site-packages/…）必须早于探测子进程
+    const firstRm = timeline.findIndex((event) => event.kind === 'rm' && event.at.includes('site-packages'))
+    const probeAt = timeline.findIndex((event) => event.kind === 'run' && event.at.includes('probe.py'))
+    assert.ok(firstRm >= 0, '必须有清理动作')
+    assert.ok(probeAt >= 0, '必须有探测动作')
+    assert.ok(firstRm < probeAt, '清理必须在 probeCapabilities 之前执行（specs/04 §3.2 步骤 5c→6）')
+
+    // 进度阶段：prune(80) 必须早于 probe(90)
+    const stages = progressSnapshots(writes).map((item) => item.stage)
+    assert.ok(stages.indexOf('prune') < stages.indexOf('probe'), `阶段顺序必须是 prune → probe：${stages.join(' → ')}`)
+  })
+
+  test('TC-04-25b 清理只作用于 site-packages 内部：venv 其它位置的 tests 目录保持原样', async () => {
+    /** @type {any} */
+    let io
+    io = createFakeIo({
+      onCreateVenv: (venvDir) => {
+        seedVenvJunk(io, venvDir)
+        // site-packages 之外：绝不能碰
+        const outsideTests = path.join(venvDir, 'outside', 'tests')
+        io.addDir(outsideTests)
+        io.files.set(path.join(outsideTests, 'keep.py'), 'x')
+        const libTests = path.join(venvDir, 'lib', 'python3.12', 'tests')
+        io.addDir(libTests)
+        io.files.set(path.join(libTests, 'keep.py'), 'x')
+      },
+    })
+
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+    assert.equal(result.ready, true)
+
+    assert.equal(
+      io.files.has(path.join(VENV_DIR, 'outside', 'tests', 'keep.py')),
+      true,
+      'site-packages 之外的 tests 目录不得被删',
+    )
+    assert.equal(
+      io.files.has(path.join(VENV_DIR, 'lib', 'python3.12', 'tests', 'keep.py')),
+      true,
+      'site-packages 的兄弟目录 tests 不得被删',
+    )
+  })
+
+  test('TC-04-25c 符号链接指向 site-packages 外时：不跟随、不删除目标', async () => {
+    const outsideTarget = path.join(BASE, 'outside-target')
+    /** @type {any} */
+    let io
+    io = createFakeIo({
+      onCreateVenv: (venvDir) => {
+        seedVenvJunk(io, venvDir)
+        const sitePackages = sitePackagesOf(venvDir)
+        // site-packages 之外的真实目录（被链接指向）—— 绝不能删
+        io.addDir(outsideTarget)
+        io.files.set(path.join(outsideTarget, 'precious.py'), 'x')
+        io.addDir(path.join(outsideTarget, 'tests'))
+        io.files.set(path.join(outsideTarget, 'tests', 'keep.py'), 'x')
+        // 1) 目录链接：遍历不得跳进去
+        io.addDir(path.join(sitePackages, 'escaped'))
+        io.links.set(path.join(sitePackages, 'escaped'), outsideTarget)
+        // 2) 名字正好是 tests 的链接：不得跟随删目标
+        io.links.set(path.join(sitePackages, 'linked-tests'), path.join(outsideTarget, 'tests'))
+      },
+    })
+
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+    assert.equal(result.ready, true)
+
+    assert.equal(io.files.has(path.join(outsideTarget, 'precious.py')), true, '逃逸链接的目标文件不得被删')
+    assert.equal(io.files.has(path.join(outsideTarget, 'tests', 'keep.py')), true, '逃逸链接目标里的 tests 不得被删')
+    // 保守策略：逃逸链接本身也不删（不跟随、不动）
+    assert.equal(io.links.has(path.join(sitePackagesOf(VENV_DIR), 'escaped')), true, '逃逸目录链接应原样保留')
+    assert.equal(io.links.has(path.join(sitePackagesOf(VENV_DIR), 'linked-tests')), true, '逃逸 tests 链接应原样保留')
+  })
+
+  test('TC-04-25d 探测成功后再扫一次字节码：probe 生成的 __pycache__ 不留在成品 venv 里', async () => {
+    /** @type {any} */
+    let io
+    io = createFakeIo({
+      onRun: async ({ argv }) => {
+        if (argv[1] === '-V') return { code: 0, stdout: 'Python 3.12.14\n', stderr: '' }
+        if (argv[1] === '-m' && argv[2] === 'venv') {
+          const venvDir = argv[3]
+          io.addDir(path.join(venvDir, 'bin'))
+          io.files.set(path.join(venvDir, 'bin', 'python'), '')
+          seedVenvJunk(io, venvDir)
+          return { code: 0, stdout: '', stderr: '' }
+        }
+        if (argv.includes('pip')) return { code: 0, stdout: 'ok', stderr: '' }
+        if (argv.some((item) => item.endsWith('probe.py'))) {
+          // 模拟真实 probe：import matplotlib/cartopy 时 Python 会重新生成 .pyc
+          const venvDir = path.dirname(path.dirname(argv[0]))
+          const sitePackages = sitePackagesOf(venvDir)
+          io.addDir(path.join(sitePackages, '__pycache__'))
+          io.files.set(path.join(sitePackages, '__pycache__', 'probe.cpython-312.pyc'), 'x')
+          io.addDir(path.join(sitePackages, 'pkg', '__pycache__'))
+          io.files.set(path.join(sitePackages, 'pkg', '__pycache__', 'core.cpython-312.pyc'), 'x')
+          return { code: 0, stdout: `${JSON.stringify(defaultProbe())}\n`, stderr: '' }
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      },
+    })
+    const timeline = trackTimeline(io)
+
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+    assert.equal(result.ready, true)
+
+    const sitePackages = sitePackagesOf(VENV_DIR)
+    assert.equal(
+      io.files.has(path.join(sitePackages, '__pycache__', 'probe.cpython-312.pyc')),
+      false,
+      'probe 生成的顶层 __pycache__ 必须被清掉',
+    )
+    assert.equal(
+      io.files.has(path.join(sitePackages, 'pkg', '__pycache__', 'core.cpython-312.pyc')),
+      false,
+      'probe 重新生成的嵌套 __pycache__ 也必须被清掉',
+    )
+    // 只清字节码：真实模块与包目录不得受影响
+    for (const rel of KEPT_MODULE_FILES) {
+      assert.equal(io.files.has(path.join(sitePackages, rel)), true, `${rel} 不得被误删`)
+    }
+    assert.ok(
+      result.hints.some((hint) => hint.includes('探测完成后又清理')),
+      `hints 应说明探测后还清了一次字节码：${result.hints}`,
+    )
+
+    // 顺序：这次清扫必须在 probe 之后（tests/ 的不可逆清理仍在 probe 之前）
+    const probeAt = timeline.findIndex((event) => event.kind === 'run' && event.at.includes('probe.py'))
+    const lastRm = timeline.map((event) => event.kind).lastIndexOf('rm')
+    assert.ok(probeAt >= 0)
+    assert.ok(lastRm > probeAt, '字节码清扫必须发生在探测成功之后')
+  })
+
+  test('TC-04-25 清理是 best-effort：site-packages 不存在也不影响安装成功', async () => {
+    // 默认假 io 的 venv 没有 lib/，readdir 会抛 ENOENT，清理必须静默跳过
+    const io = createFakeIo()
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+    assert.equal(result.ready, true)
+    assert.equal(result.changed.venvCreated, true)
+  })
+})
+
+describe('TC-04-26 清理后探测缺 hydroutils → 提示关闭瘦身', () => {
+  test('TC-04-26 slim 下探测 missing 含 hydroutils → ENV_NOT_READY，hint 指向 slimEnvironment:false', async () => {
+    const io = createFakeIo({
+      onRun: async ({ argv }) => {
+        if (argv[1] === '-V') return { code: 0, stdout: 'Python 3.12.14\n', stderr: '' }
+        if (argv[1] === '-m' && argv[2] === 'venv') {
+          const venvDir = argv[3]
+          io.addDir(path.join(venvDir, 'bin'))
+          io.files.set(path.join(venvDir, 'bin', 'python'), '')
+          return { code: 0, stdout: '', stderr: '' }
+        }
+        if (argv.includes('pip')) return { code: 0, stdout: 'ok', stderr: '' }
+        return { code: 0, stdout: `${JSON.stringify(defaultProbe({ missing: ['hydroutils'] }))}\n`, stderr: '' }
+      },
+    })
+
+    const error = await ensureEnvironment({ config: makeConfig(), io }).then(
+      () => null,
+      (e) => e,
+    )
+
+    assert.ok(isHydroToolError(error))
+    assert.equal(error.code, ERROR_CODES.ENV_NOT_READY)
+    assert.equal(error.retryable, false)
+    assert.match(String(error.details.hint), /slimEnvironment/)
+    assert.match(String(error.details.hint), /false/)
+    assert.match(String(error.details.hint), /瘦身/)
+    assert.equal(io.files.has(VENV_PYTHON), false, '否决时不得就位')
+  })
+
+  test('TC-04-26 slimEnvironment:false 时探测缺 hydroutils 不出现瘦身提示（按原分类归因）', async () => {
+    const io = createFakeIo({
+      onRun: async ({ argv }) => {
+        if (argv[1] === '-V') return { code: 0, stdout: 'Python 3.12.14\n', stderr: '' }
+        if (argv[1] === '-m' && argv[2] === 'venv') {
+          const venvDir = argv[3]
+          io.addDir(path.join(venvDir, 'bin'))
+          io.files.set(path.join(venvDir, 'bin', 'python'), '')
+          return { code: 0, stdout: '', stderr: '' }
+        }
+        if (argv.includes('pip')) return { code: 0, stdout: 'ok', stderr: '' }
+        return { code: 0, stdout: `${JSON.stringify(defaultProbe({ missing: ['hydroutils'] }))}\n`, stderr: '' }
+      },
+    })
+
+    const error = await ensureEnvironment({ config: makeConfig({ slimEnvironment: false }), io }).then(
+      () => null,
+      (e) => e,
+    )
+    assert.ok(isHydroToolError(error))
+    assert.equal(error.code, ERROR_CODES.ENV_NOT_READY)
+    assert.equal(/slimEnvironment/.test(String(error.details.hint)), false, '未瘦身时不应提示关闭瘦身')
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * A3 进度文件（specs/04 §3.5）
+ * ------------------------------------------------------------------ */
+
+describe('TC-04-28 A3 进度文件', () => {
+  test('A3 slim 安装：进度按 locate(5) → venv(15) → install(60) → prune(80) → probe(90) → done(100) 推进', async () => {
+    const io = createFakeIo()
+    const writes = trackWrites(io)
+
+    await ensureEnvironment({ config: makeConfig(), io })
+
+    const progressPath = path.join(STATE_ROOT, PROGRESS_FILE)
+    assert.ok(io.files.has(progressPath), '安装结束必须留下进度文件')
+
+    const snapshots = progressSnapshots(writes)
+    assert.deepEqual(snapshots.map((item) => item.stage), ['locate', 'venv', 'install', 'prune', 'probe', 'done'])
+    assert.deepEqual(snapshots.map((item) => item.percent), [5, 15, 60, 80, 90, 100])
+
+    const last = snapshots.at(-1)
+    assert.deepEqual(Object.keys(last).sort(), ['message', 'percent', 'stage', 'startedAt', 'updatedAt'])
+    assert.equal(last.startedAt, new Date(NOW).toISOString())
+    assert.equal(last.updatedAt, new Date(NOW).toISOString())
+    assert.equal(typeof last.message, 'string')
+    assert.ok(last.message.length > 0)
+  })
+
+  test('A3 slimEnvironment:false 时不存在 prune 阶段', async () => {
+    const io = createFakeIo()
+    const writes = trackWrites(io)
+    await ensureEnvironment({ config: makeConfig({ slimEnvironment: false }), io })
+    const stages = progressSnapshots(writes).map((item) => item.stage)
+    assert.deepEqual(stages, ['locate', 'venv', 'install', 'probe', 'done'])
+  })
+
+  test('A3 复用已就绪环境：不写进度文件（不打扰用户已有的状态）', async () => {
+    const io = createFakeIo()
+    await seedState(io, usableState())
+    io.files.set(VENV_PYTHON, '')
+    const writes = trackWrites(io)
+
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+    assert.equal(result.ready, true)
+    assert.deepEqual(progressSnapshots(writes), [])
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * 自动准备（specs/04 §3.5 A1–A7）
+ * ------------------------------------------------------------------ */
+
+/** 进度文件路径（stateRoot 内）。 */
+const PROGRESS_PATH = path.join(STATE_ROOT, PROGRESS_FILE)
+
+/**
+ * 造一个「pip 会一直卡住，直到显式 release 或 abort」的假 io，用于验证非阻塞。
+ * @returns {{ io: any, release: () => void }}
+ */
+function createGatedIo() {
+  let open
+  let released = false
+  const gate = new Promise((resolve) => {
+    open = resolve
+  })
+  /** @type {any} */
+  let io
+  io = createFakeIo({
+    onRun: async ({ argv, opts }) => {
+      if (argv[1] === '-V') return { code: 0, stdout: 'Python 3.12.14\n', stderr: '' }
+      if (argv[1] === '-m' && argv[2] === 'venv') {
+        const venvDir = argv[3]
+        io.addDir(path.join(venvDir, 'bin'))
+        io.files.set(path.join(venvDir, 'bin', 'python'), '')
+        return { code: 0, stdout: '', stderr: '' }
+      }
+      if (argv.includes('pip')) {
+        if (released) return { code: 0, stdout: 'ok', stderr: '' }
+        return new Promise((resolve, reject) => {
+          const onAbort = () => reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))
+          opts?.signal?.addEventListener('abort', onAbort)
+          gate.then(() => {
+            opts?.signal?.removeEventListener('abort', onAbort)
+            resolve({ code: 0, stdout: 'ok', stderr: '' })
+          })
+        })
+      }
+      if (argv.some((item) => item.endsWith('probe.py'))) {
+        return { code: 0, stdout: `${JSON.stringify(defaultProbe())}\n`, stderr: '' }
+      }
+      throw new Error(`未预期的子进程：${argv.join(' ')}`)
+    },
+  })
+  return {
+    io,
+    release: () => {
+      released = true
+      open()
+    },
+  }
+}
+
+/** 让出若干轮事件循环，等后台任务推进到下一个 await 点。 */
+async function settle(times = 12) {
+  for (let i = 0; i < times; i += 1) await new Promise((resolve) => setImmediate(resolve))
+}
+
+describe('TC-04-27 autoProvision 且环境已就绪：什么都不做', () => {
+  test('TC-04-27 已就绪 → 同步路径零子进程零写入，后台只做一次 A2b 校验', async () => {
+    const io = createFakeIo()
+    await seedState(io, usableState())
+    io.files.set(VENV_PYTHON, '')
+    io.ops.length = 0
+
+    const beganAt = Date.now()
+    const handle = startAutoProvision({ config: makeConfig(), io })
+    // 关键：同步路径（apply 里能感知到的部分）必须既快又零副作用
+    assert.ok(Date.now() - beganAt < 200, '激活同步路径不得被拖慢')
+    assert.deepEqual(io.runs, [], '同步路径不得起子进程（TC-04-27 / A2）')
+    assert.deepEqual(io.ops, [], '同步路径不得有任何写入')
+    assert.equal(handle.started, true)
+
+    const outcome = await handle.promise
+    assert.equal(outcome.skipped, true)
+    assert.equal(outcome.ready, true)
+    assert.equal(outcome.reason, 'ready')
+    assert.equal(outcome.verified, true, 'A2b：后台真实校验必须通过后才算就绪')
+
+    // 后台只允许那一次校验：不装包、不写盘
+    assert.equal(io.runs.length, 1, '后台只允许一次 -c 校验')
+    assert.deepEqual(io.runs[0].argv, [VENV_PYTHON, '-c', 'import hydroutils'])
+    assert.deepEqual(pipRuns(io), [], '已就绪时不得调用 pip')
+    assert.deepEqual(io.ops, [], '已就绪时不得有任何写入（含进度文件与 runtime.json）')
+    assert.equal(io.files.has(PROGRESS_PATH), false)
+  })
+})
+
+describe('TC-04-28 autoProvision 且未就绪：后台准备、不阻塞', () => {
+  test('TC-04-28 启动立即返回；进度文件出现；安装完成后进度 done', async () => {
+    const { io, release } = createGatedIo()
+    const writes = trackWrites(io)
+
+    const beganAt = Date.now()
+    const handle = startAutoProvision({ config: makeConfig(), io })
+    // 关键：apply() 里是 `void startAutoProvision(...)`，本函数必须同步返回
+    assert.ok(Date.now() - beganAt < 200, '启动后台准备不得阻塞调用方')
+    assert.equal(handle.started, true)
+
+    await settle()
+    assert.ok(io.files.has(PROGRESS_PATH), '准备期间必须出现进度文件')
+    const progress = JSON.parse(io.files.get(PROGRESS_PATH))
+    assert.equal(progress.stage, 'install')
+    assert.equal(progress.percent, 60)
+    assert.equal(progress.startedAt, new Date(NOW).toISOString())
+
+    let settled = false
+    handle.promise.then(() => {
+      settled = true
+    })
+    await settle(2)
+    assert.equal(settled, false, 'pip 未完成时后台任务不应结束')
+
+    release()
+    const outcome = await handle.promise
+    assert.equal(outcome.skipped, false)
+    assert.equal(outcome.ready, true)
+    assert.equal(outcome.code, undefined)
+
+    const stages = progressSnapshots(writes).map((item) => item.stage)
+    assert.equal(stages.at(-1), 'done', `进度应以 done 收尾：${stages.join(' → ')}`)
+    assert.equal(JSON.parse(io.files.get(PROGRESS_PATH)).percent, 100)
+  })
+
+  test('TC-04-28 幂等：重复启动复用同一个后台任务，只装一次', async () => {
+    const { io, release } = createGatedIo()
+
+    const first = startAutoProvision({ config: makeConfig(), io })
+    const second = startAutoProvision({ config: makeConfig(), io })
+
+    // 先把断言要做的事实取出来，再放行 pip：避免中途断言失败把后台任务挂在半路
+    const secondStarted = second.started
+    const sameTask = second.promise === first.promise
+    release()
+    const outcome = await first.promise
+
+    assert.equal(secondStarted, false, '已在进行中时第二次调用不得再起一个任务')
+    assert.ok(sameTask, '重复启动必须复用同一个后台任务（同一个 promise）')
+    assert.equal(outcome.ready, true)
+    assert.equal(pipRuns(io).length, 2, '一次安装只有两条 pip（不得重复安装）')
+  })
+
+  test('TC-04-28 A6 autoProvision:false → 完全不启动', async () => {
+    const io = createFakeIo()
+    const writes = trackWrites(io)
+
+    const handle = startAutoProvision({ config: makeConfig({ autoProvision: false }), io })
+    assert.equal(handle.started, false)
+
+    const outcome = await handle.promise
+    assert.equal(outcome.skipped, true)
+    assert.equal(outcome.reason, 'disabled')
+
+    assert.deepEqual(io.runs, [])
+    assert.deepEqual(io.ops, [])
+    assert.deepEqual(progressSnapshots(writes), [])
+  })
+
+  test('TC-04-28 A4 锁被占：后台任务直接退出（busy），不排队、不写进度', async () => {
+    const io = createFakeIo({ lockResults: [{ acquired: false, mtimeMs: NOW - 1_000 }] })
+    const writes = trackWrites(io)
+
+    const handle = startAutoProvision({ config: makeConfig(), io })
+    const outcome = await handle.promise
+
+    assert.equal(outcome.busy, true)
+    assert.equal(outcome.ready, false)
+    assert.deepEqual(io.runs, [], '锁被占时不得起子进程')
+    assert.deepEqual(progressSnapshots(writes), [], '锁被占时不得写进度（先把锁拿到才写）')
+  })
+
+  test('TC-04-28 A5 安装失败：promise 正常收敛（不抛到激活流程），只写 failure 与日志', async () => {
+    const io = createFakeIo({
+      onRun: async ({ argv }) => {
+        if (argv[1] === '-V') return { code: 0, stdout: 'Python 3.12.14\n', stderr: '' }
+        if (argv[1] === '-m' && argv[2] === 'venv') {
+          const venvDir = argv[3]
+          io.addDir(path.join(venvDir, 'bin'))
+          io.files.set(path.join(venvDir, 'bin', 'python'), '')
+          return { code: 0, stdout: '', stderr: '' }
+        }
+        if (argv.includes('pip')) return { code: 1, stdout: '', stderr: 'ERROR: No matching distribution found' }
+        return { code: 0, stdout: '{}', stderr: '' }
+      },
+    })
+
+    const handle = startAutoProvision({ config: makeConfig(), io })
+    // 不 reject：激活流程只看到 resolved 的 outcome
+    const outcome = await handle.promise
+
+    assert.equal(outcome.ready, false)
+    assert.equal(outcome.skipped, false)
+    assert.equal(outcome.code, ERROR_CODES.UPSTREAM_ERROR)
+    assert.ok(io.files.has(path.join(STATE_ROOT, 'last-failure.json')), '失败必须留下 last-failure.json')
+    const failure = JSON.parse(io.files.get(path.join(STATE_ROOT, 'last-failure.json')))
+    assert.equal(failure.code, ERROR_CODES.UPSTREAM_ERROR)
+  })
+
+  test('TC-04-28 卸载安全：stop() 中止后台任务，且之后可重新启动', async () => {
+    const { io, release } = createGatedIo()
+
+    const first = startAutoProvision({ config: makeConfig(), io })
+    const startedFirst = first.started
+    await settle()
+    assert.equal(startedFirst, true)
+    assert.equal(first.started, true)
+
+    first.stop()
+    const outcome = await first.promise
+    assert.equal(outcome.aborted, true, 'stop 后任务以「已取消」收敛，不得抛出未处理拒绝')
+    assert.equal(outcome.ready, false)
+
+    // stop() 必须把注册表清干净：重新激活（或再调一次）能真正开始
+    const second = startAutoProvision({ config: makeConfig(), io })
+    assert.equal(second.started, true, 'stop 后必须可以重新启动')
+
+    release()
+    const again = await second.promise
+    assert.equal(again.ready, true)
+    // 第一次只剩第一条 pip 就被中止（1 次），重启用两条 → 共 3 次
+    assert.equal(pipRuns(io).length, 3, '取消后重启只应重跑完整的两条 pip')
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * TC-04-30 / 31 —— 激活后的后台真实校验（specs/04 §3.5 A2b）
+ * ------------------------------------------------------------------ */
+
+describe('TC-04-30/31 激活后的后台真实校验（A2b）', () => {
+  test('TC-04-30 轻量就绪 + 后台 import 失败 → 状态标记失效 + 触发一次真实重建（pip 被调用）', async () => {
+    const io = createFakeIo({
+      importResult: {
+        code: 1,
+        stdout: '',
+        stderr: 'dlopen(...): mapping process and mapped file (non-platform) have different Team IDs\n',
+      },
+    })
+    await seedState(io, usableState())
+    io.files.set(VENV_PYTHON, '')
+    io.ops.length = 0
+
+    const writes = trackWrites(io)
+    const handle = startAutoProvision({ config: makeConfig(), io })
+    const outcome = await handle.promise
+
+    // A2b：真实校验跑在 venv 解释器上，且带 10s 超时
+    const checks = importCheckRuns(io)
+    assert.ok(checks.length >= 1, '必须做一次真实 import 校验')
+    assert.deepEqual(checks[0].argv, [VENV_PYTHON, '-c', 'import hydroutils'])
+    assert.equal(checks[0].timeoutMs, 10_000)
+
+    // 状态被标记失效：从写入历史取证（随后的重建会用新状态覆盖同名文件）。
+    // 失效记录是直接写 runtime.json；正常状态走 runtime.json.tmp + rename。
+    const runtimePath = path.join(STATE_ROOT, 'runtime.json')
+    const invalidated = writes
+      .filter((item) => item.path === runtimePath)
+      .map((item) => JSON.parse(item.text))
+      .find((record) => typeof record.invalidatedAt === 'string')
+    assert.ok(invalidated, '必须留下失效记录（而不是静默）')
+    assert.ok(invalidated.invalidatedAt !== '', 'invalidatedAt 不得为空')
+    assert.equal(typeof invalidated.invalidReason, 'string')
+    assert.ok(invalidated.invalidReason.length > 0, 'invalidReason 必须说明为什么判失效')
+    assert.equal(invalidated.venv, undefined, '失效记录不得保留 venv，否则仍可能被判为可复用')
+    assert.equal(invalidated.fingerprint, undefined, '失效记录不得保留 fingerprint')
+
+    // 触发一次真实重建：pip 被调用，且重建完成（slim 默认两条）
+    assert.equal(outcome.skipped, false)
+    assert.equal(outcome.ready, true)
+    assert.equal(pipRuns(io).length, 2, '必须真正走一遍 pip 重建')
+    assert.equal(io.files.has(path.join(STATE_ROOT, 'last-failure.json')), false, '重建成功不应留 failure 记录')
+
+    // 重建后的状态是有效状态（失效记录只是过渡态）
+    const rebuilt = JSON.parse(/** @type {string} */ (io.files.get(runtimePath)))
+    assert.equal(rebuilt.fingerprint, fingerprintForState(rebuilt))
+    assert.ok(rebuilt.venv?.python, '重建后必须重新记录 venv')
+  })
+
+  test('TC-04-31 轻量就绪 + 后台 import 成功 → 零写入、零 pip、零重建', async () => {
+    const io = createFakeIo()
+    await seedState(io, usableState())
+    io.files.set(VENV_PYTHON, '')
+    io.ops.length = 0
+
+    const handle = startAutoProvision({ config: makeConfig(), io })
+    const outcome = await handle.promise
+
+    assert.equal(outcome.skipped, true)
+    assert.equal(outcome.ready, true)
+    assert.equal(outcome.verified, true, '校验通过的结局必须显式标记 verified')
+
+    assert.deepEqual(pipRuns(io), [], '不得调用 pip')
+    assert.deepEqual(io.ops, [], '校验通过时不得有任何写入（含 runtime.json 与进度文件）')
+    assert.equal(io.runs.length, 1, '只允许一次 -c 校验，不得起其它子进程')
+    assert.equal(io.files.has(PROGRESS_PATH), false, '校验通过时不得写进度文件')
+  })
+
+  test('TC-04-31 后台校验受 stop() 约束：中止后不再重建、不抛未处理拒绝', async () => {
+    /** @type {any} */
+    let io
+    let release
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    io = createFakeIo({
+      onRun: async ({ argv, opts }) => {
+        if (argv.includes('-c') && argv.includes('import hydroutils')) {
+          return new Promise((_resolve, reject) => {
+            opts?.signal?.addEventListener('abort', () => {
+              reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))
+            })
+            gate.then(() => _resolve({ code: 0, stdout: '', stderr: '' }))
+          })
+        }
+        throw new Error(`未预期的子进程：${argv.join(' ')}`)
+      },
+    })
+    await seedState(io, usableState())
+    io.files.set(VENV_PYTHON, '')
+    io.ops.length = 0
+
+    const handle = startAutoProvision({ config: makeConfig(), io })
+    await settle(4)
+    handle.stop()
+    const outcome = await handle.promise
+
+    assert.equal(outcome.aborted, true, 'stop() 后必须收敛为「已取消」')
+    assert.deepEqual(pipRuns(io), [], '中止后不得继续重建')
+    assert.deepEqual(io.ops, [], '中止后不得写入任何文件')
+    release()
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * TC-04-32 —— 指纹纳入 slimEnvironment（specs/04 §3.3）
+ * ------------------------------------------------------------------ */
+
+describe('TC-04-32 指纹包含 slimEnvironment', () => {
+  test('TC-04-32 仅切换 slimEnvironment → fingerprint 变化 → 不复用旧环境', async () => {
+    // 纯指纹层：同一状态、只改瘦身开关，指纹必须不同
+    const base = { baseVersion: '3.12.14', hydroutilsVersion: '0.2.0', packages: { hydroutils: '0.2.0', numpy: '2.0.0' } }
+    const slimFingerprint = computeFingerprint({ ...base, slimEnvironment: true })
+    const fullFingerprint = computeFingerprint({ ...base, slimEnvironment: false })
+    assert.notEqual(slimFingerprint, fullFingerprint, 'slimEnvironment 必须参与指纹计算')
+    assert.equal(computeFingerprint({ ...base }), fullFingerprint, '缺省视同 slimEnvironment=false（向后兼容）')
+
+    // 行为层：slim=true 的旧环境 + slim=false 的配置 → 重建，而不是复用
+    const io = createFakeIo()
+    await seedState(io, usableState())
+    io.files.set(VENV_PYTHON, '')
+
+    const result = await ensureEnvironment({ config: makeConfig({ slimEnvironment: false }), io })
+
+    assert.equal(result.changed.reused, false, '切换瘦身开关后不得复用旧环境')
+    assert.equal(result.changed.venvCreated, true)
+    assert.equal(pipRuns(io).length, 1, '非 slim 只允许一条 pip')
+
+    const rebuilt = JSON.parse(io.files.get(path.join(STATE_ROOT, 'runtime.json')))
+    assert.equal(rebuilt.slimEnvironment, false, '新状态必须记录本次实际采用的瘦身开关')
+    assert.equal(rebuilt.fingerprint, fingerprintForState(rebuilt), '写入的指纹必须与状态自洽')
+  })
+
+  test('TC-04-32 轻量就绪检查同样受 slimEnvironment 影响（不会跳过重建）', async () => {
+    const io = createFakeIo()
+    await seedState(io, usableState())
+    io.files.set(VENV_PYTHON, '')
+    io.ops.length = 0
+
+    const handle = startAutoProvision({ config: makeConfig({ slimEnvironment: false }), io })
+    const outcome = await handle.promise
+
+    assert.equal(outcome.skipped, false, '指纹不匹配时不得跳过准备')
+    assert.equal(outcome.ready, true)
+    assert.equal(pipRuns(io).length, 1, '应按非 slim 单条 pip 重建')
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * TC-04-29 进度快照（status / 工具 hint 的数据源）
+ * ------------------------------------------------------------------ */
+
+describe('TC-04-29 readProvisioning 快照', () => {
+  /** 写一份进度文件到假 io。 */
+  function seedProgress(io, overrides = {}) {
+    io.files.set(PROGRESS_PATH, JSON.stringify({
+      stage: 'install',
+      percent: 60,
+      startedAt: new Date(NOW - 30_000).toISOString(),
+      message: '正在安装依赖',
+      updatedAt: new Date(NOW - 1_000).toISOString(),
+      ...overrides,
+    }))
+  }
+
+  test('TC-04-29 安装进行中：active + 阶段 + 百分比 + 按剩余百分比粗估的 etaSeconds', async () => {
+    const io = createFakeIo()
+    seedProgress(io)
+    io.files.set(LOCK_PATH, '')
+
+    const snapshot = await readProvisioning({ stateRoot: STATE_ROOT, io, installTimeoutMs: TIMEOUT })
+
+    // 已用 30s、完成 60% → 剩余 ≈ 30s × 40/60 = 20s
+    assert.deepEqual(snapshot, { active: true, stage: 'install', percent: 60, etaSeconds: 20 })
+  })
+
+  test('TC-04-29 起始阶段（percent 0）拿不到估算 → etaSeconds 为 null', async () => {
+    const io = createFakeIo()
+    seedProgress(io, { stage: 'locate', percent: 0, startedAt: new Date(NOW - 500).toISOString() })
+    io.files.set(LOCK_PATH, '')
+
+    const snapshot = await readProvisioning({ stateRoot: STATE_ROOT, io, installTimeoutMs: TIMEOUT })
+    assert.deepEqual(snapshot, { active: true, stage: 'locate', percent: 0, etaSeconds: null })
+  })
+
+  test('TC-04-29 done / 无锁 / 过期 / 非法 JSON → 不是「准备中」', async () => {
+    const done = createFakeIo()
+    seedProgress(done, { stage: 'done', percent: 100 })
+    done.files.set(LOCK_PATH, '')
+    assert.equal(await readProvisioning({ stateRoot: STATE_ROOT, io: done, installTimeoutMs: TIMEOUT }), null)
+
+    const noLock = createFakeIo()
+    seedProgress(noLock)
+    assert.equal(await readProvisioning({ stateRoot: STATE_ROOT, io: noLock, installTimeoutMs: TIMEOUT }), null)
+
+    const stale = createFakeIo()
+    seedProgress(stale, {
+      startedAt: new Date(NOW - TIMEOUT - 60_000).toISOString(),
+      updatedAt: new Date(NOW - TIMEOUT - 1).toISOString(),
+    })
+    stale.files.set(LOCK_PATH, '')
+    assert.equal(await readProvisioning({ stateRoot: STATE_ROOT, io: stale, installTimeoutMs: TIMEOUT }), null)
+
+    const broken = createFakeIo()
+    broken.files.set(PROGRESS_PATH, 'not json')
+    broken.files.set(LOCK_PATH, '')
+    assert.equal(await readProvisioning({ stateRoot: STATE_ROOT, io: broken, installTimeoutMs: TIMEOUT }), null)
+
+    const missing = createFakeIo()
+    assert.equal(await readProvisioning({ stateRoot: STATE_ROOT, io: missing, installTimeoutMs: TIMEOUT }), null)
   })
 })
 

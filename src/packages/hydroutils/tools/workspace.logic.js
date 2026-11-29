@@ -81,6 +81,23 @@ const RETENTION_FALLBACK = 'plot 30 天 / diagnose 90 天 / convert 7 天'
 /** 环境未就绪时统一的自救提示（spec §4）。 */
 const ENSURE_HINT = '调用 hydro_workspace({action:\'ensure\'}) 准备环境（约 3–8 分钟，需网络）。'
 
+/**
+ * 环境**正在准备**时的提示（specs/04 §3.5 A7）。
+ *
+ * 与 {@link ENSURE_HINT} 互斥：后台自动准备已经在跑，这时再让模型去
+ * `ensure` 只会撞上安装锁或排一次队，纯属噪音。
+ *
+ * @param {ProvisioningBlock} provisioning
+ * @returns {string}
+ */
+function provisioningHint(provisioning) {
+  const stage = provisioning.stage === null ? '' : `阶段 ${provisioning.stage}，`
+  if (typeof provisioning.etaSeconds === 'number' && Number.isFinite(provisioning.etaSeconds)) {
+    return `Python 环境正在准备（${stage}约剩 ${provisioning.etaSeconds} 秒），无需操作，稍后重试即可。`
+  }
+  return `Python 环境正在准备（${stage}暂时估不出剩余时间），无需操作，稍后重试即可。`
+}
+
 /** 合法的解释器来源（spec 04 §3.1）。 */
 const BASE_SOURCES = /** @type {const} */ (['config', 'standalone', 'bundled', 'system'])
 
@@ -95,6 +112,17 @@ const BASE_SOURCES = /** @type {const} */ (['config', 'standalone', 'bundled', '
  * @property {{ python: string|null, version: string|null, base: { python: string, version: string, source: 'config'|'standalone'|'bundled'|'system' }|null, own: boolean }} env
  * @property {{ version: string }|null} hydroutils
  * @property {{ plotKinds: string[], missing: string[], chineseFont: boolean, unknown?: true }} capabilities
+ * @property {{ active: boolean, stage: string|null, percent: number, etaSeconds: number|null }|null} [provisioning]
+ *   后台自动准备的进度（specs/04 §3.5 A3）；没有在准备时为 null 或省略。
+ */
+
+/**
+ * `status` 输出里的准备中状态块（specs/05 §2.2）。
+ * @typedef {object} ProvisioningBlock
+ * @property {true} active
+ * @property {string|null} stage
+ * @property {number} percent
+ * @property {number|null} etaSeconds
  */
 
 /**
@@ -248,6 +276,8 @@ async function statusAction(deps) {
   let hydroutils
   /** @type {{ plotKinds: string[], missing: string[], chineseFont: boolean, unknown?: true }} */
   let capabilities
+  /** @type {ProvisioningBlock|null} */
+  let provisioning = null
   let ready = false
 
   if (state.ok) {
@@ -256,7 +286,8 @@ async function statusAction(deps) {
     env = normalizeEnv(value.env)
     hydroutils = normalizeHydroutils(value.hydroutils)
     capabilities = normalizeCapabilities(value.capabilities, ready)
-    if (!ready) hints.push(ENSURE_HINT)
+    provisioning = normalizeProvisioning(value.provisioning, ready)
+    if (!ready) hints.push(provisioning === null ? ENSURE_HINT : provisioningHint(provisioning))
   } else {
     env = emptyEnv()
     hydroutils = null
@@ -270,7 +301,7 @@ async function statusAction(deps) {
   // 产物层的非致命问题也作为 hint 暴露，避免"统计为 0"被误读成"没有产物"
   hints.push(...warnings)
 
-  return { action: 'status', ready, env, hydroutils, capabilities, artifacts, hints }
+  return { action: 'status', ready, env, hydroutils, capabilities, provisioning, artifacts, hints }
 }
 
 /**
@@ -850,6 +881,42 @@ function normalizeCapabilities(raw, ready) {
   }
   if (value.unknown === true || !ready) result.unknown = true
   return result
+}
+
+/**
+ * 归一准备中状态（specs/05 §2.2）：只有 `active === true` 且环境确实未就绪时才展示。
+ *
+ * 归一为 null 的四种情况：环境已就绪（不展示历史进度）、没给、`active` 非 true、
+ * 不是对象。这样 `status` 的输出形状始终稳定，模型不必判断 undefined。
+ *
+ * @param {unknown} raw
+ * @param {boolean} ready
+ * @returns {ProvisioningBlock|null}
+ */
+function normalizeProvisioning(raw, ready) {
+  if (ready === true || !isPlainObject(raw) || raw.active !== true) return null
+  /** @type {number|null} */
+  let etaSeconds = null
+  if (typeof raw.etaSeconds === 'number' && Number.isFinite(raw.etaSeconds) && raw.etaSeconds >= 0) {
+    etaSeconds = Math.round(raw.etaSeconds)
+  }
+  return {
+    active: true,
+    stage: pickString(raw.stage) ?? null,
+    percent: normalizePercent(raw.percent),
+    etaSeconds,
+  }
+}
+
+/**
+ * 百分比夹到 0–100；非法值按 0（宁可显示 0% 也不显示 NaN）。
+ * @param {unknown} raw
+ * @returns {number}
+ */
+function normalizePercent(raw) {
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return 0
+  return Math.min(100, Math.max(0, value))
 }
 
 /**

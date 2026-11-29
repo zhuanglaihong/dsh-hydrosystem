@@ -101,6 +101,40 @@ function capabilitiesSchema() {
 }
 
 /**
+ * 后台准备进度块（specs/04 §3.5 A3 / specs/05 §2.2）。
+ *
+ * `null` 表示「没有在准备」——包括从未准备过、已就绪、以及上次准备已结束。
+ * 准备中时给阶段与粗估剩余秒数，让模型不必再发起一次 ensure（A7）。
+ *
+ * @returns {Record<string, any>}
+ */
+function provisioningSchema() {
+  return {
+    oneOf: [
+      { type: 'null' },
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          active: { type: 'boolean', required: true, description: '是否正在后台准备环境。' },
+          stage: {
+            ...nullableString(),
+            required: true,
+            description: '当前阶段：locate / venv / install / prune / probe。',
+          },
+          percent: { type: 'number', required: true, description: '阶段百分比（0–100，阶梯值）。' },
+          etaSeconds: {
+            oneOf: [{ type: 'number' }, { type: 'null' }],
+            required: true,
+            description: '粗估剩余秒数；估不出为 null。',
+          },
+        },
+      },
+    ],
+  }
+}
+
+/**
  * 产物库统计块。
  * @returns {Record<string, any>}
  */
@@ -152,6 +186,7 @@ const STATUS_BRANCH = {
       description: '已安装的 hydroutils；未安装为 null。',
     },
     capabilities: { ...capabilitiesSchema(), required: true },
+    provisioning: { ...provisioningSchema(), required: true },
     artifacts: { ...artifactStatsSchema(), required: true },
     hints: HINTS_PROPERTY,
   },

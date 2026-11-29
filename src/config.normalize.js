@@ -70,6 +70,8 @@ const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils'])
  * @property {string} cacheRoot - 临时请求与中间文件的根（绝对路径）。
  * @property {string|null} pythonPath - 外部解释器；非空则跳过自管环境。
  * @property {boolean} allowBundledPythonOnDarwin - darwin 上是否允许用 DSH 自带（hardened runtime）解释器做 venv 基底。
+ * @property {boolean} autoProvision - 插件激活即在后台准备环境（默认 true，specs/04 §3.5）。
+ * @property {boolean} slimEnvironment - 最小依赖安装 + 清理测试目录/字节码/pip（默认 true，specs/04 §3.2 步骤 5）。
  * @property {string|null} pipIndexUrl - pip 镜像地址。
  * @property {string} hydroutilsVersion - 固定的 hydroutils 版本。
  * @property {number} installTimeoutMs - 单次环境安装超时（毫秒）。
@@ -140,6 +142,9 @@ export function normalizeConfig(raw, env = process.env) {
     cacheRoot: pickPath(config.cacheRoot, roots.cacheRoot),
     pythonPath: emptyToNull(config.pythonPath),
     allowBundledPythonOnDarwin: config.allowBundledPythonOnDarwin === true,
+    // 默认开启的两个产品化开关：只有显式 false 才关闭（与 mirrorPlots 同口径）
+    autoProvision: config.autoProvision !== false,
+    slimEnvironment: config.slimEnvironment !== false,
     pipIndexUrl: emptyToNull(config.pipIndexUrl),
     hydroutilsVersion: nonEmptyString(config.hydroutilsVersion, DEFAULT_HYDROUTILS_VERSION),
     installTimeoutMs: toCount(config.installTimeoutMs, DEFAULT_INSTALL_TIMEOUT_MS),

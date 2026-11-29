@@ -338,6 +338,48 @@ describe('normalizeConfig allowBundledPythonOnDarwin（specs/04 §3.1.1）', () 
   })
 })
 
+describe('normalizeConfig autoProvision / slimEnvironment（specs/02 §2 新字段）', () => {
+  test('TC-02-16 默认都是 true：装完即自动准备、默认走最小依赖安装', () => {
+    const config = normalizeConfig({}, ENV_NO_DSH_HOME)
+    assert.equal(config.autoProvision, true, 'specs/04 §3.5：插件激活即后台准备环境')
+    assert.equal(config.slimEnvironment, true, 'specs/04 §3.2 步骤 5a/5b：默认最小依赖安装')
+  })
+
+  test('TC-02-17 raw {autoProvision:false, slimEnvironment:false} → 均为 false，且不被默认值覆盖', () => {
+    const config = normalizeConfig({ autoProvision: false, slimEnvironment: false }, ENV_NO_DSH_HOME)
+    assert.equal(config.autoProvision, false)
+    assert.equal(config.slimEnvironment, false)
+  })
+
+  test('TC-02-16b 非布尔真值不改变默认（实现侧补充：只有显式 false 才关闭）', () => {
+    for (const value of ['false', 0, null]) {
+      assert.equal(
+        normalizeConfig({ autoProvision: value }, ENV_NO_DSH_HOME).autoProvision,
+        true,
+        `autoProvision=${JSON.stringify(value)} 应按默认 true 处理`,
+      )
+      assert.equal(
+        normalizeConfig({ slimEnvironment: value }, ENV_NO_DSH_HOME).slimEnvironment,
+        true,
+        `slimEnvironment=${JSON.stringify(value)} 应按默认 true 处理`,
+      )
+    }
+  })
+
+  test('TC-02-17b（静态）apply 侧装配：src/index.js 后台启动自动准备且不 await', () => {
+    const source = fs.readFileSync(join(ROOT, 'src/index.js'), 'utf8')
+    assert.match(source, /startAutoProvision/, 'src/index.js 必须启动后台环境准备（specs/04 §3.5 A1）')
+    assert.equal(/await\s+startAutoProvision/.test(source), false, 'A1：激活流程绝不 await 安装')
+    assert.match(source, /\.stop\(\)/, '卸载时必须停止后台任务，不留悬挂引用')
+  })
+
+  test('TC-02-17c（静态）配置 schema 声明了 autoProvision / slimEnvironment', () => {
+    const source = fs.readFileSync(join(ROOT, 'src/config.js'), 'utf8')
+    assert.match(source, /autoProvision:\s*z\.boolean\(\)\.default\(true\)/)
+    assert.match(source, /slimEnvironment:\s*z\.boolean\(\)\.default\(true\)/)
+  })
+})
+
 describe('纯函数约束（R8）', () => {
   test('R8 归一过程不触碰文件系统：源码不 import fs', () => {
     const source = fs.readFileSync(join(ROOT, 'src/config.normalize.js'), 'utf8')

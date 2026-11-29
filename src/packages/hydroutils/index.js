@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url'
 import { ERROR_CODES, HydroToolError } from '../../bridge/errors.js'
 import { invokePython } from '../../bridge/invoke.js'
 import { readRuntimeState } from '../../env/runtime-state.js'
-import { ensureEnvironment } from '../../env/provision.js'
+import { ensureEnvironment, readProvisioning, startAutoProvision } from '../../env/provision.js'
 import { registerDiagnoseTool } from './tools/diagnose.js'
 import { registerWorkspaceTool } from './tools/workspace.js'
 
@@ -80,6 +80,14 @@ export function registerHydroutils(ctx, deps) {
       workingDirectory: createWorkingDirectoryView(ctx),
     })))
   }
+
+  // specs/04 §3.5 A1：激活即在后台准备环境。
+  // `startAutoProvision` 按 stateRoot 幂等，因此与 src/index.js 的那次启动会
+  // 汇成同一个任务（不会并行装两遍）；这里保留一次是为了让本包在
+  // 「不经 src/index.js 装配」的场景下也自洽。
+  // 只登记、不 await；卸载时 stop() 中止后台任务，不留悬挂引用。
+  const autoProvision = startAutoProvision({ config, io })
+  disposers.push(() => autoProvision.stop())
   return disposers
 }
 
@@ -176,8 +184,10 @@ function createDiagnoseDeps({ config, io, env, runtime, workingDirectory }) {
 /**
  * 环境层适配器：把 `env/*` 的底层 API 收成工具层需要的 `{ status, ensure }`。
  *
- * `status` 必须是**只读**的：只读 `runtime.json` 并做一次存在性检查，
- * 不探测能力、不起子进程——工具层的 `status` 要求快且永不失败。
+ * `status` 必须是**只读**的：只读 `runtime.json`（未就绪时再读一次进度文件）
+ * 并做一次存在性检查，不探测能力、不起子进程——工具层的 `status` 要求快且永不失败。
+ * 未就绪时补一项 `provisioning`（specs/04 §3.5 A3）：后台自动准备在跑时，
+ * 工具层据此给出「正在准备，约剩 N 秒」，而不是让模型再发起一次 ensure。
  *
  * `onInterpreter` 是给 diagnose 的旁路回调：每次 status() 把解析到的解释器路径
  * 写回接线层，工具层不必自己读 runtime.json（读文件属于 env 层职责）。
@@ -198,8 +208,15 @@ function createEnvAdapter({ config, io, onInterpreter }) {
       // 未就绪也给 diagnose 一个可用的解释器路径兜底（它自己会先判 ready）
       publish(python ?? '')
 
+      // specs/04 §3.5 A3 / specs/05 §2.2：未就绪时补一份「是否正在准备」的只读快照。
+      // 已就绪时不展示（避免把历史进度当成正在发生的事）。
+      const provisioning = ready
+        ? null
+        : await readProvisioning({ stateRoot: config.stateRoot, io, installTimeoutMs: config.installTimeoutMs })
+
       return {
         ready,
+        provisioning,
         env: {
           python: ready ? python : null,
           version: state?.base?.version ?? null,

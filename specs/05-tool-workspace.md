@@ -43,6 +43,7 @@
   },
   hydroutils: { version: string }|null,
   capabilities: { plotKinds: string[], missing: string[], chineseFont: boolean, unknown?: true },
+  provisioning: { active: boolean, stage: string|null, percent: number, etaSeconds: number|null } | null,
   artifacts: { total: number, bytes: number, byDataset: Record<string, number> },
   hints: string[],
 }
@@ -102,6 +103,7 @@
 |---|---|---|
 | 环境未准备（status） | 不抛错 | 「调用 hydro_workspace({action:'ensure'}) 准备环境（约 3–8 分钟，需网络）」 |
 | 环境未准备（其他工具） | `ENV_NOT_READY` | 同上，附 `python --version` 缺失说明 |
+| **环境正在准备中**（`provisioning.active===true`） | 不抛错（status）/ `ENV_NOT_READY`（其他工具） | 「环境正在准备（约剩 N 秒），无需操作，稍后重试」——**不得**再要求用户发起 prepare/ensure |
 | ensure 失败 | 透传 04 的分类 | 网络→镜像建议；编译→指向 logs |
 | list 无结果 | 成功返回空 + hint | 「当前过滤条件下没有产物；先运行 diagnose 或 plot」 |
 | prune 无可删 | 成功 + hint | 「没有超期产物（保留策略：plot 30 天 / diagnose 90 天 / convert 7 天）」 |

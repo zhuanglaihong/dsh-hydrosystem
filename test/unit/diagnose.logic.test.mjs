@@ -361,6 +361,53 @@ test('TC-07-09 环境未就绪：ENV_NOT_READY，hints 含 ensure', async () => 
   assert.match(error2.message, /runtime\.json/)
 })
 
+test('TC-04-29（diagnose）环境正在准备：ENV_NOT_READY，hint 说明无需操作、不得再要 ensure', async () => {
+  const { deps, calls } = makeDeps({
+    status: async () => ({
+      ready: false,
+      provisioning: { active: true, stage: 'install', percent: 60, etaSeconds: 95 },
+    }),
+  })
+
+  const error = await expectHydroError(() => handleDiagnose(validArgs(), deps), 'ENV_NOT_READY')
+
+  const hints = Array.isArray(error.details.hints) ? error.details.hints.join('\n') : ''
+  assert.match(hints, /正在准备/, `hints 必须说明正在准备：${hints}`)
+  assert.match(hints, /95 秒/, `hints 必须给出剩余时间：${hints}`)
+  assert.match(hints, /无需操作/, `hints 必须说明无需操作：${hints}`)
+  // specs/04 §3.5 A7：准备期间不得让用户/模型再发起一次准备
+  assert.doesNotMatch(hints, /ensure/, `准备中不得再提示 ensure：${hints}`)
+  assert.match(String(error.details.hint), /正在准备/)
+  assert.equal(error.retryable, false)
+  assert.equal(calls.invoke.length, 0, '环境准备中不得起 Python 进程')
+})
+
+test('TC-04-29（diagnose）准备中但无剩余时间估计：仍说正在准备，不退回 ensure', async () => {
+  const { deps } = makeDeps({
+    status: async () => ({
+      ready: false,
+      provisioning: { active: true, stage: 'probe', percent: 90, etaSeconds: null },
+    }),
+  })
+  const error = await expectHydroError(() => handleDiagnose(validArgs(), deps), 'ENV_NOT_READY')
+  const hints = Array.isArray(error.details.hints) ? error.details.hints.join('\n') : ''
+  assert.match(hints, /正在准备/)
+  assert.doesNotMatch(hints, /ensure/)
+})
+
+test('TC-04-29（diagnose）provisioning 未激活（active:false）→ 退回原有 ensure 提示', async () => {
+  const { deps } = makeDeps({
+    status: async () => ({
+      ready: false,
+      provisioning: { active: false, stage: 'done', percent: 100, etaSeconds: null },
+    }),
+  })
+  const error = await expectHydroError(() => handleDiagnose(validArgs(), deps), 'ENV_NOT_READY')
+  const hints = Array.isArray(error.details.hints) ? error.details.hints.join('\n') : ''
+  assert.match(hints, /hydro_workspace/)
+  assert.match(hints, /ensure/)
+})
+
 /* ------------------------------------------------------------------ *
  * 结果整形与错误透传（TC-07-10、TC-07-11）
  * ------------------------------------------------------------------ */

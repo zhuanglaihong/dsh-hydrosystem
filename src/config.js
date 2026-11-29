@@ -47,6 +47,23 @@ export const Config = z.object({
    * 但 import 全挂）。仅在明确知道自己换过签名/不需要 pip wheel 时才打开。
    */
   allowBundledPythonOnDarwin: z.boolean().default(false),
+  /**
+   * 插件激活即在后台准备环境（默认 `true`，specs/04 §3.5）。
+   *
+   * 产品要求：用户装完插件就该能直接用，不需要在对话里让我们「准备环境」。
+   * 后台任务不阻塞激活，失败只写 `last-failure.json` 与日志。
+   */
+  autoProvision: z.boolean().default(true),
+  /**
+   * 最小依赖安装 + 清理（默认 `true`，specs/04 §3.2 步骤 5a/5b/5c）。
+   *
+   * `hydroutils` 把文档工具声明成了运行时依赖（mkdocs 全家桶 / mkdocstrings /
+   * gitpython / numba / rich / tqdm），实测多占约 190 MB。改为
+   * `--no-deps` + 显式依赖清单，再清掉 site-packages 里的 tests/test/
+   * __pycache__ 与 pip 后，venv 从 399 MB 降到 212 MB。
+   * 若怀疑瘦身削掉了必需文件，把它设为 `false` 重试（会自动重建 venv）。
+   */
+  slimEnvironment: z.boolean().default(true),
   /** pip 索引地址；空表示使用 pip 默认源。 */
   pipIndexUrl: z.string().default(''),
   /** 固定的 hydroutils 版本。 */
