@@ -1095,116 +1095,132 @@ Error: tool "hydro_workspace" returned invalid output: "value" must match exactl
 
 ---
 
+---
+
 ## 16. 下一阶段计划：集成 hydrodataset 与 hydrodatasource（待审阅，未开工）
 
-> 本节省略实现，只定方案与取舍。**批准后再写代码。**
+> 本节只定方案。**批准后**才写代码。
 
-### 16.1 两个包是什么
+### 16.1 调研结论（源码实测，非估计）
 
-| 包 | 版本 | 提供什么 | 关键入口 |
-|---|---|---|---|
-| **hydrodataset** | 0.3.0 | 公开数据集**读取器**：27 个内置数据集（`camels_us`、`camels_aus`、`camels_br`… `caravan` 等），每个数据集一个 reader 类 | `open_dataset(dataset_id, source='local'\|'cloud', **reader_kwargs)`；`list_datasets()`（CLI） |
-| **hydrodatasource** | 0.3.0 | 自建/长序列/预报/洪水/站点等**数据源**读写 + 清洗器 + 处理器：`streamflow/rainfall/waterlevel/reservoir_inflow` 清洗、`basin_mean_rainfall`、DMCA/ESR | `SelfMadeHydroDataset(uri=..., time_unit=['1D'], version=..., offset_to_utc=..., trange4cache=...)`、`LongTermDataset`、`StationHydroDataset` 等 |
+| 事实 | 数据 | 依据 |
+|---|---|---|
+| 两个包的实际 import 面 | 78 个 py 文件，`ast` 全量解析 | 逐文件提取模块级/函数级 import |
+| 声明依赖 vs 实际使用 | **hydrodataset 有 7 个声明依赖零 import**（bokeh、py7zr、requests、xlrd、openpyxl、scipy、codetiming）；hydrodatasource 有 **21 个**零 import（eccodes、psycopg2、sqlalchemy、pygeohydro、dataretrieval、wget、chardet、loguru、pykalman、aqua-fetch、hydrotopo、pywavelets、matplotlib、pint、shapely、scipy、openpyxl、xlrd…） | `grep -c "^\s*import X"` = 0 |
+| `__init__.py` 是否 `import *` | **都不**（hydrodataset 只 `from .hydro_dataset import *` 单一模块；hydrodatasource 只重导出 resolver） | 因此**可以只导入子模块**，不必装全量 |
+| 真正的最小集 | hydrodataset 基类只需 `xarray numpy pandas tqdm yaml` + NetCDF 后端 | 在现有 venv 里用内存 stub 实测 `import hydrodataset`/`camels`/`caravan` 全通 |
+| **B 层（自建数据）无法再瘦** | `SelfMadeHydroDataset` 在 `hydrodatasource/reader/data_source.py`，该文件顶层就 import `polars`（**零使用，死导入**）、`networkx`、`geopandas`、`access_fs`（→ fsspec/intake/ujson/zarr/kerchunk） | 迭代补 stub 得到精确 10 项缺口 |
+| **致命冲突** | `aqua_fetch` 硬钉 `pandas<=2.3.3`，而当前 venv 是 `pandas 3.1.1` | 装 aqua_fetch = **把现有 5 个工具的 pandas 降级**，风险不可接受 |
 
-两者共享一套解析设施：`READER_ALIASES`（别名→模块/类）+ `ResolverContext` + 配置 `~/hydro_setting.yml`
-（`storage.local.root` / `storage.cache` / `storage.s3` / `default_source`）。
-hydrodataset 还支持 `{project_root}/configs/datasets.yml` 覆盖注册表。
+### 16.2 安装策略修订（采纳你的意见：安装时一次装完）
 
-### 16.2 最大风险：依赖体量与"运行环境必须瘦"冲突
+**不做运行时分层。安装时一次性把"插件暴露的能力"所需的依赖装齐。** 依据上表，这个集合只有 **≈107 MB**（不是 1.5–3 GB）：
 
-**实测声明的依赖**（来自 wheel METADATA，不是猜）：
+| 组 | 内容 | 实测体积 |
+|---|---|---|
+| 已有（hydroutils 层） | numpy pandas xarray scipy matplotlib pint tzfpy requests … | 0（已装） |
+| A 层：CAMELS/Caravan 读取 | `tqdm pyyaml h5py h5netcdf` | **11.8 MB** |
+| B 层：自建数据（SelfMade/Station/LongTerm/Forecast/GRDC/gages/洪水/降雨/水库） | `geopandas pyogrio networkx polars s3fs fsspec intake ujson zarr kerchunk numcodecs` | **95.4 MB**（其中 pyogrio 独占 74.5 MB，是 geopandas 的硬依赖） |
+| **合计增量** | | **≈107 MB → 环境总量约 362 MB** |
 
-- hydrodataset：`aqua-fetch[all]`、`bokeh`、`dask[complete]`、`dask[distributed]`、`netcdf4`、`py7zr`、`s3fs`、`zarr`、`pint-pandas`、`xlrd`、`typer`、`scipy`、`xarray`、`hidden`…
-- hydrodatasource：`cfgrib`、`eccodes`、`geopandas`、`h5py<3.15`、`hydrotopo`、`intake`、`kerchunk`、`psycopg2-binary`、`pygeohydro`、`pykalman`、`pywavelets`、`sqlalchemy`、`dataretrieval`、`polars`、`loguru`、`wget`、`xarray`…
+**明确不装（附理由）**：
 
-对照：**hydroutils 瘦身后运行环境是 211 MB**。全量装这两个包，粗估 **1.5–3 GB**（`eccodes` 的 GRIB 库、`geopandas`+`pyproj`+`shapely`、`dask`+`zarr`+`s3fs`、`pygeohydro` 会再拉一批）。
-按 §14 的原则，**不能全量装**。方案见 16.4。
+| 不装 | 体积 | 理由 |
+|---|---|---|
+| `aqua_fetch[all]` | 1.6 MB + **强制 pandas≤2.3.3** | 会把 pandas 从 3.1.1 降级，动摇已上线的 5 个工具 |
+| `bokeh` `dask` `distributed` `py7zr` `codetiming` `typer` | 46 MB | 全仓零 import |
+| `eccodes` `cfgrib` `eccodeslib` | 47 MB | 只有 `.grb2` 分支用；我们不做 GRIB |
+| `psycopg2` `sqlalchemy` `pygeohydro` `dataretrieval` `wget` `hydrotopo` | ~95 MB | 在线数据库/API 能力**上游从未接线**（`config.py` 注释明确说已移除） |
+| `matplotlib` `pint` `shapely` `scipy` `pywavelets` `openpyxl` | ~35 MB | 清洗/处理器才需要；见 §16.6 的可选阶段 |
 
-### 16.3 架构方案：数据集作为"另一种数据来源"，而不是新工具
+**代价与缓解**：
+- 不装 `aqua_fetch` → **15 个国别 CAMELS reader 不可用**（`camels_aus/br/ch/cl/col/de/dk/fi/fr/gb/ind/lux/nz/se`、`lamah_*`、`estreams`、`simbi`、`bull`）。`hydro_dataset(list)` 会**明确标注"需要 aqua 层"**而不是假装可用。
+- 若将来要这些数据集，提供**显式开关** `datasetAquaTier: true`，安装时提示"将把 pandas 降到 ≤2.3.3"，由用户确认。
 
-现有 5 个工具的输入都是 `DataSpec`（`path` / `inline`）。
-**方案：给 `DataSpec` 增加第三种形态**，让所有现有工具自动支持数据集，而不是复制一套工具：
+### 16.3 插件侧的数据组织（三处各管一件事）
 
-```jsonc
-// 现在的两种
-{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }
-{ "inline": [1,2,3], "unit": "mm/d", "basinId": "demo" }
+```
+① 上游数据（用户自己的或下载的，插件不复制）
+   <user-data-root>/CAMELS_US/…         ← CAMELS-US 布局
+   <user-data-root>/CARAVAN/Caravan/…   ← Caravan 布局
+   <user-data-root>/<selfmade>/         ← 自建布局：attributes/ + timeseries/<unit>/ + shapes/
+   由 hydrodataset/hydrodatasource 决定，我们只登记路径
 
-// 新增第三种（需要先 install / prepare 数据集）
-{ "dataset": "camels_us", "basin": "01013500", "variable": "streamflow", "unit": "mm/d" }
+② 数据集实例登记表（插件自管，落在 $DSH_HOME）
+   $DSH_HOME/data/hydrosystem/datasets/<dataset_id>/dataset.json
+   { id, title, reader: 'selfmade'|'caravan'|'camels'|'grdc'|'gages'|…,
+     uri: <绝对路径>, timeUnit: '1D', variables: […], basins: [<id>…],
+     timeRange: [start,end], units: {var: unit}, source: 'local',
+     preparedAt, basinCount }
+
+③ 产物库（已有，新增 data 类产物）
+   artifacts/<dataset>/<basin>/series/<key8>/  ← 读出的时序（CSV + meta）
+   artifacts/<dataset>/<basin>/attrs/<key8>/   ← 属性快照
+   artifacts/<dataset>/_multi/events/<key8>/   ← 事件表
+   artifacts/<dataset>/<basin>/qc/<key8>/      ← 清洗结果
 ```
 
-好处：
-- `hydro_inspect` / `hydro_diagnose` / `hydro_plot` / `hydro_convert` **一行不改**的业务逻辑即可吃数据集（它们只认"一组序列 + 时间 + 单位"）
-- 产物库天然按 `dataset/basin` 归位（§5.2 早就按这个组织），复用自动生效
-- 工具数量不变（仍是 5 个），模型选择负担不增加
+**单位归一**是必须做的一步：上游单位不统一（CAMELS-US 流量是 `m^3/s`、Caravan 是 `mm/day`；`camels_us` 用 `q_cms_obs`、Caravan 用 `streamflow`）。方案：读取时把每个变量的原始单位**记进 `dataset.json` 与产物 meta**，并由 `hydro_convert` 负责实际换算；**不在读取层静默换算**（否则 NSE 会在错单位上算出来）。
 
-**新增 1 个工具** `hydro_dataset`（唯一的新工具），承担"数据集的发现与准备"：
+### 16.4 工具拆分（数据侧 5 个，总数 5 → 10）
 
-| action | 作用 | 是否需要网络 |
-|---|---|---|
-| `list` | 列出可用数据集：内置注册表 + 本地已准备实例 | 否 |
-| `describe` | 单个数据集的元信息：流域数、变量、时间范围、单位、许可、本地是否就绪 | 否 |
-| `prepare` | 准备数据（下载/建缓存/登记本地目录）；**必须显式调用**，绝不隐式联网 | **是** |
-| `status` | 已准备实例的状态、占用空间、缓存位置、失败原因 | 否 |
-| `remove` | 删除某个本地实例的缓存与登记（只删自己管的） | 否 |
+你的判断是对的：数据侧不止一个工具。按"用户会怎么想"切分：
 
-### 16.4 依赖分层（关键取舍）
+| # | 工具 | 用户意图 | 主要上游接口 | 是否需要写产物 |
+|---|---|---|---|---|
+| 6 | `hydro_dataset` | "我有哪些数据？怎么把它接进来？" | `list_datasets`/`resolve_data_path`/`open_dataset`/`is_data_ready`；selfmade 直接 `uri` | 登记表 |
+| 7 | `hydro_catalog` | "这个数据集有哪些流域/站点？属性长什么样？" | `read_object_ids`/`read_site_info`/`read_attr_xrdataset`/`read_basin_stations`/`read_basin_adjacency` | attrs 快照 |
+| 8 | `hydro_series` | "把某几个流域某段时期的时序取出来" | `read_ts_xrdataset`/`read_timeseries`/`read_forecast_xrdataset`/`read_station_ts_xrdataset` | series 产物（供 diagnose/plot/convert 直接用） |
+| 9 | `hydro_qc` | "数据有异常/缺测，帮我清洗" | `StreamflowCleaner`(11 种平滑)、`WaterlevelCleaner`、`RainfallCleaner`(4 类检查)、`ReservoirInflowBacktrack` | qc 产物 + 报告 |
+| 10 | `hydro_events` | "把洪水/降雨-径流场次切出来、算面雨量" | `rainfall_runoff_event_identify`(DMCA-ESR)、`FloodEventDatasource`、`basin_mean_func`(泰森) | events 产物 |
 
-按"能不能离线工作"分三层，让用户按需增长：
+**与现有 5 个工具的关系**：`hydro_series` 的产物、以及 `DataSpec` 新增的 `{dataset, basin, variable}` 形态，都能被 `hydro_inspect`/`hydro_diagnose`/`hydro_plot`/`hydro_convert` 直接消费——**这四个工具业务逻辑不改**。
 
-| 层 | 装什么 | 覆盖能力 | 体积（估） |
-|---|---|---|---|
-| **L0 已有** | hydroutils 那 211 MB | 文件/内联数据 → 体检/指标/画图/换算 | 0 |
-| **L1 本地读取**（推荐默认） | `xarray`（已有）+ `netcdf4` + `h5py` + `py7zr` + `aqua-fetch`（不含 `[all]`） | **自建数据（Caravan 布局）+ CAMELS 系列本地文件**；完全离线 | +150–250 MB |
-| **L2 云端/大文件** | `s3fs` + `zarr` + `dask`（不装 distributed） | S3/云端数据、超大集合数据的分块读 | +300–500 MB |
-| **L3 高级数据源**（可选，默认不装） | `hydrodatasource` 全套（`eccodes`/`geopandas`/`psycopg2`/`pygeohydro`…） | GRIB、数据库、在线 API（GRDC/GAGES）、清洗与处理器 | +800 MB–1.5 GB |
+### 16.5 接口契约（插件怎么调用上游）
 
-落地方式沿用 hydroutils 的成熟做法：**`--no-deps` + 显式白名单**，外加"分层安装"配置：
+```python
+# 统一入口：所有数据集读取都经这一个函数（hydrodataset 的 resolver）
+reader = open_dataset(dataset_id, source='local', **reader_kwargs)
+#   → 对 selfmade 家族：open_dataset 会给 cls(uri=..., **reader_kwargs)
 
-```jsonc
-// config
-"datasetTier": "local" | "cloud" | "full",   // 默认 "local"
+basins = reader.read_object_ids()                       # np.ndarray[str]
+attrs  = reader.read_attr_xrdataset(basins, var_lst)     # xr.Dataset(basin) 或 None
+ts     = reader.read_ts_xrdataset(basins, t_range, var_lst)  # xr.Dataset(basin,time) 或 dict[unit→Dataset]
 ```
 
-`prepare` 时检查当前层缺哪些包，缺失则给出**可执行**提示（"当前为 local 层，读取 S3 需要把 datasetTier 改为 cloud"），不静默降级。
+对**清洗器**（它们是"给一个 CSV 目录，产出一批 CSV"的文件式接口）适配方式：
 
-### 16.5 配置与目录
+```
+1. JS 把 series 产物写成临时 CSV（time,value 或 time,<var…>）
+2. 调 cleaner（Python）
+3. 读回产物 CSV → 写入 qc 类产物 + 报告
+```
 
-用户侧不再需要手写 `~/hydro_setting.yml`。插件生成并管理自己的配置，同时**兼容**用户已有的那份：
+即：**清洗器不上数据总线，只做"文件进出"的适配**，避免把它们的工作流硬塞进 xarray 管道。
 
-| 项 | 位置 | 说明 |
-|---|---|---|
-| 插件配置 | `$DSH_HOME/data/hydrosystem/datasets/config.yml` | 由插件写：`local.root`、`cache`、`default_source` |
-| 用户既有配置 | `~/hydro_setting.yml` | 若存在则优先（尊重用户已有环境），并在 `hydro_dataset(status)` 里说明用了哪份 |
-| 数据集实例登记 | `$DSH_HOME/data/hydrosystem/datasets/<id>/dataset.json` | 就是 §5.9 设计的注册表，本次落地 |
-| 原始数据根 | 用户指定（`prepare` 参数或配置） | 不复制用户数据，只登记路径 |
+### 16.6 分阶段（每阶段可独立验收，且都离线）
 
-### 16.6 分阶段（每阶段独立可验收）
-
-| 阶段 | 内容 | 验收 | 风险 |
+| 阶段 | 内容 | 验收 | 体积增量 |
 |---|---|---|---|
-| **P8-a 自建数据（离线）** | `DataSpec.dataset` 支持 + `hydro_dataset(list/describe/prepare/status)`；`prepare` 只登记本地目录（`SelfMadeHydroDataset(uri=...)`），不联网 | 用一个 Caravan 布局的假数据集跑通：inspect→diagnose→plot 全链路，产物按 dataset/basin 归位 | 低（无网络、无重依赖） |
-| **P8-b 内置注册表（本地）** | 接入 hydrodataset 的 27 个数据集；`prepare` 校验本地文件是否齐全（`is_data_ready`） | 用 CAMELS 的本地小样本验证 list/describe/prepare 与读取 | 中（配置兼容、reader 差异） |
-| **P8-c 下载与缓存（联网）** | `prepare` 支持下载；缓存目录管理；断点/失败恢复；空间统计 | 真机下载一个小数据集；校验缓存复用与失败提示 | 高（网络、许可、体积） |
-| **P8-d 高级数据源（可选层）** | 引入 hydrodatasource 的清洗器/处理器与在线数据源 | 按需启用；未装该层时给出明确提示 | 高（eccodes/db/依赖地狱） |
+| **P8-1 环境与配置** | 一次性安装 §16.2 集合；生成 `$DSH_HOME/data/hydrosystem/datasets/config.yml`；兼容用户 `~/hydro_setting.yml`；`hydro_workspace(status)` 增加数据集层就绪状态 | 全新安装后 `import hydrodataset` + `import hydrodatasource.reader.data_source` 均成功；`hydro_workspace` 报"数据层就绪" | +107MB |
+| **P8-2 数据集登记与自建数据** | `hydro_dataset(list/describe/prepare/status/remove)`；`prepare` 只登记本地目录（自建布局校验：`attributes/attributes.csv` + `timeseries/<unit>/<basin>.csv` + units_info） | 用假 Caravan 布局目录跑通登记→读取→断言流域数/变量/单位 | 0 |
+| **P8-3 读取（catalog + series）** | `hydro_catalog`、`hydro_series`；产物落 `attrs`/`series` 类；`DataSpec.dataset` 支持 | 读出的 series 能直接喂 `hydro_diagnose` 算 NSE、喂 `hydro_plot` 出图 | 0 |
+| **P8-4 CAMELS/Caravan** | 接入 `Camels`(US 遗留类，不依赖 aqua_fetch) 与 `Caravan`；校验本地文件就绪 | 用 CAMELS 小样本 + Caravan 局部目录验证读取与单位 | 0（A 层已在 P8-1 装） |
+| **P8-5 清洗质控** | `hydro_qc`；需补装 `pywavelets`（小波）| 平滑/去异常前后对比，产物与报告正确 | +8MB |
+| **P8-6 事件与派生** | `hydro_events`：DMCA-ESR、洪水场次、泰森面雨量 | 用合成降雨-径流序列切出事件，与手算核对 | 0（scipy/geopandas 已在） |
+| **P8-7（可选）aqua 层** | `datasetAquaTier: true` 才装 `aqua_fetch`，**显式警告 pandas 降级** | 国别 CAMELS 可用 | +? 且需降级 pandas |
 
-### 16.7 测试策略（不联网）
+### 16.7 测试策略（不联网、不依赖真实大文件）
 
-- **单元/集成**：用**假 reader**（注入）验证 `DataSpec.dataset` 的解析、参数校验、错误分类；不导入真实重依赖
-- **夹具**：造一个 3 流域 × 365 天的最小 Caravan 布局目录（几十 KB），作为"自建数据集"的黄金样本
-- **真机（本地/手动）**：装了 L1 层之后跑一次真实 `SelfMadeHydroDataset` 读取；与 CI 无关
-- **网络（手动/定时）**：下载类只放在 `env-smoke` 风格的独立工作流，不在 PR 跑
+- 单测：假 reader（注入）验证 `hydro_dataset`/`hydro_catalog`/`hydro_series` 的参数校验与错误分类
+- 夹具：手工造一个 **3 流域 × 30 天**的 selfmade 布局（约 10 KB），走真实 `SelfMadeHydroDataset`——因为 B 层已在安装时装好，CI 也能跑
+- CAMELS/Caravan：用裁剪过的极小样本（几 KB）放 `test/fixtures/`，不走下载
+- 网络：**本期完全不做下载**；`prepare` 只登记本地目录。下载留到 P9
 
-### 16.8 需要你拍板的四个决策
+### 16.8 需要你拍板的四件事
 
-1. **依赖分层**：是否接受"默认只装 L1（本地读取），云端与高级数据源按需开启"？（我推荐接受——否则单插件体积会到 GB 级）
-2. **工具数量**：新增一个 `hydro_dataset`（总数 5→6），还是把数据集的四个 action 塞进现有 `hydro_workspace`（保持 5 个但那个工具会变臃肿）？
-3. **配置文件归属**：插件自己生成 `config.yml` 并**兼容** `~/hydro_setting.yml`（推荐），还是要求用户自己准备好 `~/hydro_setting.yml`？
-4. **数据是否入库**：`prepare` 只**登记用户已有目录**（推荐，不复制、不占双份空间），还是把数据下载/复制到插件目录统一管理？
+1. **安装集合**：接受 §16.2 的 **≈107MB**（环境总量约 362MB）一次装完吗？
+2. **工具数量**：数据侧接受 **5 个新工具**（总数 10）吗？还是希望合并（例如 `hydro_catalog` 并入 `hydro_series` → 9 个）？
+3. **aqua_fetch**：确认**不装**（放弃 15 个国别 CAMELS，避免 pandas 降级）？还是接受降级以换全量数据集？
+4. **清洗器接口**：接受"文件进出"的适配方式（临时 CSV ↔ 清洗器）吗？还是希望只做数据读取、暂不做清洗（那是 P8-5 的事）？
 
-### 16.9 不在本阶段范围
-
-- 不做数据集的清洗/质控（hydrodatasource 的 cleaner）——那是独立能力，等 P8-d 再谈
-- 不做在线数据源（GRDC/GAGES/USGS API）——需要网络与凭据
-- 不做数据集之间的单位统一（camel 系列单位各异，先用 `hydro_convert` 手工换算）
