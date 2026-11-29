@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Hydrology toolkit">
+  <defs>
+    <linearGradient id="hs-water" x1="128" y1="34" x2="128" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#DCF1FD"/>
+      <stop offset="1" stop-color="#93D2F4"/>
+    </linearGradient>
+    <clipPath id="hs-drop">
+      <path d="M128 34C152 72 194 116 194 154A66 66 0 0 1 62 154C62 116 104 72 128 34Z"/>
+    </clipPath>
+  </defs>
+  <path d="M128 34C152 72 194 116 194 154A66 66 0 0 1 62 154C62 116 104 72 128 34Z" fill="url(#hs-water)" stroke="#2A8AD8" stroke-width="12" stroke-linejoin="round"/>
+  <g clip-path="url(#hs-drop)">
+    <path d="M82 186L108 144L126 116L150 150L176 172" fill="none" stroke="#1668AE" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <circle cx="126" cy="116" r="11" fill="#0F9E8E"/>
+</svg>

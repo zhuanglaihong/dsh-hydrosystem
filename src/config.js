@@ -1,0 +1,82 @@
+// @ts-check
+/**
+ * 插件配置：**只做 schema 声明与再导出**。
+ *
+ * 设计原则（遵循 DSH 插件规范）：
+ *   - 可调值放这里，用户通过 profile 的 cordis.patch.yml 覆盖；
+ *     用户的 patch 层在插件升级后依然保留。
+ *   - 路径类字段（dataRoot/stateRoot/cacheRoot）由 bundle patch 用
+ *     `!!js dshHomePath(...)` 注入；**代码同时提供兜底**：字段缺省或为空串时
+ *     按 $DSH_HOME 自行推导，因此不依赖某个 patch 表达式符号是否存在
+ *     （实测 dshPath 在 0.2.2 系列的 patch 上下文里不可用）。
+ *   - 保留期用「天」表示，`0` 表示永不自动删除（用户成果类产物）。
+ *
+ * 分层（specs/02-config.md §7-Q1）：
+ *   语义归一（默认值推导、枚举校验、空串归一）在 `./config.normalize.js`。
+ *   本文件顶层 import `@deepseek-ai/schemastery`，在零依赖环境下无法被 import；
+ *   把纯逻辑拆出去后，那部分即可被单元测试直接覆盖。
+ *
+ * @module dsh-hydrosystem/config
+ */
+
+import z from '@deepseek-ai/schemastery'
+
+/**
+ * Loader 配置 schema。
+ *
+ * 三个根目录刻意声明为**可选**（默认空串）：patch 提供时以 patch 为准，
+ * 未提供时由 `defaultRoots()` 推导。这样插件不会因为某个 `!!js` 助手在
+ * 特定版本缺失而整个激活失败。
+ */
+export const Config = z.object({
+  /** 已安装软件与产物库的根；缺省为 $DSH_HOME/data/hydrosystem。 */
+  dataRoot: z.string().default(''),
+  /** 日志、runtime.json、锁与清理状态的根；缺省为 $DSH_HOME/state/hydrosystem。 */
+  stateRoot: z.string().default(''),
+  /** 临时请求与中间文件的根；缺省为 $DSH_HOME/cache/hydrosystem。 */
+  cacheRoot: z.string().default(''),
+
+  /** 外部 Python 解释器绝对路径；非空时跳过自管环境（高级用法）。 */
+  pythonPath: z.string().default(''),
+  /**
+   * darwin 上是否允许把 DSH 自带 Python 当 venv 基底。
+   *
+   * 默认 `false`：DSH 自带解释器是 hardened runtime（`codesign` 显示
+   * `flags=0x10000(runtime)`），macOS 强制 library validation，只能加载同一
+   * Team ID 签名的 `.so`，因此 pip 下载的 wheel 会 `dlopen` 失败（安装"成功"
+   * 但 import 全挂）。仅在明确知道自己换过签名/不需要 pip wheel 时才打开。
+   */
+  allowBundledPythonOnDarwin: z.boolean().default(false),
+  /** pip 索引地址；空表示使用 pip 默认源。 */
+  pipIndexUrl: z.string().default(''),
+  /** 固定的 hydroutils 版本。 */
+  hydroutilsVersion: z.string().default('0.2.0'),
+  /** 单次环境安装的超时（毫秒）。 */
+  installTimeoutMs: z.natural().default(900_000),
+
+  /** 允许内联数组的最大样本数；超出时要求使用文件路径。 */
+  maxInlineSamples: z.natural().default(4096),
+  /** 输入文件指纹策略：mtime-size 更快，sha256 更严格。 */
+  hashStrategy: z.string().default('mtime-size'),
+
+  /** 是否把图类产物镜像到会话工作区，方便用户直接查看。 */
+  mirrorPlots: z.boolean().default(true),
+  /** 镜像根目录；空表示 <session workspace>/.dsh-hydrosystem。 */
+  mirrorDir: z.string().default(''),
+
+  /** 图类产物保留天数；0 表示永不删除。 */
+  retentionPlotDays: z.natural().default(30),
+  /** 指标类产物保留天数；0 表示永不删除。 */
+  retentionDiagnoseDays: z.natural().default(90),
+  /** 单位换算产物保留天数；0 表示永不删除。 */
+  retentionConvertDays: z.natural().default(7),
+
+  /** 启用的水文包；后续新增包时在此追加。 */
+  enabledPackages: z.array(z.string()).default(['hydroutils']),
+  /** 只启用部分工具；空数组表示全部启用。 */
+  enabledTools: z.array(z.string()).default([]),
+})
+
+// 归一逻辑与相关常量的唯一实现在纯模块里，这里只做再导出，
+// 保证 `import { normalizeConfig } from './config.js'` 的既有用法不变。
+export * from './config.normalize.js'

@@ -1,0 +1,19 @@
+# 依赖与构建产物
+node_modules/
+*.tgz
+
+# 插件运行时产物（工作区镜像）
+.dsh-hydrosystem/
+
+# 日志与临时文件
+*.log
+.DS_Store
+
+# 测试与覆盖率
+coverage/
+.nyc_output/
+
+# 本地临时缓存
+.tmp-npm-cache/
+# 验收临时目录
+.smoke/

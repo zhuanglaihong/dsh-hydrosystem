@@ -1,0 +1,39 @@
+name: Release
+
+# 打 v* 标签时发布：跑测试 → npm pack → 上传 tgz 到 GitHub Release。
+# 仓库没有 lockfile：工作流不执行任何依赖安装步骤，只跑内置的 node:test。
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Test, pack and publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run tests
+        run: node --test test/
+
+      - name: Pack tarball
+        run: npm pack
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: '*.tgz'
+          fail_on_unmatched_files: true
+          generate_release_notes: true

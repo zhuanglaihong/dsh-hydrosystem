@@ -1,0 +1,25 @@
+# dsh-hydrosystem — Loader patch
+#
+# 一行 insert 把 Host 插件挂进 DSH 插件树。
+#
+# 三个根目录按 DSH 的 $DSH_HOME 分类规范归位：
+#   $DSH_HOME/data/hydrosystem    venv + artifacts（已装软件与产物）
+#   $DSH_HOME/state/hydrosystem   runtime.json / logs / locks（状态）
+#   $DSH_HOME/cache/hydrosystem   tmp（可重建缓存）
+#
+# 为什么用 dshHomePath(...) 而不是 dshPath(...)：
+#   实测在 0.2.2 系列 Desktop 中，patch 表达式上下文**没有** dshPath，
+#   只有 dshHomePath（官方 voice-input bundle 也只用后者），直接用 dshPath
+#   会让插件激活时报 "dshPath is not defined"。dshHomePath 只是把路径段
+#   join 到 $DSH_HOME，分类语义由下面的路径段显式表达，效果等价。
+#
+# 双保险：src/config.js 在缺省时会自行推导同样的默认值，所以即使将来
+# 这个符号也变化，插件仍能正常加载；用户也可在 profile patch 中覆盖这三项。
+
+- insert:
+    - id: hydrosystem
+      name: 'dsh-hydrosystem'
+      config:
+        dataRoot: !!js dshHomePath('data', 'hydrosystem')
+        stateRoot: !!js dshHomePath('state', 'hydrosystem')
+        cacheRoot: !!js dshHomePath('cache', 'hydrosystem')

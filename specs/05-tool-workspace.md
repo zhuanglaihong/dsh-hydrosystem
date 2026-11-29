@@ -1,0 +1,138 @@
+# 05 — 工具 `hydro_workspace`：环境与产物管理的唯一入口
+
+> 状态：approved
+> 阶段：P2（先实现 status / ensure；list / prune / datasets 随后）
+> 依赖：02-config · 04-env-provision
+> 对应实现：`src/packages/hydroutils/tools/workspace.logic.js` · `workspace.js`
+> （纯 JS 控制面：环境/产物/数据集的管理都在 JS 侧完成，不需要 Python 脚本）
+
+## 1. 背景与范围
+
+插件有五个工具，其中四个需要可用的 Python 环境。如果环境不可用时连一个能调用的入口都没有，模型只能反复看到 `ENV_NOT_READY` 而无从自救。
+
+因此 `hydro_workspace` **必须最先注册**，且**永远能用**：它不依赖 hydroutils，只依赖环境层与产物层。它是插件的"控制台"。
+
+范围：五个动作的入参与出参契约。不含具体安装/清理算法（见 04 与 03）。
+
+## 2. 接口契约
+
+### 2.1 参数
+
+| 参数 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| `action` | `'status' \| 'ensure' \| 'list' \| 'prune' \| 'datasets'` | ✅ | — | 动作 |
+| `dataset` | string | — | — | `list`/`prune` 过滤 |
+| `basin` | string | — | — | `list` 过滤 |
+| `class` | `'plot' \| 'diagnose' \| 'convert'` | — | — | `list`/`prune` 过滤 |
+| `kind` | string | — | — | `list` 过滤 |
+| `limit` | integer | — | 20 | `list` 每页条数（1–200） |
+| `offset` | integer | — | 0 | `list` 分页 |
+| `dryRun` | boolean | — | false | `prune` 只报告不删除 |
+
+### 2.2 返回（按 action）
+
+```js
+// status —— 永远成功，即使环境坏掉
+{
+  action: 'status',
+  ready: boolean,
+  env: {
+    python: string|null, version: string|null,
+    base: { python: string, version: string, source: 'config'|'bundled'|'system' }|null,
+    own: boolean,              // venv 是否位于本插件 dataRoot 内
+  },
+  hydroutils: { version: string }|null,
+  capabilities: { plotKinds: string[], missing: string[], chineseFont: boolean, unknown?: true },
+  artifacts: { total: number, bytes: number, byDataset: Record<string, number> },
+  hints: string[],
+}
+
+// ensure —— 幂等
+{
+  action: 'ensure',
+  ready: boolean, busy?: true,
+  changed: { venvCreated: boolean, packagesInstalled: string[], reused: boolean },
+  elapsedMs: number,
+  env: <同 status.env>, hydroutils: <同 status>, capabilities: <同 status.capabilities>,
+  warnings: string[], hints: string[],
+}
+
+// list
+{
+  action: 'list',
+  items: Array<{
+    artifactId: string, dataset: string, basins: string[], class: string, kind: string,
+    createdAt: string, path: string, bytes: number,
+  }>,
+  total: number, offset: number, limit: number, hints: string[],
+}
+
+// prune
+{ action: 'prune', dryRun: boolean, removed: string[], kept: number, bytesFreed: number, hints: string[] }
+
+// datasets（P8 前返回空列表 + 说明）
+{ action: 'datasets', items: Array<{ id, type, basins, timeRange, artifactCount }>, total: number, hints: string[] }
+```
+
+### 2.3 模型可读描述（description 必含）
+
+1. 一句话定位：管理插件的运行环境与产物库。
+2. 五个 action 各自何时用（**一句一个**）。
+3. 明确：`ensure` 首次约需数分钟且需网络；`status` 不会修改任何东西。
+4. 明确：产物按数据集/流域组织在 `$DSH_HOME`，不在工作区；工作区只有图的镜像。
+
+## 3. 行为规则
+
+| 规则 | 说明 |
+|---|---|
+| R1 | `action` 缺失或非法 → `INVALID_INPUT`，错误里列出合法值 |
+| R2 | `status` **必须永不抛错**：环境层任何异常都降级为 `ready:false` + `hints`，保证模型永远有反馈 |
+| R3 | `ensure` 幂等：已 ready 时直接返回 `reused:true`、`changed.venvCreated:false` |
+| R4 | `ensure` 遇锁 → `ready:false, busy:true` + hint「稍后重试」，不排队、不阻塞 |
+| R5 | `list` 按 `createdAt` 倒序；过滤条件全部为 AND |
+| R6 | `prune` 默认 `dryRun:false`；必须先算清单再删，删除失败的单条记 warning 不中断 |
+| R7 | `prune` 对 `ttlDays===null` **或 `0`** 的类一律跳过（`0` 与 `null` 同义：永不自动删除）。判据来自 `config.retention`；`deps.artifacts.prune` 收到的 `retention` 必须是**已过滤**后的值 |
+| R8 | `datasets` 在注册表为空时返回 `items: []` + `hints:['尚无已注册数据集']`，不报错 |
+| R9 | 任何 action 都不得修改用户原始数据文件 |
+| R10 | `concurrencySafe`：`status`/`list`/`datasets` 为 true；`ensure`/`prune` 为 false |
+
+## 4. 错误与 hints
+
+| 场景 | code | hints 示例 |
+|---|---|---|
+| 环境未准备（status） | 不抛错 | 「调用 hydro_workspace({action:'ensure'}) 准备环境（约 3–8 分钟，需网络）」 |
+| 环境未准备（其他工具） | `ENV_NOT_READY` | 同上，附 `python --version` 缺失说明 |
+| ensure 失败 | 透传 04 的分类 | 网络→镜像建议；编译→指向 logs |
+| list 无结果 | 成功返回空 + hint | 「当前过滤条件下没有产物；先运行 diagnose 或 plot」 |
+| prune 无可删 | 成功 + hint | 「没有超期产物（保留策略：plot 30 天 / diagnose 90 天 / convert 7 天）」 |
+
+## 5. 配置项
+
+`dataRoot` · `stateRoot` · `cacheRoot` · `pythonPath` · `pipIndexUrl` · `hydroutilsVersion` · `retention.*`
+
+## 6. 验收用例
+
+分两层：**工具层**用注入的假 env/artifacts 依赖，验证契约；**端到端**在阶段验收时真机跑一次。
+
+| ID | 前置 | 动作 | 期望 |
+|---|---|---|---|
+| TC-05-01 | 环境未准备 | `status` | 返回 `ready:false`，`env.python===null`，hints 含 `ensure` 字样 |
+| TC-05-02 | 环境就绪 | `status` | `ready:true`、`env.own===true`、`capabilities.plotKinds` 非空 |
+| TC-05-03 | 环境层抛异常 | `status` | **不抛错**；`ready:false`，hints 含异常摘要 |
+| TC-05-04 | 已就绪 | `ensure` | `reused:true`，`changed.venvCreated===false`，耗时 < 200ms（假实现） |
+| TC-05-05 | 锁被占 | `ensure` | `busy:true`，`ready:false`，hints 含"稍后" |
+| TC-05-06 | — | `action:'nope'` | `INVALID_INPUT`，message 列出五个合法 action |
+| TC-05-07 | 3 个产物，两个 dataset | `list` | `total===3`，按 createdAt 倒序，字段齐全 |
+| TC-05-08 | 同上 | `list {dataset:'a'}` | 只返回 a，`total` 为过滤后数量 |
+| TC-05-09 | 分页 | `list {limit:2, offset:2}` | 返回第 3 条起，`offset/limit` 回显 |
+| TC-05-10 | 有超期产物 | `prune {dryRun:true}` | `removed` 列出但**不删除**（文件仍在） |
+| TC-05-11 | 同上 | `prune` | 超期项被删，`bytesFreed>0`，未超期项 `kept` |
+| TC-05-12 | 存在 `ttlDays:null` 的类 | `prune` | 该类产物**一件都不删** |
+| TC-05-13 | 注册表为空 | `datasets` | `items:[]` + 提示，不报错 |
+| TC-05-14 | 并发安全标记 | 检查工具定义 | `status/list/datasets` 为 true，`ensure/prune` 为 false |
+| TC-05-15 | 描述质量 | 读 description | 含全部五个 action 名，且每人一句用途 |
+
+## 7. 未决问题
+
+- Q1：`ensure` 是否需要流式进度（长任务给模型中间反馈）？当前同步返回；若实测安装超过 2 分钟且用户体感差，P4 再评估是否改为后台 job + 轮询。
+- Q2：`list` 的分页在 JSON 输出里是否冗余（产物通常 <100）？保留但默认 20，避免大库时输出爆炸。

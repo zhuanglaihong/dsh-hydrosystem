@@ -1,0 +1,345 @@
+// @ts-check
+/**
+ * config.normalize.js 单元测试（specs/02-config.md §6）。
+ *
+ * 硬约束（specs/README.md §测试分层）：
+ *   - 零 npm 依赖：只 import node: 内置模块与仓库内纯模块。
+ *   - 纯函数：全部用例注入 `env`，不读写真实文件系统。
+ *     （TC-02-14 / TC-02-15 是"源码文本回归"，只读不写，属 spec 明确要求。）
+ *   - 期望值用 node:os 的 homedir() 组装，不硬编码本机路径。
+ *
+ * 测试名统一带 TC-ID，便于与 spec §6 的验收表逐条对照。
+ */
+
+import { describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import {
+  HASH_STRATEGIES,
+  defaultRoots,
+  normalizeConfig,
+  resolveDshHome,
+} from '../../src/config.normalize.js'
+
+/** 仓库根目录 = 本文件所在目录的上一级。 */
+const ROOT = path.resolve(import.meta.dirname, '../..')
+
+/** 真实用户主目录——所有 `~/.dsh` 期望值都由它拼出来（不硬编码机器路径）。 */
+const HOME = homedir()
+
+/** 期望的默认 DSH home。 */
+const DEFAULT_DSH_HOME = join(HOME, '.dsh')
+
+/** 一个"未设置 DSH_HOME"的环境表（HOME 与 os.homedir() 一致）。 */
+const ENV_NO_DSH_HOME = { HOME }
+
+/** 期望的三个默认根目录。 */
+const EXPECTED_ROOTS = {
+  dataRoot: join(DEFAULT_DSH_HOME, 'data', 'hydrosystem'),
+  stateRoot: join(DEFAULT_DSH_HOME, 'state', 'hydrosystem'),
+  cacheRoot: join(DEFAULT_DSH_HOME, 'cache', 'hydrosystem'),
+}
+
+/** 显式 DSH_HOME 的环境表（用于验证「patch/环境变量优先」）。 */
+const ENV_CUSTOM_HOME = { DSH_HOME: '/opt/dsh' }
+
+/** 只含空白 DSH_HOME 的环境表（用于验证「空白串按未设置处理」）。 */
+const ENV_BLANK_DSH_HOME = { DSH_HOME: '   ', HOME }
+
+/**
+ * 断言值是「非空绝对路径字符串」。
+ * @param {unknown} value
+ * @param {string} label
+ */
+function assertAbsolutePath(value, label) {
+  assert.equal(typeof value, 'string', `${label} 必须是字符串`)
+  assert.ok(String(value).trim() !== '', `${label} 不能是空白串`)
+  assert.ok(path.isAbsolute(String(value)), `${label} 必须是绝对路径，实际：${value}`)
+}
+
+/* ------------------------------------------------------------------ *
+ * §2 导出面
+ * ------------------------------------------------------------------ */
+
+describe('导出面（spec §2）', () => {
+  test('HASH_STRATEGIES 恰为 mtime-size / sha256', () => {
+    assert.deepEqual([...HASH_STRATEGIES], ['mtime-size', 'sha256'])
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * resolveDshHome —— TC-02-01 / 02 / 03
+ * ------------------------------------------------------------------ */
+
+describe('resolveDshHome（R3）', () => {
+  test('TC-02-01 env 无 DSH_HOME → 回退 ~/.dsh', () => {
+    assert.equal(resolveDshHome(ENV_NO_DSH_HOME), DEFAULT_DSH_HOME)
+  })
+
+  test('TC-02-02 env.DSH_HOME 非空 → 原样采用', () => {
+    assert.equal(resolveDshHome(ENV_CUSTOM_HOME), '/opt/dsh')
+  })
+
+  test("TC-02-03 env.DSH_HOME='   ' → 回退 ~/.dsh，不得返回空白串或 cwd", () => {
+    const resolved = resolveDshHome(ENV_BLANK_DSH_HOME)
+    assert.equal(resolved, DEFAULT_DSH_HOME)
+    assert.notEqual(resolved, '   ')
+    assert.notEqual(resolved, process.cwd())
+    assert.equal(resolved.trim(), resolved)
+    assertAbsolutePath(resolved, 'resolveDshHome()')
+  })
+
+  test('R3 DSH_HOME 前后空白会被去掉后采用', () => {
+    assert.equal(resolveDshHome({ DSH_HOME: '  /opt/dsh  ' }), '/opt/dsh')
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * defaultRoots —— TC-02-04
+ * ------------------------------------------------------------------ */
+
+describe('defaultRoots（spec §2 默认列）', () => {
+  test('TC-02-04 三个根分别是 data/state/cache 下的 hydrosystem', () => {
+    assert.deepEqual(defaultRoots(ENV_NO_DSH_HOME), EXPECTED_ROOTS)
+    // DSH_HOME 生效时同样按 data/state/cache 分类
+    assert.deepEqual(defaultRoots(ENV_CUSTOM_HOME), {
+      dataRoot: '/opt/dsh/data/hydrosystem',
+      stateRoot: '/opt/dsh/state/hydrosystem',
+      cacheRoot: '/opt/dsh/cache/hydrosystem',
+    })
+  })
+
+  test('R3 空白 DSH_HOME 下 defaultRoots 仍落在 ~/.dsh', () => {
+    assert.deepEqual(defaultRoots(ENV_BLANK_DSH_HOME), EXPECTED_ROOTS)
+  })
+
+  test('owner 可替换（默认 hydrosystem）', () => {
+    assert.deepEqual(defaultRoots(ENV_CUSTOM_HOME, 'other'), {
+      dataRoot: '/opt/dsh/data/other',
+      stateRoot: '/opt/dsh/state/other',
+      cacheRoot: '/opt/dsh/cache/other',
+    })
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * normalizeConfig —— TC-02-05 .. 13
+ * ------------------------------------------------------------------ */
+
+describe('normalizeConfig 默认值与形状', () => {
+  test('TC-02-05 raw={} → 默认根、hydroutilsVersion=0.2.0、mirrorPlots=true', () => {
+    const config = normalizeConfig({}, ENV_NO_DSH_HOME)
+    assert.equal(config.dataRoot, EXPECTED_ROOTS.dataRoot)
+    assert.equal(config.stateRoot, EXPECTED_ROOTS.stateRoot)
+    assert.equal(config.cacheRoot, EXPECTED_ROOTS.cacheRoot)
+    assert.equal(config.hydroutilsVersion, '0.2.0')
+    assert.equal(config.mirrorPlots, true)
+    // specs/04 §3.1.1：darwin 默认不用 hardened 自带 Python
+    assert.equal(config.allowBundledPythonOnDarwin, false)
+    // spec §2 其余默认值
+    assert.equal(config.pythonPath, null)
+    assert.equal(config.pipIndexUrl, null)
+    assert.equal(config.installTimeoutMs, 900_000)
+    assert.equal(config.maxInlineSamples, 4096)
+    assert.equal(config.hashStrategy, 'mtime-size')
+    assert.equal(config.mirrorDir, null)
+    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 7 })
+    assert.deepEqual(config.enabledPackages, ['hydroutils'])
+    assert.deepEqual(config.enabledTools, [])
+    // 三个根都是非空绝对路径
+    for (const key of ['dataRoot', 'stateRoot', 'cacheRoot']) assertAbsolutePath(config[key], key)
+  })
+
+  test('R1 raw 为 null / undefined 时按 {} 处理', () => {
+    assert.deepEqual(normalizeConfig(null, ENV_NO_DSH_HOME), normalizeConfig({}, ENV_NO_DSH_HOME))
+    assert.deepEqual(normalizeConfig(undefined, ENV_NO_DSH_HOME), normalizeConfig({}, ENV_NO_DSH_HOME))
+  })
+})
+
+describe('normalizeConfig 路径字段（R2 / R4）', () => {
+  test("TC-02-06 raw={dataRoot:'  '} → 回退默认根", () => {
+    const config = normalizeConfig({ dataRoot: '  ' }, ENV_NO_DSH_HOME)
+    assert.equal(config.dataRoot, EXPECTED_ROOTS.dataRoot)
+  })
+
+  test("TC-02-07 raw={dataRoot:'/custom'} → patch 优先", () => {
+    const config = normalizeConfig({ dataRoot: '/custom' }, ENV_NO_DSH_HOME)
+    assert.equal(config.dataRoot, '/custom')
+  })
+
+  test('R2 非字符串路径一律回退默认（不抛错）', () => {
+    const config = normalizeConfig(
+      { dataRoot: 42, stateRoot: null, cacheRoot: {} },
+      ENV_NO_DSH_HOME,
+    )
+    assert.equal(config.dataRoot, EXPECTED_ROOTS.dataRoot)
+    assert.equal(config.stateRoot, EXPECTED_ROOTS.stateRoot)
+    assert.equal(config.cacheRoot, EXPECTED_ROOTS.cacheRoot)
+  })
+
+  test("TC-02-08 raw={pythonPath:''} → null", () => {
+    assert.equal(normalizeConfig({ pythonPath: '' }, ENV_NO_DSH_HOME).pythonPath, null)
+  })
+
+  test('R4 pipIndexUrl / mirrorDir 空串 → null，非空值保留', () => {
+    const empty = normalizeConfig({ pipIndexUrl: '   ', mirrorDir: '' }, ENV_NO_DSH_HOME)
+    assert.equal(empty.pipIndexUrl, null)
+    assert.equal(empty.mirrorDir, null)
+
+    const filled = normalizeConfig(
+      { pythonPath: '/usr/bin/python3', pipIndexUrl: 'https://mirror/simple', mirrorDir: '/m' },
+      ENV_NO_DSH_HOME,
+    )
+    assert.equal(filled.pythonPath, '/usr/bin/python3')
+    assert.equal(filled.pipIndexUrl, 'https://mirror/simple')
+    assert.equal(filled.mirrorDir, '/m')
+  })
+})
+
+describe('normalizeConfig hashStrategy（R5）', () => {
+  test("TC-02-09 raw={hashStrategy:'md5'} → 抛错，message 列出合法值", () => {
+    assert.throws(
+      () => normalizeConfig({ hashStrategy: 'md5' }, ENV_NO_DSH_HOME),
+      (error) => {
+        assert.ok(error instanceof Error, '必须抛 Error')
+        assert.match(error.message, /mtime-size/)
+        assert.match(error.message, /sha256/)
+        return true
+      },
+    )
+  })
+})
+
+describe('normalizeConfig 数值字段（R6）', () => {
+  test("TC-02-10 raw={installTimeoutMs:'abc'} → 回退 900000", () => {
+    assert.equal(normalizeConfig({ installTimeoutMs: 'abc' }, ENV_NO_DSH_HOME).installTimeoutMs, 900_000)
+  })
+
+  test('R6 负数 / 非有限数回退默认，合法数值原样采用', () => {
+    assert.equal(normalizeConfig({ installTimeoutMs: -1 }, ENV_NO_DSH_HOME).installTimeoutMs, 900_000)
+    assert.equal(normalizeConfig({ maxInlineSamples: Infinity }, ENV_NO_DSH_HOME).maxInlineSamples, 4096)
+    assert.equal(normalizeConfig({ maxInlineSamples: '128' }, ENV_NO_DSH_HOME).maxInlineSamples, 128)
+    // 0 是合法值（布尔边界：不是负数也不算缺失）
+    assert.equal(normalizeConfig({ maxInlineSamples: 0 }, ENV_NO_DSH_HOME).maxInlineSamples, 0)
+  })
+
+  test('TC-02-13 retentionPlotDays:0 → retention.plot===0（永不删除，不得回退 30）', () => {
+    const config = normalizeConfig({ retentionPlotDays: 0 }, ENV_NO_DSH_HOME)
+    assert.equal(config.retention.plot, 0)
+    assert.notEqual(config.retention.plot, 30)
+    // 未覆盖的保留期仍取默认
+    assert.equal(config.retention.diagnose, 90)
+    assert.equal(config.retention.convert, 7)
+  })
+
+  test('R6 retention 三个字段的非法值各自回退', () => {
+    const config = normalizeConfig(
+      { retentionPlotDays: 'x', retentionDiagnoseDays: -5, retentionConvertDays: '0' },
+      ENV_NO_DSH_HOME,
+    )
+    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 0 })
+  })
+})
+
+describe('normalizeConfig 字符串数组（R7）', () => {
+  test('TC-02-11b 显式空数组表示“一个包都不启用”，不得回退默认', () => {
+    assert.deepEqual(normalizeConfig({ enabledPackages: [] }, ENV_NO_DSH_HOME).enabledPackages, [])
+  })
+
+  test("TC-02-11 raw={enabledPackages:['hydroutils',3,' x ']} → ['hydroutils','x']", () => {
+    const config = normalizeConfig({ enabledPackages: ['hydroutils', 3, ' x '] }, ENV_NO_DSH_HOME)
+    assert.deepEqual(config.enabledPackages, ['hydroutils', 'x'])
+  })
+
+  test('TC-02-12 raw={enabledTools:null} → []', () => {
+    assert.deepEqual(normalizeConfig({ enabledTools: null }, ENV_NO_DSH_HOME).enabledTools, [])
+  })
+
+  test('R7 非数组回退默认，空白元素被丢弃', () => {
+    assert.deepEqual(
+      normalizeConfig({ enabledPackages: 'hydroutils' }, ENV_NO_DSH_HOME).enabledPackages,
+      ['hydroutils'],
+    )
+    assert.deepEqual(
+      normalizeConfig({ enabledTools: [' inspect ', '   ', 7] }, ENV_NO_DSH_HOME).enabledTools,
+      ['inspect'],
+    )
+  })
+
+  test('R7 返回值是副本，改动不影响默认值', () => {
+    const first = normalizeConfig({}, ENV_NO_DSH_HOME)
+    first.enabledPackages.push('polluted')
+    const second = normalizeConfig({}, ENV_NO_DSH_HOME)
+    assert.deepEqual(second.enabledPackages, ['hydroutils'])
+  })
+})
+
+describe('normalizeConfig 其他字段', () => {
+  test('mirrorPlots 只有显式 false 才关闭', () => {
+    assert.equal(normalizeConfig({ mirrorPlots: false }, ENV_NO_DSH_HOME).mirrorPlots, false)
+    assert.equal(normalizeConfig({ mirrorPlots: true }, ENV_NO_DSH_HOME).mirrorPlots, true)
+  })
+
+  test('hydroutilsVersion 空值回退固定版本', () => {
+    assert.equal(normalizeConfig({ hydroutilsVersion: '' }, ENV_NO_DSH_HOME).hydroutilsVersion, '0.2.0')
+    assert.equal(
+      normalizeConfig({ hydroutilsVersion: '0.3.1' }, ENV_NO_DSH_HOME).hydroutilsVersion,
+      '0.3.1',
+    )
+  })
+})
+
+describe('normalizeConfig allowBundledPythonOnDarwin（specs/04 §3.1.1）', () => {
+  test('默认 false：darwin 上默认不得把 DSH 自带 hardened 解释器当基底', () => {
+    assert.equal(normalizeConfig({}, ENV_NO_DSH_HOME).allowBundledPythonOnDarwin, false)
+  })
+
+  test('显式 true 生效；非布尔真值（"true"）按 false 处理，不静默放宽', () => {
+    assert.equal(
+      normalizeConfig({ allowBundledPythonOnDarwin: true }, ENV_NO_DSH_HOME).allowBundledPythonOnDarwin,
+      true,
+    )
+    assert.equal(
+      normalizeConfig({ allowBundledPythonOnDarwin: 'true' }, ENV_NO_DSH_HOME).allowBundledPythonOnDarwin,
+      false,
+    )
+  })
+})
+
+describe('纯函数约束（R8）', () => {
+  test('R8 归一过程不触碰文件系统：源码不 import fs', () => {
+    const source = fs.readFileSync(join(ROOT, 'src/config.normalize.js'), 'utf8')
+    const imports = [...source.matchAll(/^import\s+(?:[^'\n]*from\s+)?['"]([^'"]+)['"]/gm)].map((m) => m[1])
+    for (const specifier of imports) {
+      assert.ok(
+        specifier === 'node:os' || specifier === 'node:path',
+        `config.normalize.js 只允许 import node:os / node:path（零第三方依赖），实际：${specifier}`,
+      )
+    }
+    assert.ok(!/['"]node:fs['"]/.test(source), 'config.normalize.js 不得 import node:fs（R8：纯计算）')
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * P1 缺陷回归 —— TC-02-14 / 15
+ * （spec §6 允许留在静态测试里：只读源码文本，不 import 依赖 schemastery）
+ * ------------------------------------------------------------------ */
+
+describe('P1 缺陷回归（spec §6 TC-02-14/15）', () => {
+  test("TC-02-14 src/index.js 导出 Config（防止再次漏导出）", () => {
+    const source = fs.readFileSync(join(ROOT, 'src/index.js'), 'utf8')
+    assert.match(source, /export\s*\{\s*Config\s*\}/, 'src/index.js 必须包含 export { Config }')
+  })
+
+  test('TC-02-15 cordis.patch.yml 不使用 !!js dshPath(', () => {
+    const source = fs.readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
+    assert.ok(
+      !/!!js\s+dshPath\(/.test(source),
+      'cordis.patch.yml 不得使用 !!js dshPath(...)（该助手在 0.2.2 系列缺失）',
+    )
+  })
+})

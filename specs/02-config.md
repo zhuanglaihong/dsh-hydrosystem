@@ -1,0 +1,105 @@
+# 02 — 配置：声明、归一与路径兜底
+
+> 状态：approved
+> 阶段：P2（回溯补齐 P1 已写代码的契约）
+> 依赖：无
+> 对应实现：`src/config.js`（schema）+ `src/config.normalize.js`（纯逻辑，待拆分）
+
+## 1. 背景与范围
+
+配置是插件唯一的外部可调面。两条硬要求：
+
+1. **可覆盖**：用户 profile patch 能给的值必须生效，且升级不丢（用户 patch 层独立于插件）。
+2. **可兜底**：bundle patch 里用到的 `!!js` 助手在不同 DSH 版本可能缺失（实测 `dshPath` 在 0.2.2 系列不可用，直接导致激活失败）。因此**路径必须有代码侧默认值**，不能把激活成功寄托在助手存在上。
+
+范围：字段声明、默认值、归一、路径解析。不含「配置持久化」（DSH 的 config editor 负责）。
+
+## 2. 接口契约
+
+拆分理由见 §7-Q1。
+
+```js
+// src/config.normalize.js —— 纯函数，仅依赖 node:os / node:path，零第三方 import
+export const HASH_STRATEGIES = ['mtime-size', 'sha256']
+export function resolveDshHome(env = process.env): string
+export function defaultRoots(env = process.env, owner = 'hydrosystem'): {dataRoot, stateRoot, cacheRoot}
+export function normalizeConfig(raw, env = process.env): ResolvedConfig
+
+// src/config.js —— 只做 schema 声明与再导出
+export const Config  // schemastery schema
+export * from './config.normalize.js'
+```
+
+`ResolvedConfig` 字段：
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| dataRoot | string | `$DSH_HOME/data/hydrosystem` | venv + artifacts |
+| stateRoot | string | `$DSH_HOME/state/hydrosystem` | runtime.json / logs / locks |
+| cacheRoot | string | `$DSH_HOME/cache/hydrosystem` | 临时请求与中间文件 |
+| pythonPath | string\|null | null | 非空则跳过自管环境 |
+| allowBundledPythonOnDarwin | boolean | false | darwin 上是否允许用 DSH 自带（hardened）解释器作 venv 基底；默认禁用，因为其无法加载 pip wheel |
+| pipIndexUrl | string\|null | null | pip 镜像 |
+| hydroutilsVersion | string | `'0.2.0'` | 固定版本 |
+| installTimeoutMs | number | 900000 | ensure 超时 |
+| maxInlineSamples | number | 4096 | 内联数组上限 |
+| hashStrategy | `'mtime-size'\|'sha256'` | `'mtime-size'` | 输入指纹策略 |
+| mirrorPlots | boolean | true | 图类镜像到工作区 |
+| mirrorDir | string\|null | null → `<ws>/.dsh-hydrosystem` | 镜像根 |
+| retention.plot/diagnose/convert | number | 30/90/7 | 天；0 = 永不删 |
+| enabledPackages | string[] | `['hydroutils']` | 启用水文包 |
+| enabledTools | string[] | `[]` | 空 = 全部 |
+
+## 3. 行为规则
+
+| 规则 | 说明 |
+|---|---|
+| R1 | `raw` 为 null/undefined 时按 `{}` 处理，不抛错 |
+| R2 | 路径字段：patch 给出非空值 → 采用；空串/空白/非字符串 → 回退到 `defaultRoots(env)` |
+| R3 | `$DSH_HOME`：去空白后非空则用，否则 `join(homedir(), '.dsh')`；**空白串按未设置处理**（避免解析成 cwd） |
+| R4 | `pythonPath` / `pipIndexUrl` / `mirrorDir`：空串→null |
+| R5 | `hashStrategy` 非法值 → **抛错**（配置错误应尽早暴露，不做静默回退） |
+| R6 | 数值字段：`Number(v)`；非有限数或负数 → 回退默认值 |
+| R7 | `enabledPackages`/`enabledTools`：**非数组**才回退默认；数组一律按过滤结果采用（元素去空白、丢弃非字符串）。**显式 `[]` 表示"一个也不要"**，不得回退默认 |
+| R8 | 归一过程**不触碰文件系统**（不 mkdir、不 stat），纯计算 |
+
+## 4. 错误
+
+| 条件 | 结果 |
+|---|---|
+| `hashStrategy` 不在枚举内 | `throw Error`，message 列出合法值 |
+| 其他字段异常 | 回退默认，不抛错（配置容错优先，保证插件能激活） |
+
+## 5. 配置项
+
+本 spec 即配置项定义。
+
+## 6. 验收用例
+
+纯函数，测试文件 `test/unit/config.normalize.test.mjs`，注入 `env`。
+
+| ID | 前置 | 动作 | 期望 |
+|---|---|---|---|
+| TC-02-01 | env 无 DSH_HOME | `resolveDshHome(env)` | `join(homedir(), '.dsh')`（用 `node:os` 的 `homedir()` 组装期望值；**不接受 env.HOME**） |
+| TC-02-02 | env.DSH_HOME='/opt/dsh' | `resolveDshHome(env)` | `/opt/dsh` |
+| TC-02-03 | env.DSH_HOME='   ' | `resolveDshHome(env)` | 回退 `~/.dsh`（不得返回 `'   '` 或 cwd） |
+| TC-02-04 | 同上 | `defaultRoots(env)` | 三个根分别为 `data/state/cache` 下 `hydrosystem` |
+| TC-02-05 | raw `{}` | `normalizeConfig(raw, env)` | 三个根取默认；`hydroutilsVersion='0.2.0'`；`mirrorPlots=true` |
+| TC-02-06 | raw `{dataRoot:'  '}` | 同上 | `dataRoot` 回退默认 |
+| TC-02-07 | raw `{dataRoot:'/custom'}` | 同上 | `dataRoot='/custom'`（patch 优先） |
+| TC-02-08 | raw `{pythonPath:''}` | 同上 | `pythonPath===null` |
+| TC-02-09 | raw `{hashStrategy:'md5'}` | 同上 | 抛错，message 含 `mtime-size` 与 `sha256` |
+| TC-02-10 | raw `{installTimeoutMs:'abc'}` | 同上 | 回退 900000 |
+| TC-02-11 | raw `{enabledPackages:['hydroutils', 3, ' x ']}` | 同上 | `['hydroutils','x']` |
+| TC-02-11b | raw `{enabledPackages: []}` | 同上 | `[]`（显式空即关闭全部包，**不回退** `['hydroutils']`） |
+| TC-02-12 | raw `{enabledTools:null}` | 同上 | `[]` |
+| TC-02-13 | raw `{retentionPlotDays:0}` | 同上 | `retention.plot===0`（表示永不删除，**不得**回退 30） |
+| TC-02-14 | 回归：P1 缺陷 | 读 `src/index.js` 源码文本 | 含 `export { Config }`（防止再次漏导出） |
+| TC-02-15 | 回归：P1 缺陷 | 读 `cordis.patch.yml` | 不含 `!!js dshPath(` |
+
+TC-02-14/15 属回归保护，可留在静态测试文件里。
+
+## 7. 未决问题
+
+- **Q1（已决定）**：`config.js` 直接 import `@deepseek-ai/schemastery`，导致零依赖环境下无法 import，无法 TDD。处理：拆出 `config.normalize.js` 纯逻辑，`config.js` 只保留 schema。P2 第一批改动即执行。
+- Q2：是否允许用户配置 `artifactsRoot` 独立于 `dataRoot`？当前不支持，若未来需要再加字段（不影响已有布局）。

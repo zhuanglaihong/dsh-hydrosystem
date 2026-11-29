@@ -1,0 +1,30 @@
+name: CI
+
+# 每次 push 到 main 与每个 PR 都跑清单自检测试。
+# 仓库没有 lockfile：工作流不执行任何依赖安装步骤，只跑内置的 node:test。
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Manifest tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run tests
+        run: node --test test/

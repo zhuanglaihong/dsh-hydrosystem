@@ -1,0 +1,841 @@
+# dsh-hydrosystem 开发计划
+
+> 状态：规划定稿（未开始编码）
+> 首个集成的上游包：`hydroutils` 0.2.0
+> 终态：多水文包 + 水文专家 preset + 专属 UI 的可发布 DSH 插件
+
+---
+
+## 1. 目标与边界
+
+### 1.1 终态
+
+一个 npm 包 `dsh-hydrosystem`，安装后为 DSH agent 提供：
+
+1. **水文工具**（首批来自 `hydroutils`，后续可加 `hydromodel`、`torchhydro` 等）
+2. **水文专家 preset**（`hydro-expert`：persona + skill + 工具子集）
+3. **专属 UI**（设置页环境状态、产物浏览）
+
+三者都在同一个包内，通过 `dsh.bundle.patch` + `exports` 子路径扩展，**不重构仓库结构**。
+
+### 1.2 核心设计命题
+
+插件不只是"暴露几个函数"，而要解决三件长期问题：
+
+| 命题 | 本计划的答案 |
+|---|---|
+| 环境从哪来 | 插件自有 venv，基底用 DSH 自带 Python，缺失降级系统 python3 |
+| 产物放哪、怎么复用 | **全局产物库**，按 数据集/流域/类型 组织，content-key 去重，跨对话复用 |
+| 多水文包怎么共存 | 每包自包含目录 + 统一产物类注册表 + 统一工作区管理工具 |
+
+### 1.3 本阶段边界
+
+- ✅ 做：`hydroutils` 的 5 个工具、插件环境自管、产物库、可安装可卸载
+- ❌ 不做：hydromodel / torchhydro / 洪水事件提取 / 洪水预报过程线修正 / preset / UI
+- ❌ 不做：复用 `hydrosystem` 项目的任何 MCP / CLI / Study / 配额机制
+
+**术语澄清**：套件名沿用 `hydrosystem`（= 多个水文包的集合），但内部**不依赖、不照搬** `hydrosystem` 项目的架构。第一个成员是 `hydroutils`。
+
+---
+
+## 2. 决策记录（含依据）
+
+| # | 决策 | 依据 |
+|---|---|---|
+| D1 | npm 包名 `dsh-hydrosystem`（无 scope） | 用户选择；发布后不可改 |
+| D2 | 纯 JavaScript + `@ts-check` + JSDoc；CI 跑 `tsc --noEmit` | 零构建、发布链路最短、与 scratch 插件同构；安装态 bundle 只能执行 JS |
+| **D3（P2 修订）** | 环境：插件自有 venv；基底解释器**按平台分化**：非 darwin 优先 DSH 自带，darwin 优先独立解释器（uv/pyenv/conda/brew），DSH 自带在 darwin 默认禁用（`allowBundledPythonOnDarwin` 可开） | 真机验收发现 darwin 上 DSH 自带 Python 是 hardened runtime（`flags=0x10000(runtime)`），macOS 强制 library validation → pip wheel 的 `.so` 签名不同被拒（`different Team IDs`），环境会"安装成功但全部 import 失败"；uv 独立版为 `adhoc` 签名，实测可正常 `import numpy` |
+| D4 | 工具面 5 个：inspect / diagnose / plot / convert / **workspace** | 用户要求 ≤5、按动词隔离、不重叠；`workspace` 承担环境与产物管理 |
+| D5 | 数据输入：文件路径为主 + 内联小数组为辅 | 水文序列常上万点，内联会爆 token |
+| D6 | 自管环境，不依赖 `dsh-venv` 等第三方环境插件 | 避免插件间耦合 |
+| **D7** | **产物采用全局库 + 按 数据集/流域/类型 组织 + content-key 复用；工作区仅作可选镜像** | 用户要求"不同流域绘图后续可复用，不重画"；工作区在不同对话间不固定，放工作区无法跨对话复用 |
+| **D8** | **产物管理并入 #5 工具，更名 `hydro_workspace`（status/ensure/list/prune）** | 保持 5 个工具；"插件工作区"= 环境 + 产物，语义完整；避免 `status` 承担四类职责却名不副实 |
+
+### 2.1 环境相关的关键技术事实
+
+**事实 A**：DSH 自带 Python 运行时
+
+```
+~/.dsh/dsh-runtimes/<runtime>/dependencies/python/bin/python3   →  Python 3.12.14
+自带包：numpy 2.3.5、pandas 3.0.1、Pillow、python-docx、python-pptx、
+        openpyxl、lxml、XlsxWriter、dateutil、six、tzdata
+实测 matplotlib 缺失
+```
+
+**事实 B**：该运行时是"应用所有"的。`installPrimaryRuntime()` 在升级时整体替换（copy → staging → 旧目录 rename → 新目录就位 → 删除旧目录）。其返回的 `pythonDistributions` 明确"不含用户自行安装的包"。**严禁向其中 pip install。**
+
+**事实 G（P2 真机验收发现，决定 D3 修订）**：解释器签名差异会决定"环境能否真正使用"。
+
+| 基底解释器 | 签名 | 能否加载 pip wheel |
+|---|---|---|
+| DSH 自带 `~/.dsh/dsh-runtimes/*/dependencies/python/bin/python3` | `0x10000(runtime)`（hardened） | ❌ macOS 拒绝（Team ID 不一致） |
+| uv 独立版 `~/.local/share/uv/python/*/bin/python3.12` | `0x20002(adhoc)` | ✅ 正常 |
+
+这不是代码缺陷，而是平台约束：**darwin 上不能拿 hardened runtime 解释器当 venv 基底**。
+`locateBasePython` 因此改为平台感知：darwin 优先独立解释器，非 darwin 优先 DSH 自带。
+
+**事实 C（含实测修正）**：DSH 有两个路径助手，但**可用范围不同**：
+
+```yaml
+dshHomePath('sessions')                   → $DSH_HOME/sessions
+dshHomePath('data', 'hydrosystem')        → $DSH_HOME/data/hydrosystem   # 本项目采用
+dshPath('state', 'capture')               → $DSH_HOME/state/capture
+```
+
+- 源码里两者都通过 `ctx.provide` 注入（`app-boot` 测试也覆盖了 `dshPath`）。
+- **实测（本机 0.2.2 系列 Desktop）：patch 的 `!!js` 表达式上下文里没有 `dshPath`**，使用它会直接导致插件激活失败：`ReferenceError: dshPath is not defined`。`dshHomePath` 可用，且官方 `voice-input` bundle 也只用它。
+- 因此本项目：**patch 用 `dshHomePath(category, owner)` 表达分类路径**，分类语义由路径段显式给出；同时 `src/config.js` 提供代码侧兜底（缺省时按 `$DSH_HOME` 或 `~/.dsh` 推导），使插件不依赖任何单一表达式符号。
+
+分类定义（源码注释）：`data` 含"已安装软件、运行时"；`state` 含"日志、索引、id"；`cache` 可重建；`config` 为用户手写配置；`backup` 为备份归档。
+`owner` 约定为包名去掉 `@deepseek-ai/dsh-` 前缀。
+
+**事实 D**：`hydroutils` 的 `__init__.py` 顶层 `import *` 了全部子模块，因此 `import hydroutils` 需要：
+`numpy、pandas、matplotlib、seaborn、cartopy、scipy、xarray、pint、HydroErr、pytz、tzfpy、async_retriever、requests`。
+
+**事实 E**：社区环境管理插件可借鉴的设计（[dsh-venv](https://dsh-plugin.org/zh/plugins/emuco/dsh-venv)、[dsh-python-env](https://dshmarket.com/p/AngelosZou/dsh-python-env/)、[dsh-envkit](https://dshplugin.online/plugins/caoran1314--dsh-envkit)、[环境管理目录](https://dsh-plugins.tech/directory/development/dev-environment-management/python-environment-management?lang=zh-CN)）：
+
+- 有则接管、无则创建、**缺失直接报错不回退系统 Python**
+- 环境准备与状态查询暴露为**工具动作**，而非要求用户敲命令
+- 诊断结果**附带 hints**，而非裸数据
+- 安装走镜像/代理以规避网络问题
+
+**事实 F**：DSH 自身的按会话隔离先例 —— `spill-local` 用 `join(root, 'session-' + hash)` 建立会话命名空间。
+
+---
+
+## 3. 架构
+
+### 3.1 三层契约
+
+```
+┌─ L1 工具层  src/packages/<hydro_pkg>/tools/*.js
+│    defineTool：参数校验 → 调 L2 → 结果转 ContentBlock
+│    约束：不出现 execFile、不拼路径、不知道 python 如何启动
+├─ L2 桥接层  src/bridge/ + src/artifacts/
+│    契约：invoke({ operation, params, timeoutMs, signal })
+│    唯一知道：如何起 python、如何传参、如何取回产物
+│    产物层唯一知道：如何计算 key、如何落盘、如何复用与清理
+└─ L3 脚本层  src/packages/<hydro_pkg>/python/<operation>.py
+     每个操作一个脚本：读请求 → 调上游包 → 输出固定信封
+```
+
+### 3.2 JS ↔ Python 信封（唯一锁死的契约）
+
+请求（bridge 写入临时文件）：
+
+```json
+{ "schemaVersion": 1, "operation": "diagnose", "params": { }, "artifactDir": "/abs/path" }
+```
+
+成功响应（stdout 单行 JSON）：
+
+```json
+{
+  "ok": true,
+  "data": { },
+  "artifacts": [{ "name": "figure.png", "path": "/abs/path/figure.png", "kind": "image", "bytes": 12345 }],
+  "warnings": []
+}
+```
+
+失败响应：
+
+```json
+{ "ok": false, "error": { "code": "INVALID_INPUT", "message": "…", "retryable": false, "details": { } } }
+```
+
+硬性规则：
+
+- **stdout 只输出一行 JSON**；诊断、警告、第三方库日志一律走 **stderr**
+- 退出码：`0` 成功、`2` 输入错误、`1` 执行失败
+- 脚本可独立手工调试：`venv/bin/python diagnose.py request.json`
+- 错误码：`ENV_NOT_READY` / `INVALID_INPUT` / `DATA_PARSING_FAILED` / `UNIT_MISMATCH` / `UPSTREAM_ERROR` / `TIMEOUT` / `INTERNAL`
+
+**路径约定**：Python 侧只把产物写进请求里给定的 `artifactDir`，不自行决定位置——路径策略全部由 JS 侧产物层掌控。
+
+### 3.3 目录结构
+
+```
+dsh-hydrosystem/
+├── package.json                 # name/exports/files/dsh.bundle/dsh.engines
+├── cordis.patch.yml             # Loader 行（先 1 行，后续加 preset 行）
+├── src/
+│   ├── index.js                 # apply(ctx, config)：只做聚合与配置解析
+│   ├── config.js                # Config（schemastery）
+│   │
+│   ├── bridge/                  # Python 调用
+│   │   ├── invoke.js            # execFile 封装：超时 / exec.signal / 信封解析
+│   │   ├── envelope.js          # 请求写入、响应校验、错误映射
+│   │   └── errors.js            # 错误码 → 模型可读文案
+│   │
+│   ├── artifacts/               # 产物库（核心，多包共用）
+│   │   ├── keys.js              # content-key 计算与归一化
+│   │   ├── layout.js            # 数据集/流域/类型 路径解析
+│   │   ├── store.js             # 原子写入、复用查找、meta 读写
+│   │   ├── classes.js           # 产物类注册表（TTL/镜像策略）
+│   │   ├── mirror.js            # 工作区镜像
+│   │   └── prune.js             # 保留期清理
+│   │
+│   ├── datasets/                # 数据集注册表（为后续数据构建包预留）
+│   │   └── registry.js          # id 校验、注册、解析、自动派生
+│   │
+│   ├── env/                     # 插件自有 Python 环境
+│   │   ├── locate.js            # 基底解释器探测（自带 → 系统）
+│   │   ├── provision.js         # venv 创建 + pip install + 校验（含文件锁）
+│   │   └── runtime-state.js     # runtime.json 读写
+│   │
+│   ├── packages/
+│   │   └── hydroutils/          # 适配层目录（上游包由 pip 装在 venv，不在此）
+│   │       ├── README.md        # 说明"适配层 vs 上游包"的边界
+│   │       ├── index.js         # register(ctx, deps)
+│   │       ├── tools/           # 5 个工具，一工具一文件
+│   │       │   ├── workspace.js
+│   │       │   ├── inspect.js
+│   │       │   ├── diagnose.js
+│   │       │   ├── plot.js
+│   │       │   └── convert.js
+│   │       └── python/          # 脚本与工具同名；workspace 为纯 JS 控制面，无脚本
+│   │           ├── probe.py     # 环境能力探测（env 层用）
+│   │           ├── inspect_data.py
+│   │           ├── diagnose.py
+│   │           ├── plot.py
+│   │           └── convert.py
+│   │
+│   ├── presets/                 # 【后续】hydro-expert
+│   └── client/                  # 【后续】专属 UI
+│
+├── locale/{en,zh}.json
+├── icon.svg
+├── docs/{DETAIL.md, DETAIL.zh.md}
+├── test/
+└── .github/workflows/release.yml
+```
+
+### 3.4 扩展点
+
+| 未来动作 | 改动范围 | 不动 |
+|---|---|---|
+| 加第二个水文包 | 新建 `src/packages/<name>/`，`index.js` 加一行注册 | bridge / artifacts / env / 发布配置 |
+| 新增产物类型（率定结果等） | `artifacts/classes.js` 加一类 + 对应工具写入 | 存储布局、复用逻辑、清理策略 |
+| 加 preset | `cordis.patch.yml` 加一行 + 新建 `src/presets/` | 全部工具代码 |
+| 加 UI | `package.json` 加 `./client` + `dsh.client`，新建 `src/client/` | 全部 Host 代码 |
+
+---
+
+## 4. 路径与所有权
+
+### 4.1 四个物理位置
+
+```
+$DSH_HOME/
+├── profiles/<profile>/node_modules/dsh-hydrosystem/   ← ① 插件代码（包管理器所有，不可写）
+├── data/hydrosystem/
+│   ├── venv/                                          ← ② 插件安装的软件
+│   └── artifacts/                                     ← ③ 产物库（核心）
+├── state/hydrosystem/                                 ← ④ 日志、runtime.json、锁、清理状态
+└── cache/hydrosystem/tmp/                             ← 临时请求/中间文件（可重建）
+```
+
+工作区（可选镜像）：
+
+```
+<workspace>/.dsh-hydrosystem/plots/<dataset>/<basin>/<kind>-<key8>.png
+```
+
+| 类别 | 位置 | 谁管 | 插件可否写 |
+|---|---|---|---|
+| 插件代码 | `profiles/<p>/node_modules/dsh-hydrosystem/` | profile 包管理器 | 不可 |
+| venv | `$DSH_HOME/data/hydrosystem/venv/` | 插件 | ✅ |
+| 产物库 | `$DSH_HOME/data/hydrosystem/artifacts/` | 插件 | ✅ |
+| 日志/状态 | `$DSH_HOME/state/hydrosystem/` | 插件 | ✅ |
+| 镜像 | `<workspace>/.dsh-hydrosystem/` | 插件 | ✅ |
+
+**原则**：插件代码目录只读语义；一切运行时状态在 `$DSH_HOME`，按 DSH 分类规范归位（`dshHomePath('data'|'state'|'cache', 'hydrosystem')`）。
+
+patch 写法（实际采用；用 `dshHomePath` 而非 `dshPath`，原因见 §2.1 事实 C）：
+
+```yaml
+- insert:
+    - id: hydrosystem
+      name: 'dsh-hydrosystem'
+      config:
+        dataRoot:  !!js dshHomePath('data', 'hydrosystem')
+        stateRoot: !!js dshHomePath('state', 'hydrosystem')
+        cacheRoot: !!js dshHomePath('cache', 'hydrosystem')
+```
+
+三项均为**可选**：`src/config.js` 在缺省时自行推导同样的值，因此即使将来 `dshHomePath` 也不可用，插件仍能加载。
+
+---
+
+## 5. 产物库设计
+
+### 5.1 为什么必须是全局库
+
+| 放工作区 | 放全局库 |
+|---|---|
+| 换一个工作区就看不到 | ✅ 跨对话、跨工作区复用 |
+| 工作区可能是远程/临时目录 | ✅ 与工作区解耦 |
+| 会污染用户仓库 | ✅ 不进仓库 |
+| 用户可见 | ❌ 不可见 → 用**镜像**补足 |
+
+结论：**全局库是唯一权威副本；工作区只放镜像（默认只镜像图）。**
+
+### 5.2 组织维度
+
+```
+artifacts/
+└── <dataset>/                      数据集维度
+    ├── <basin>/                    流域维度
+    │   ├── plot/
+    │   │   └── timeseries-<key8>/
+    │   │       ├── figure.png
+    │   │       └── meta.json
+    │   ├── diagnose/
+    │   │   └── metrics-<key8>/
+    │   │       ├── metrics.json
+    │   │       └── meta.json
+    │   └── convert/
+    │       └── series-<key8>/
+    │           ├── series.csv
+    │           └── meta.json
+    └── _multi/                     跨流域聚合产物
+        └── plot/
+            └── ecdf-<key8>/{figure.png, meta.json}
+
+artifacts/
+└── _adhoc/<sourceHash8>/           未命名数据集（按输入文件路径派生）
+```
+
+**统一槽位形态**：每个产物都是一个目录 `<kind>-<key8>/`，内含载荷文件 + 固定的 `meta.json`。理由：§5.3 的原子写入要求"tmp → rename 到目标目录"，且 meta 必须有确定位置才能被复用查找与清理读取。
+
+- `dataset`：显式传入优先；否则由输入文件父目录名 + hash 派生，记入 meta
+- `basin`：`DataSpec.basinId`；单流域产物归入该流域；跨多流域的产物归入 `_multi`，`meta.basins` 记录全部流域，按流域检索时靠 meta 过滤
+- 少量产物时直接扫描目录 + 读 meta 即可，无需索引；规模变大后再加 `_catalog/`
+
+### 5.3 content-key 与复用
+
+```
+contentKey = sha256( toolName + toolVersion + normalizedParams
+                   + sorted(inputFingerprints) + envFingerprint )
+```
+
+- `normalizedParams`：剔除不影响结果的字段（如 `reuse`、`force`、`title` 之外的表现性字段按类决定是否计入）
+- `inputFingerprints`：默认 `size + mtime`（快）；`hashStrategy: 'sha256'` 时用内容哈希（严格）
+- `envFingerprint`：hydroutils 版本 + 插件版本 + python 版本（依赖升级会失效旧产物）
+
+**复用流程**：
+
+```
+1. 计算 contentKey
+2. 目标目录存在 且 meta.contentKey 一致 且 文件校验通过 → 命中，直接返回
+3. 未命中 → 写入 <cacheRoot>/tmp/<uuid>/ → 校验 → 原子 rename 到目标目录 → 写 meta.json
+```
+
+**控制参数**（plot / diagnose / convert 通用）：
+
+- `reuse?: boolean = true` — 命中即返回，不重算
+- `force?: boolean = false` — 忽略已有产物，强制重建
+
+**原子性**：先写临时目录再 rename，杜绝半成品产物被后续复用。
+
+### 5.4 产物记录 `meta.json`
+
+```json
+{
+  "schemaVersion": 1,
+  "artifactId": "demo-selfmade/001/plot/timeseries-a1b2c3d4",
+  "class": "plot",
+  "kind": "timeseries",
+  "dataset": "demo-selfmade",
+  "basins": ["001"],
+  "scope": "single-basin",
+  "createdAt": "2026-11-29T17:20:00Z",
+  "producer": { "tool": "hydro_plot", "pluginVersion": "0.1.0" },
+  "contentKey": "sha256:…",
+  "params": { "kind": "timeseries", "layout": "auto", "dpi": 150 },
+  "inputs": [{ "path": "…/001.csv", "column": "q", "bytes": 18234, "mtime": "…", "sha256": "…" }],
+  "env": { "hydroutils": "0.2.0", "python": "3.12.14" },
+  "files": [{ "name": "figure.png", "bytes": 102400, "sha256": "…" }],
+  "ttlDays": 30
+}
+```
+
+### 5.5 产物类注册表
+
+```js
+// artifacts/classes.js
+const CLASSES = {
+  plot:     { mirror: true,  ttlDays: 30,  keepPerKey: 2 },
+  diagnose: { mirror: false, ttlDays: 90,  keepPerKey: 5 },
+  convert:  { mirror: false, ttlDays: 7,   keepPerKey: 2 },
+  // 未来
+  // calibrate: { mirror: false, ttlDays: null },  // null = 永不自动删除（用户成果）
+  // model:     { mirror: false, ttlDays: null },
+  // report:    { mirror: true,  ttlDays: 180 },
+}
+```
+
+- `ttlDays: null` 表示**永不自动删除**——率定结果、模型权重这类"丢了就是丢用户工作"的产物必须用 `null`
+- `mirror` 决定是否复制到工作区（只建议给小而常看的类）
+- 新增水文包时只需在这里注册自有产物类，不改存储与清理逻辑
+
+### 5.6 工作区镜像
+
+- 默认 `mirror: { plots: true }`
+- 镜像路径：`<workspace>/.dsh-hydrosystem/plots/<dataset>/<basin>/<kind>-<key8>.png`
+- 镜像失败不影响主流程，只记 `warnings`
+- 目录不存在时自动创建并写入 `.gitignore`（内容仅 `.dsh-hydrosystem/`）
+
+### 5.7 清理策略
+
+- 时机：插件激活后异步执行一次（`ctx.effect` 内启动，不阻塞加载）+ `hydro_workspace({action:'prune'})`
+- 规则：按类的 `ttlDays` / `keepPerKey` 删除；`null` 类跳过
+- 安全：只删 `artifacts/` 下符合自身布局的目录；清理状态记入 `state/hydrosystem/prune-state.json`
+- 失败静默，下次再试
+
+### 5.8 并发协调
+
+| 场景 | 机制 |
+|---|---|
+| 多会话并发调用同一工具 | 每次调用独立 `tmp/<uuid>/`，产物按 key 原子 rename；同 key 并发时后到者复用先到者结果 |
+| 多会话同时触发 `ensure` | 文件锁 `$DSH_HOME/state/hydrosystem/ensure.lock`；后到者返回"安装进行中" |
+| 清理与写入并发 | 清理只处理超期目录；正在写入的目录在 tmp 下，不受影响 |
+
+### 5.9 数据集注册表（为数据构建包预留）
+
+产物按 `dataset` 组织，因此 `dataset` 必须是一等公民而非临时字符串。
+
+**位置**：`$DSH_HOME/data/hydrosystem/datasets/<dataset_id>/dataset.json`
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "demo-selfmade",
+  "title": "Demo self-made basins",
+  "type": "managed",
+  "source": { "kind": "local-files", "root": "/abs/path", "layout": "selfmade" },
+  "createdAt": "2026-11-29T…",
+  "updatedAt": "2026-11-29T…",
+  "basins": ["001", "002"],
+  "variables": [{ "name": "q", "unit": "mm/d", "role": "streamflow" }],
+  "timeRange": { "start": "2000-01-01", "end": "2004-12-31" },
+  "fingerprint": "sha256:…",
+  "producer": { "package": "hydrodataset", "version": "0.3.0" }
+}
+```
+
+**三种数据集类型**：
+
+| 类型 | 来源 | 何时出现 |
+|---|---|---|
+| `managed` | 数据构建包注册（如未来的 hydrodataset/hydrodatasource 功能） | P8+ |
+| `declared` | 调用时显式传 `dataset: "campos"`，注册表无记录则自动登记 | P3 |
+| `auto` | 未传 `dataset`，由输入文件父目录名 + hash 派生（`auto:<name>-<hash8>`） | P3 |
+
+**解析顺序**：
+
+```
+1. 显式 dataset → 查注册表
+   ├─ 命中且 type=managed → 使用，并校验 fingerprint（变化则警告）
+   └─ 未命中 → 登记为 declared（不阻塞调用）
+2. 未传 dataset → 从输入文件派生 auto 标识并登记
+3. 所有路径最终返回已登记的 dataset_id，保证目录名稳定可读
+```
+
+**id 规则**：`^[a-z0-9][a-z0-9._-]{0,63}$`；中文/空格等一律规范化或 hash 化。
+
+**与产物的关系**：产物目录第一级永远是已登记的 `dataset_id`；注册表被删除时产物仍可读（目录自解释），只是失去元数据。
+
+**未来数据包的接入点**（`src/datasets/registry.js` 导出，数据包只需调用）：
+
+```js
+registerDataset({ id, title, source, basins, variables, timeRange, producer })  // → managed
+assertDataset(id)        // 读取并校验
+listDatasets(filter)     // 供 hydro_workspace 使用
+```
+
+**`hydro_workspace` 预留动作**：`action: 'datasets'`（列数据集、查看 basin 与时间范围、清理孤儿产物）。P1–P4 不实现，P8 随数据包一起落地。
+
+---
+
+## 6. 环境管理设计
+
+### 6.1 `runtime.json`（位于 `state/hydrosystem/`）
+
+```json
+{
+  "schemaVersion": 1,
+  "base": { "python": "/abs/…/python3", "version": "3.12.14", "source": "bundled" },
+  "venv": { "python": "/abs/…/venv/bin/python3", "createdAt": "2026-…" },
+  "packages": { "hydroutils": "0.2.0", "matplotlib": "3.9.x", "cartopy": "0.23.x" },
+  "capabilities": { "plotKinds": ["timeseries", "scatter", "…"], "missing": [] },
+  "fingerprint": "sha256:…"
+}
+```
+
+作用：避免每次调用都做 import 探测（matplotlib + cartopy 约 1–2 秒）；指纹变化即失效重建。
+
+### 6.2 `ensure` 流程
+
+```
+1. 读 runtime.json → venv python 存在 且 import hydroutils 成功 → ready
+2. 获取 ensure.lock（失败则返回"安装进行中"）
+3. 定位基底解释器：config.pythonPath → 独立解释器（darwin 优先）→ DSH 自带（非 darwin 或有开关）→ 系统 python3（≥3.10）
+4. <base> -m venv <dataRoot>/venv
+5. <venv>/bin/python -m pip install --upgrade pip
+6. <venv>/bin/python -m pip install hydroutils==0.2.0
+7. 校验 import + 逐项探测可选能力 + 记录版本
+8. 写 runtime.json，释放锁
+9. 失败 → 分类（网络/权限/编译/版本）+ hints
+```
+
+原则：有则接管、无则创建、**绝不覆盖**已有 venv、**绝不回退系统 Python 执行工具**、索引可配镜像、超时默认 15 分钟、全程日志落 `state/hydrosystem/logs/`。
+
+### 6.3 可选能力隔离
+
+`cartopy` 是唯一可能让安装失败的重依赖（GEOS/PROJ）：
+
+- 不可用 → `map` kind 从能力列表中剔除
+- 其余 7 类图与全部计算工具不受影响
+- `hydro_workspace(status)` 明确报告 `missing: ["cartopy"]` 与提示
+
+---
+
+## 7. 工具规格
+
+通用约定：
+
+- 路径参数：相对路径基于当前会话工作目录
+- `DataSpec`：
+
+```js
+{ path?, inline?, column?, timeColumn?, basinId?, unit? }
+```
+
+- 所有产出类工具都支持 `dataset?`、`reuse?`、`force?`
+
+### 7.1 `hydro_workspace`（环境 + 产物管理）
+
+| 项 | 内容 |
+|---|---|
+| 参数 | `{ action: 'status' \| 'ensure' \| 'list' \| 'prune' \| 'datasets', dataset?, basin?, class?, kind?, limit? = 20, dryRun?, filter? }` |
+| 输出 | 按 action 返回：环境状态 / 安装结果 / 产物清单 / 清理结果 |
+| 边界 | 唯一会写环境与删产物的工具；不碰用户原始数据 |
+
+- `status`：环境就绪、解释器来源与版本、可选能力、产物统计（按数据集与类计数、占用空间）、hints
+- `ensure`：准备环境（带锁）
+- `list`：按数据集/流域/类型筛选，返回 `artifactId`、绝对路径、创建时间、输入摘要
+- `prune`：按类策略清理，支持 `dryRun`
+
+典型 hints：`"环境未准备：调用 hydro_workspace({action:'ensure'})（约 3–8 分钟，需网络）"`
+
+### 7.2 `hydro_inspect`
+
+| 项 | 内容 |
+|---|---|
+| 参数 | `{ input, format?: 'auto'\|'csv'\|'json'\|'npz', timeColumn?, valueColumns?, delimiter? }` |
+| 输出 | `{ rows, timeRange, interval, columns:[{name,type,unit,missingPct,min,max}], anomalies:[], warnings:[] }` |
+| 边界 | **只读、不算、不画、不落产物** |
+
+检出：时间步长、时间单调性、重复时间戳、缺测比例、全常量列、负值（径流不应为负）、极端值。
+
+### 7.3 `hydro_diagnose`
+
+| 项 | 内容 |
+|---|---|
+| 参数 | `{ observed: DataSpec, simulated: DataSpec, metrics? = ['NSE','KGE','RMSE'], timeRange?, missingPolicy? = 'error', dataset?, reuse? = true, force? = false }` |
+| 输出 | `{ metrics:{NSE,KGE,RMSE,Bias,ubRMSE,Corr,R2,FHV,FLV}, nValid, nMissing, artifactId, warnings }` |
+| 边界 | **只出数，绝不出图** |
+
+产物槽位：`diagnose/metrics-<key8>/{metrics.json, meta.json}`。上游映射：`stat_error_i`。
+
+### 7.4 `hydro_plot`
+
+| 项 | 内容 |
+|---|---|
+| 参数 | `{ kind, series, layout? = 'auto', separate? = false, title?, xlabel?, ylabel?, legend?, dpi?, format? = 'png', timeRange?, dataset?, reuse? = true, force? = false }` |
+| 输出 | `{ images:[{ path, artifactId, kind, basinIds, width, height, bytes, workspacePath? }] }`（**永远数组**） |
+| 边界 | **只出图，绝不算指标** |
+
+`kind` 映射：
+
+| kind | 上游 | 备注 |
+|---|---|---|
+| `timeseries` | `plot_ts` | 多序列叠加 |
+| `rainfall_runoff` | `plot_rainfall_runoff` | 双轴、降水倒挂 |
+| `scatter` | `plot_scatter_with_11line` | 观测-模拟 1:1 |
+| `box` | `plot_boxes_matplotlib` | 多组对比 |
+| `ecdf` | `plot_ecdfs_matplot` | 经验累积分布 |
+| `heatmap` | `plot_heat_map` | 矩阵 |
+| `fdc` | `cal_fdc` + 自绘 | 上游只算不画 |
+| `map` | `plot_map_carto` | **需 cartopy；可选能力** |
+
+多流域布局：
+
+| 条件 | 行为 |
+|---|---|
+| ≤4 条、同单位 | `overlay` |
+| >4 条，或量级差 >10 倍 | `facet`（共享 x 轴） |
+| `kind='rainfall_runoff'` | **强制 `facet`** |
+| `separate: true` | 每流域独立文件 |
+| 单位不一致 | **拒绝**，提示先 `hydro_convert` |
+
+必须处理的三个上游陷阱：
+
+1. **中文字体**：`setup_matplotlib_chinese()` 依赖 SimHei，macOS 默认缺失 → 探测字体，缺失回退英文标签并写 `warnings`
+2. **`plot_ts` 的 `dash_lines` 长度 bug**：用 `len(t)` 建数组却按 `range(len(y))` 索引 → bridge 统一 `t` 形态，避免 `IndexError`
+3. **NaN 行为**：`plot_ts` 遇 NaN 整条序列改画散点（`"*"`）→ 在描述中说明
+
+### 7.5 `hydro_convert`
+
+| 项 | 内容 |
+|---|---|
+| 参数 | `{ input: DataSpec \| DataSpec[], targetUnit, sourceUnit?, area?: number \| DataSpec, areaUnit? = 'km^2', dataset?, reuse? = true, force? = false }` |
+| 输出 | `{ converted:[{ path, artifactId, unit, samples, min, max, mean }], sourceUnit, targetUnit, factor, warnings }` |
+| 边界 | **只改量纲**，不算指标、不画图 |
+
+产物槽位：`convert/series-<key8>/{series.csv, meta.json}`（小数据同时返回 `inline`）。单位不兼容 → `UNIT_MISMATCH`。
+
+---
+
+## 8. 配置面
+
+```js
+{
+  dataRoot: string,             // !!js dshHomePath('data','hydrosystem')；缺省自动推导
+  stateRoot: string,            // !!js dshHomePath('state','hydrosystem')；缺省自动推导
+  cacheRoot: string,            // !!js dshHomePath('cache','hydrosystem')；缺省自动推导
+  pythonPath: string,           // 空串 = 使用自管环境；非空 = 覆盖（高级用法）
+  pipIndexUrl: string,          // 空串 = pip 默认源
+  hydroutilsVersion: string,    // 默认 '0.2.0'
+  installTimeoutMs: number,     // 默认 900000
+  maxInlineSamples: number,     // 默认 4096
+  hashStrategy: 'mtime-size' | 'sha256',   // 默认 'mtime-size'
+  mirrorPlots: boolean,         // 默认 true
+  mirrorDir: string,            // 空串 = <workspace>/.dsh-hydrosystem
+  retentionPlotDays: number,    // 默认 30；0 表示永不删除
+  retentionDiagnoseDays: number,// 默认 90；0 表示永不删除
+  retentionConvertDays: number, // 默认 7；0 表示永不删除
+  enabledPackages: string[],    // 默认 ['hydroutils']
+  enabledTools: string[]        // 默认 [] = 全部启用
+}
+```
+
+> 字段名以此为准，与 `src/config.js` 的 schema 一一对应（扁平命名，避免嵌套 schema 在多版本 DSH 上的解析差异）。
+
+---
+
+## 9. 分阶段计划
+
+| 阶段 | 交付物 | 验收标准 | 明确不做 |
+|---|---|---|---|
+| **P1 骨架** | `package.json`、`cordis.patch.yml`、空 `apply`、`locale`、`icon.svg`、`docs/DETAIL*.md` | DSH 内可安装；插件行显示正确标题/描述/图标；禁用后无残留 | 任何水文逻辑 |
+| **P2 环境 + 工作区工具** | `src/env/*`、`bridge/invoke.js`、`artifacts/*` 骨架、`workspace` 工具（status/ensure） | 全新 `dataRoot` 上 `ensure` 成功；`status` 显示 `ready:true` 且解释器自有；二次调用秒级 | 数据工具 |
+| **P3 产物库 + 三工具** | `artifacts/key/layout/store/classes/mirror/prune`、`inspect`、`diagnose`、`plot`（timeseries/scatter/rainfall_runoff） | 同输入二次调用命中复用（返回同一 artifactId）；按数据集/流域可 `list`；工作区出现镜像图 | convert、其余 plot kind |
+| **P4 补齐** | `convert` + 其余 plot kind + 字体回退 + 单位校验 + `prune` + 错误文案 | 5 工具全部真实调用；缺 cartopy 时 `map` 优雅剔除；清理按策略生效 | preset / UI |
+| **P5 发布物料** | README、DETAIL、market 元数据、`release.yml`、`npm pack` 清单核对 | 新机器从零安装 → `ensure` → 调用，全流程走通 | — |
+| **P6 专家 preset** | `src/presets/hydro-expert.js` + patch 行 | 新会话选该模式后工具面与 persona 生效 | — |
+| **P7 专属 UI** | `src/client/`（环境状态、产物浏览） | 主题一致、可卸载、无 DOM 泄漏 | — |
+| **P8 数据构建包**（后续） | 新增 `src/packages/<data-pkg>/`，调用 `registerDataset()` 产出 `managed` 数据集；`hydro_workspace({action:'datasets'})` 生效 | 构建出的数据集可直接被 diagnose/plot 以 `dataset` 引用 | — |
+
+### 验证策略
+
+- **禁止使用用户现有环境**（`hydrosystem/.venv` 等）做验证
+- P2 验收必须在**全新 `dataRoot`** 上执行 `ensure`
+- P3 验收必须覆盖：并发两次同参调用只产生一份产物、输入文件变更后 key 变化、`force:true` 重建
+
+---
+
+## 10. 已知风险
+
+| 风险 | 影响 | 应对 |
+|---|---|---|
+| `cartopy` 安装失败 | `map` 不可用 | 可选能力隔离 |
+| 首次 `ensure` 耗时（约 300–500 MB） | 用户等待 | 日志进度 + 15 分钟超时 + hints |
+| 网络受限 / 镜像不可达 | 安装失败 | `pipIndexUrl` 可配；错误分类 |
+| 产物库无限增长 | 占用磁盘 | 按类 TTL 自动清理；`null` 类除外 |
+| `sha256` 哈希大文件慢 | 调用变慢 | 默认 `mtime-size`，严格模式可选 |
+| 上游 API 与文档不一致 | 行为错误 | bridge 形状统一 + 脚本可独立调试 |
+| DSH 升级导致路径助手或 patch 方言变化 | 环境定位失败 | `dataRoot/stateRoot/cacheRoot` 均可被 config 显式覆盖 |
+
+---
+
+## 11. 发布清单（P5 细化）
+
+- `package.json`：`name`、`version`、`type: module`、`main`、`exports`、`files`、`dsh.bundle.patch`、`dsh.engines.dsh`、`engines.node`
+- `peerDependencies` 指向 `@deepseek-ai/dsh-tools`、`@deepseek-ai/cordis`、`@deepseek-ai/schemastery`
+- `files` 必须覆盖：`src/**`、`cordis.patch.yml`、`locale/*.json`、`icon.svg`、`docs/`、`README.md`、`LICENSE`
+- 详情页：`meta.title` / `meta.description` / `meta.detail`（英中双语）
+- 发布渠道：npm publish + GitHub Release tgz + market 索引条目
+
+### 11.1 开发期类型检查（P5 前补齐）
+
+`tsc --noEmit` 目前**不可达**：仓库无 `node_modules`、无 devDependencies，且 `tsconfig.json` 的 `lib: ["ES2022"]` 不含 `AbortSignal` 等 DOM/Node 全局。
+
+P5 前需要一次性补齐（不影响运行时，只为开发体验）：
+
+```jsonc
+// package.json
+"devDependencies": {
+  "typescript": "^5.6.0",
+  "@types/node": "^22"
+}
+```
+
+并给 `tsconfig.json` 的 `lib` 追加 `"DOM"`（或依赖 `@types/node` 提供的 `AbortSignal`）。在此之前，`@ts-check` 的收益仅限于编辑器内提示，CI 不跑类型检查。
+---
+
+## 12. 验收记录
+
+### P1 骨架（2026-11-29 完成）
+
+**交付**：45 个文件，JS 1749 行 / Python 378 行 / 文档 1080 行；`node --test test/` 38 项全绿。
+
+**验收过程与结果**：
+
+| 检查 | 结果 |
+|---|---|
+| 清单自检（exports / files / locale / icon / patch 要素 / BOM） | 38/38 通过 |
+| 全部 JS `node --check` | 通过 |
+| 全部 Python `ast.parse` | 通过 |
+| `npm pack --dry-run` | 38 文件 / 44.8 kB，`files` 白名单覆盖完整 |
+| `plugin_manager install_bundle` | 安装成功；首次激活 **失败**（见下） |
+| 修复后重新激活 | `application: applied`，无警告 |
+| `cordis_inspect_query` Config | `status: schema`，schema 完整投影，`packageDir` 指向 profile 链接目录 |
+
+**过程中发现并修复的两个真实缺陷**（都是安装验收才暴露的，静态检查无法发现）：
+
+1. **`dshPath` 在 patch 表达式上下文不可用**
+   - 第一次激活报 `ReferenceError: dshPath is not defined`。
+   - 源码里 `dshPath` 确实通过 `ctx.provide` 注入、测试也覆盖，但**已发布的 0.2.2 系列 Desktop 的 patch 表达式上下文没有它**。
+   - 修复：patch 改用跨版本可用的 `dshHomePath(category, owner)`；同时 `src/config.js` 把三个根字段改为可选并自兜底推导，使插件不再依赖任何单一表达式符号。
+   - 防回归：`test/manifest.test.mjs` 增加断言「不得出现 `!!js dshPath(`」。
+
+2. **`Config` 未导出导致配置不校验**
+   - 首次激活后 inspect 显示 `status: absent`——`index.js` 只写了自己的 `Config` 模块却没从入口导出，DSH 因此跳过 schema 校验，Plugin Manager 也拿不到设置表单。
+   - 修复：`src/index.js` 增加 `export { Config } from './config.js'`；修复后 `status: schema`。
+
+**当前状态**：插件已安装到 `desktop` profile 并激活，**刻意不注册任何工具**（P1 只验证装载链路）。P2 起注册 `hydro_workspace`。
+
+**卸载方式**：`plugin_manager` 的 `set_bundle`（enabled: false）禁用，或 `remove_bundle` 移除。
+
+---
+
+## 13. 开发流程：SDD + TDD（强制门禁）
+
+### 13.1 为什么改
+
+P1 骨架是「先写代码、后补结构测试」。这类做法能验证"装得上"，但**不能证明模块行为正确**——两个真实缺陷（`dshPath` 不可用、`Config` 未导出）都是靠"装一次"才暴露的，而静态清单测试对它们完全无感。
+
+从 P2 起切换为：**先规格、再测试、后实现**。
+
+### 13.2 SDD：规格先行
+
+- 每个模块在实现前必须有 `specs/NN-<module>.md`，状态至少 `approved`。
+- 规格必须包含：接口签名、行为规则（编号）、错误码、配置项、**验收用例表（TC-ID）**、未决问题。
+- 没有 `approved` 规格 → 不写实现；实现与规格冲突 → 以规格为准，或先改规格再改码。
+- 规格索引与模板见 [specs/README.md](specs/README.md)。
+
+### 13.3 TDD：测试先行
+
+每个 TC 一条 `node:test` 用例，**先红后绿**：
+
+```
+取 TC → 写测试 → 运行必须失败（失败原因须是"未实现"）→ 最小实现 → 转绿 → 下一条
+```
+
+禁止：先写实现再补测试；一次写多条测试再一口气实现（失去红→绿的定位能力）。
+
+### 13.4 零依赖测试的架构约束
+
+仓库不装任何 npm 依赖，因此 `test/unit/` 必须能裸跑。这条约束反过来要求：
+
+| 模块类型 | 设计要求 |
+|---|---|
+| 纯逻辑（keys / layout / 信封解析 / 配置归一 / 状态谓词） | 直接导出纯函数，零 import |
+| 含 I/O（store / mirror / prune / provision） | **注入 `io`**（fs / run / now / logger），测试传假实现 |
+| 需要外部二进制（python） | 注入 `runner`；真实调用只在阶段验收手工跑 |
+
+**判据**：若某模块无法零依赖测试，说明策略与 I/O 耦合，先拆分再写测试。
+
+已知需要按此拆分的历史包袱：`src/config.js` 顶层 import `@deepseek-ai/schemastery`，无法裸测 → P2 第一件事拆出 `src/config.normalize.js`（见 specs/02 §7-Q1）。
+
+### 13.5 阶段门禁（Definition of Done）
+
+一个阶段只有在以下全部满足时才算完成：
+
+1. 该阶段涉及的 spec 状态 ≥ `implemented`
+2. 全部 TC 有对应测试且为绿
+3. `node --test test/` 全绿（含既有回归）
+4. 全部 JS `node --check`、全部 Python `ast.parse` 通过
+5. 无 BOM、无 CRLF
+6. 真机验收：安装/激活/实际调用至少一次（P1 教训：静态检查无法替代）
+7. 本阶段发现的缺陷必须固化为**回归用例**后再关闭
+8. 回写 PLAN（决策变更、风险、验收记录）
+
+### 13.6 P1 的豁免与补课
+
+P1 不推倒重来，但需在 P2 开工时补齐：
+
+| 补课项 | 方式 |
+|---|---|
+| 配置契约 | 写 `specs/02-config.md`（已完成）+ 拆纯逻辑 + 15 条 TC |
+| 两个历史缺陷 | 固化为回归用例 TC-02-14 / TC-02-15 |
+| 工具契约 | P3 为 inspect/diagnose/plot 各写 spec 后再实现 |
+
+### 13.7 当前规格状态
+
+| Spec | 状态 | 下一步 |
+|---|---|---|
+| `specs/01-envelope.md` | draft | 评审后置 approved → 写 TC-01-* 测试 |
+| `specs/02-config.md` | draft | 同上；含纯逻辑拆分任务 |
+| `specs/04-env-provision.md` | draft | 同上；16 条 TC |
+| `specs/05-tool-workspace.md` | draft | 同上；15 条 TC |
+| 03 / 06 / 07 / 08 / 09 / 10 | 待写 | 分别在 P3/P4/P8 前完成 |
+
+### P2 环境自管 + hydro_workspace（2026-11-29 完成）
+
+**交付**：`bridge/{errors,envelope,invoke,node-io}.js`、`env/{locate,provision,runtime-state}.js`、`config.normalize.js`、`packages/hydroutils/{index.js,tools/workspace*.js}`、`python/probe.py`。测试 214 → **235** 条全绿。
+
+**真机验收结果**（工作区内全新目录，未触碰用户环境）：
+
+```
+ensure.ready      = true
+ensure.base       = uv standalone python 3.12.12（source: standalone）
+ensure.packages   = hydroutils 0.2.0 · matplotlib 3.11.2 · seaborn 0.13.2 · cartopy 0.26.0
+                    scipy 1.18.1 · xarray 2026.9.0 · pint 0.26.2 · HydroErr 2.0.0 · tzfpy 2.1.2
+ensure.caps       = missing: [] · plotKinds: 8 类全可用 · chineseFont: true
+首次耗时 87.3s · 二次 ensure → reused:true、零安装、8.0s
+```
+
+**本轮挖出并修复的 5 个真实缺陷**（全部是"只有真跑才会暴露"的类型，静态检查与单测都拦不住）：
+
+1. **`inspect.py` 劫持标准库（最隐蔽）**
+   工具脚本与 Python 标准库 `inspect` 同名。脚本模式下 `sys.path[0]` = 脚本目录，
+   于是 numpy/pandas 内部的 `import inspect` 拿到我们的文件 →
+   `AttributeError: module 'inspect' has no attribute 'cleandoc'` →
+   表现为"所有依赖 numpy 的模块都导入失败"，但 `python -c "import hydroutils"` 却成功。
+   修复：改名 `inspect_data.py` + 子进程设 `PYTHONSAFEPATH=1` + 新增
+   `test/stdlib-names.test.mjs`（禁止脚本与标准库同名，并断言子进程有防护）。
+
+2. **macOS hardened runtime 导致 DSH 自带 Python 不可用（架构级）**
+   DSH 自带 Python 签名 `flags=0x10000(runtime)`，macOS 强制 library validation，
+   pip 的 wheel 签名不同 → `dlopen` 全部失败。修复：`locateBasePython` 平台感知
+   （darwin 优先独立解释器，bundled 默认不入池，可由 `allowBundledPythonOnDarwin` 打开）。
+   见 §2.1 事实 G 与 D3 修订。
+
+3. **"安装成功但不可用"的假绿（最危险）**
+   venv 建好、pip 报成功、`runtime.json` 记录版本，但 `import` 全失败，`ensure` 仍返回
+   `ready:true`。修复：快速路径必须**实测** `import hydroutils`；探测结果中
+   `hydroutils ∈ missing` 一律硬否决为 `ENV_NOT_READY`（unknown 不豁免）。
+
+4. **`runtime.json` 的 `python` 字段是版本号不是路径**
+   初版按路径理解导致本机 `locateBasePython` 直接失败。已修并加回归用例。
+
+5. **首次加锁时 `stateRoot` 不存在 → ENOENT → 首次安装必失败**
+   修复：加锁前 `mkdir(stateRoot)` 后重试一次。
+
+**接线层**：`src/index.js` 按 `enabledPackages`/`enabledTools` 装配；`packages/hydroutils/index.js`
+把 env/artifacts/datasets 收成工具层 deps。产物层与数据集层当前返回"空"（P3/P8 实现），
+这是**事实正确**而非占位——尚无任何工具产出产物。
