@@ -1,0 +1,56 @@
+name: Environment smoke
+
+# 真实科学栈的端到端验证：会在 runner 上真的建 venv、真的 pip 安装
+# hydroutils（约 200MB 下载），因此**不放进每次 PR**，只手动触发与每周定时跑。
+#
+# 目的：证明"安装即自动准备"在生产路径上真的能装出可用环境
+# （瘦身安装 + 能力探测 + 真实出图），而不只是单测通过。
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 每周一 03:00 UTC
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    name: Provision + smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Python (base interpreter for the plugin venv)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # 把 CI 里的 Python 作为基底：插件默认会自己找解释器，
+      # 这里显式指定，避免 runner 上没有独立解释器时退到不合适的基底。
+      - name: Provision environment and run end-to-end smoke
+        shell: bash
+        run: |
+          python -c "import sys; print('base python:', sys.executable)"
+          node --import ./test/shims/register-dsh-tools.mjs scripts/smoke-p4.mjs .smoke-ci
+
+      - name: Show environment size
+        shell: bash
+        run: |
+          du -sh .smoke-ci/data/venv || true

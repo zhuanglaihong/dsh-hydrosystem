@@ -229,14 +229,14 @@ export function createNodeIo(options = {}) {
         const timer = timeoutMs > 0
           ? setTimeout(() => {
             timedOut = true
-            child.kill('SIGKILL')
+            terminateChild(child, { platform })
           }, timeoutMs)
           : undefined
         if (timer !== undefined && typeof timer.unref === 'function') timer.unref()
 
         const onAbort = () => {
           aborted = true
-          child.kill('SIGKILL')
+          terminateChild(child, { platform })
         }
         signal?.addEventListener('abort', onAbort, { once: true })
 
@@ -266,7 +266,7 @@ export function createNodeIo(options = {}) {
             // 超限：立刻停掉子进程并标记，close 时抛明确错误（绝不返回半个 JSON）。
             overflow = true
             stdout = ''
-            child.kill('SIGKILL')
+            terminateChild(child, { platform })
             return
           }
           stdout += chunk.toString('utf8')
@@ -320,6 +320,43 @@ export function createNodeIo(options = {}) {
  */
 function formatMiB(bytes) {
   return `${(Number(bytes) / (1024 * 1024)).toFixed(1)} MiB`
+}
+
+
+/**
+ * 终止子进程（跨平台）。
+ *
+ * 为什么不能只 `child.kill('SIGKILL')`：
+ *   - Windows 没有 POSIX 信号语义，`kill()` 只终止**直接子进程**，杀不掉它的
+ *     子进程树（比如 python 再拉起 pip / 后端进程）；
+ *   - 超时/取消时必须整棵树退出，否则残留进程会一直占着 venv 文件句柄。
+ *
+ * 因此 win32 走 `taskkill /pid <pid> /T /F`（/T 整棵树），其余平台用 SIGKILL；
+ * 两条路径都吞掉异常——终止失败不应掩盖真正的超时/取消错误。
+ *
+ * @param {{ kill?: (signal?: string) => boolean, pid?: number }} child
+ * @param {{ platform?: string, spawnFn?: Function }} [options]
+ */
+export function terminateChild(child, options = {}) {
+  const platform = options.platform ?? process.platform
+  const spawnFn = options.spawnFn ?? spawn
+  if (platform === 'win32' && typeof child?.pid === 'number') {
+    try {
+      const killer = spawnFn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      })
+      // 与主进程解耦：杀进程失败不能拖住事件循环
+      killer?.on?.('error', () => {})
+    } catch {
+      /* 回退到 kill() */
+    }
+  }
+  try {
+    child?.kill?.('SIGKILL')
+  } catch {
+    /* 进程可能已退出 */
+  }
 }
 
 /**

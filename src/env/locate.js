@@ -225,8 +225,13 @@ function bundledPythonPath(meta, runtimeDir, platform) {
   for (const candidate of declared) {
     if (typeof candidate === 'string' && candidate.trim() !== '') return candidate.trim()
   }
-  const executable = platform === 'win32' ? 'python.exe' : 'python3'
-  return join(runtimeDir, 'dependencies', 'python', 'bin', executable)
+  // 平台差异（务必与 DSH 自己的 layout 一致）：
+  //   posix: <runtime>/dependencies/python/bin/python3
+  //   win32: <runtime>/dependencies/python/python.exe     ← 没有 bin/ 这一层
+  if (platform === 'win32') {
+    return join(runtimeDir, 'dependencies', 'python', 'python.exe')
+  }
+  return join(runtimeDir, 'dependencies', 'python', 'bin', 'python3')
 }
 
 /**
@@ -348,6 +353,26 @@ function exeMinor(name) {
  * @param {string[]} names
  * @returns {string|null} 文件名；没有匹配返回 null。
  */
+/**
+ * Windows 下从目录列表里挑解释器可执行文件名。
+ *
+ * Windows 的可执行文件带 `.exe`，且版本目录里通常只有 `python.exe`；
+ * python.org 安装器也会放 `python3.exe`。优先 `python.exe`（最通用）。
+ *
+ * @param {string[]} names
+ * @returns {string|null}
+ */
+function pickWindowsPython(names) {
+  for (const candidate of ['python.exe', 'python3.exe']) {
+    if (names.includes(candidate)) return candidate
+  }
+  const matches = names.filter((name) => /^python3(?:\.\d+)?\.exe$/.test(name))
+  if (matches.length === 0) return null
+  return matches
+    .slice()
+    .sort((left, right) => exeMinor(right) - exeMinor(left) || (left < right ? -1 : left > right ? 1 : 0))[0]
+}
+
 function pickBinPython(names) {
   const matches = names.filter((name) => /^python3(?:\.\d+)?$/.test(name))
   if (matches.length === 0) return null
@@ -363,6 +388,15 @@ function pickBinPython(names) {
  * @param {{ io: LocateIo, root: string, kind: 'uv'|'pyenv', push: (python: string, kind: 'uv'|'pyenv', name: string) => void }} input
  * @returns {Promise<void>}
  */
+async function scanVersionDirsWindows({ io, root, kind, push }) {
+  const names = await readdirSafe(io, root)
+  for (const name of names.slice().sort()) {
+    const dir = join(root, name)
+    const picked = pickWindowsPython(await readdirSafe(io, dir))
+    if (picked !== null) push(join(dir, picked), kind, name)
+  }
+}
+
 async function scanVersionDirs({ io, root, kind, push }) {
   const names = await readdirSafe(io, root)
   for (const name of names.slice().sort()) {
@@ -410,6 +444,38 @@ export async function discoverStandaloneInterpreters({ config, io }) {
   }
 
   const home = resolveHome(io)
+  const isWindows = io?.platform === 'win32'
+  const env = io?.env ?? {}
+
+  if (isWindows) {
+    // Windows 的目录布局与 POSIX 完全不同，逐条列（缺目录只是少一个候选）：
+    //   uv      : %APPDATA%\uv\python\<version>\python.exe
+    //             %LOCALAPPDATA%\uv\python\<version>\python.exe
+    //   pyenv   : %USERPROFILE%\.pyenv\pyenv-win\versions\<version>\python.exe
+    //   conda   : %USERPROFILE%\miniconda3\python.exe / anaconda3\python.exe
+    //   python.org 安装器 : %LOCALAPPDATA%\Programs\Python\Python3xx\python.exe
+    const roots = [env['APPDATA'], env['LOCALAPPDATA']].filter((value) => typeof value === 'string' && value !== '')
+    for (const root of roots) {
+      await scanVersionDirsWindows({ io, root: join(root, 'uv', 'python'), kind: 'uv', push })
+    }
+    if (home !== '') {
+      await scanVersionDirsWindows({ io, root: join(home, '.pyenv', 'pyenv-win', 'versions'), kind: 'pyenv', push })
+      for (const distro of ['miniconda3', 'anaconda3']) {
+        const python = join(home, distro, 'python.exe')
+        if (await existsSafe(io, python)) push(python, 'conda', distro)
+      }
+    }
+    const localAppData = env['LOCALAPPDATA']
+    if (typeof localAppData === 'string' && localAppData !== '') {
+      const programsRoot = join(localAppData, 'Programs', 'Python')
+      for (const name of (await readdirSafe(io, programsRoot)).slice().sort().reverse()) {
+        const python = join(programsRoot, name, 'python.exe')
+        if (await existsSafe(io, python)) push(python, 'pythonorg', name)
+      }
+    }
+    return found
+  }
+
   if (home !== '') {
     await scanVersionDirs({ io, root: join(home, '.local', 'share', 'uv', 'python'), kind: 'uv', push })
     await scanVersionDirs({ io, root: join(home, '.pyenv', 'versions'), kind: 'pyenv', push })

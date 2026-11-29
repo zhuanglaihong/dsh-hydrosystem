@@ -1011,3 +1011,42 @@ workspace  list 返回 2 条真实产物
 
 1. **DSH 参数 DSL 静态体检**（`test/tool-schema-dsl.test.mjs`）：禁止 `oneOf` 变体内出现 `required`、禁止 `required` 写成数组。这类错误会让 `defineTool` **整体拒收**，单测完全看不出来。
 2. **依赖 `this` 的回调必须绑定**（`test/unit/node-io.test.mjs`）：`ctx.logger` 是 cordis 服务，解构方法会丢 `this`；且它发生在装配失败的 `catch` 里，会把真正的错误掩盖成 `this is not a function`。
+
+
+---
+
+## 15. 跨平台要求（Windows / Linux / macOS）
+
+> 用户明确要求：不能只在 macOS 上成立，必须三平台可用；后续用 GitHub CI 矩阵验证。
+> 开发机是 macOS，**所有"只在别的平台才暴露"的差异必须靠主动约束 + CI 兜住**。
+
+### 15.1 已修复的三类真实差异
+
+| 差异 | 错误做法 | 正确做法 |
+|---|---|---|
+| DSH 自带解释器路径 | 一律拼 `dependencies/python/bin/python3` | win32 是 `dependencies/python/python.exe`（**没有** `bin/` 层） |
+| 终止子进程 | 只用 `child.kill('SIGKILL')` | win32 用 `taskkill /pid <pid> /T /F` 杀整棵树，再兜底 `kill()`；超时/取消必须整树退出 |
+| 独立解释器扫描位 | 只扫 `~/.local/share/uv/...` 与 brew | win32 扫 `%APPDATA%\uv\python`、`%LOCALAPPDATA%\Programs\Python`、`~/.pyenv/pyenv-win/versions`、`<distro>/python.exe` |
+
+### 15.2 编码时必须遵守的规则
+
+1. **路径一律 `path.join` / `path.resolve`**，不拼 `'/'`；比较路径用 `realpath` 后再比（Windows 大小写不敏感，宁可保守拒绝）。
+2. **平台判断只经注入的 `io.platform`**，不直接读 `process.platform`（否则无法在别的平台上测）。唯一例外是 IO 适配层 `bridge/node-io.js`。
+3. **可执行文件名不得假设 POSIX**：`.exe`、`Scripts/` vs `bin/`、`python` vs `python3` 都要分支。
+4. **进程终止走 `terminateChild`**，不要直接 `kill('SIGKILL')`。
+5. **Python 脚本只用 `os.path` / `pathlib`**，不硬编码 `/tmp`；不 `shell=True`。
+6. **文件名字面量**不得与目标平台的保留名冲突（`CON`、`PRN`、`AUX`、`NUL`、`COM1`、`LPT1`，以及结尾的 `.`、空格）。
+7. **换行与编码**：仓库文件统一 LF + UTF-8 无 BOM；写文件时显式 `utf8`（Windows 默认编码不是 UTF-8）。
+8. **路径长度**：Windows 默认 260 字符限制；产物目录名要短（我们已用 `<kind>-<key8>`）。
+9. **大小写**：Windows/macOS 默认大小写不敏感。数据集/流域段一律小写化（已实现），避免"同一数据集被当成两个"。
+
+### 15.3 三层验证
+
+| 层 | 手段 | 覆盖什么 |
+|---|---|---|
+| 静态扫描 | `test/cross-platform.test.mjs` | 硬编码 POSIX 路径、`process.platform` 越界使用、`/tmp`、`shell=True` |
+| 行为单测 | `test/unit/locate-win32.test.mjs`、`test/unit/terminate-child.test.mjs` | 用假 `io.platform='win32'` 在任意平台验证 Windows 分支 |
+| CI 矩阵 | `.github/workflows/ci.yml` 三平台跑 `node --test` + Python 3.9 单测；`env-smoke.yml` 三平台真实建环境（手动/每周） | 真实平台差异 |
+
+> 记一条教训：平台的锅不要靠"记得分支"来防——**要有一条在任意平台都能跑的假 io 测试**，
+> 否则 macOS 上的绿灯毫无意义。

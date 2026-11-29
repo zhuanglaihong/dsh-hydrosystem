@@ -442,9 +442,12 @@ describe('TC-04-05 系统 python3 可用', () => {
  * ------------------------------------------------------------------ */
 
 describe('平台细节', () => {
-  test('win32 bundled 解释器为 bin/python.exe', async () => {
+  test('win32 bundled 解释器为 dependencies/python/python.exe（无 bin/ 层）', async () => {
+    // 依据 DSH 自身的 runtime 布局：Windows 上是 dependencies/python/python.exe，
+    // POSIX 才是 dependencies/python/bin/python3。旧用例写成 bin/python.exe 是错的，
+    // 会导致 Windows 上永远找不到自带解释器（详见 PLAN §15.1）。
     const dir = path.join(DSH_HOME, 'dsh-runtimes', 'py312-win')
-    const exe = path.join(dir, 'dependencies', 'python', 'bin', 'python.exe')
+    const exe = path.join(dir, 'dependencies', 'python', 'python.exe')
     const runtimesRoot = path.join(DSH_HOME, 'dsh-runtimes')
     const io = createFakeIo({
       platform: 'win32',

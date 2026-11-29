@@ -1,7 +1,15 @@
 name: CI
 
-# 每次 push 到 main 与每个 PR 都跑清单自检测试。
-# 仓库没有 lockfile：工作流不执行任何依赖安装步骤，只跑内置的 node:test。
+# 三平台矩阵：Windows / Linux / macOS 都必须通过。
+# 这是硬要求——插件里大量平台差异（自带解释器路径、进程信号、独立解释器扫描位）
+# 只在别的平台上才暴露，开发机是 macOS 时完全看不出来。
+#
+# 仓库没有 lockfile：工作流不执行任何 npm 依赖安装，只跑内置的 node:test；
+# Python 侧用 setup-python 装一个**最低支持版本**（3.9）来证明语法兼容性——
+# 真实运行环境是插件 venv 里的 3.12，但脚本声明兼容 3.9，CI 必须守住这条。
+#
+# 注意：这里**不安装 hydroutils**（体积与网络成本高）。需要真实科学栈的验证
+# 由 env-smoke.yml 单独跑（手动/定时，单平台）。
 
 on:
   push:
@@ -14,8 +22,15 @@ permissions:
 
 jobs:
   test:
-    name: Manifest tests
-    runs-on: ubuntu-latest
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
 
     steps:
       - name: Checkout
@@ -26,5 +41,25 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Run tests
+      - name: Run JS tests
         run: node --test test/
+
+      - name: Set up Python (minimum supported)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+
+      # 字节码缓存写到仓库内临时目录：某些 runner 的家目录不可写，
+      # 不指定会让 py_compile 因权限失败（本机 macOS 上就踩过）。
+      - name: Run Python tests
+        shell: bash
+        run: |
+          mkdir -p .pycache-tmp
+          PYTHONPYCACHEPREFIX="$PWD/.pycache-tmp" python -m unittest discover -s test/python -p "test_*.py" -v
+        env:
+          PYTHONDONTWRITEBYTECODE: ''
+
+      - name: Check platform-specific interpreter paths (win32)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: node --test test/unit/locate-win32.test.mjs
