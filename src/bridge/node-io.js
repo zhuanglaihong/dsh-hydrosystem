@@ -77,6 +77,11 @@ export function createNodeIo(options = {}) {
       rm: (path) => rm(path, { recursive: true, force: true }),
       rename,
       /**
+       * 在系统临时目录下创建唯一目录。
+       * @param {string} prefix
+       */
+      mkdtemp: (prefix) => mkdtemp(join(tmpdir(), prefix)),
+      /**
        * @param {string} path
        * @returns {Promise<{mtimeMs: number, isDirectory: boolean, isFile: boolean, size: number}>}
        */
@@ -232,12 +237,6 @@ export function createNodeIo(options = {}) {
     platform,
     arch,
     env,
-
-    /**
-     * 在系统临时目录下创建唯一目录。
-     * @param {string} prefix
-     */
-    mkdtemp: (prefix) => mkdtemp(join(tmpdir(), prefix)),
   }
 }
 

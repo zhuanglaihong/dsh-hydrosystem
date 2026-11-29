@@ -30,8 +30,28 @@ export const HASH_STRATEGIES = Object.freeze(
 const DEFAULT_HYDROUTILS_VERSION = '0.2.0'
 /** 默认的单次环境安装超时（毫秒）。 */
 const DEFAULT_INSTALL_TIMEOUT_MS = 900_000
-/** 默认的内联数组样本上限。 */
-const DEFAULT_MAX_INLINE_SAMPLES = 4096
+/**
+ * 默认的内联数组样本上限。
+ *
+ * **导出**供工具层复用（specs/07 §5）：避免 diagnose.logic.js 再写一份 4096。
+ * @type {number}
+ */
+export const DEFAULT_MAX_INLINE_SAMPLES = 4096
+/**
+ * 默认的单文件输入大小上限（字节，256 MiB）。
+ *
+ * 由 diagnose 的 Python 侧执行（它才知道文件真实大小），JS 侧只负责下发。
+ * @type {number}
+ */
+export const DEFAULT_MAX_INPUT_BYTES = 268435456
+/**
+ * 是否默认允许输入数据落在会话工作区之外。
+ *
+ * 默认 **false**（specs/07 R15）：`path` 必须落在会话工作目录内，
+ * 越界（含 `..` 与符号链接逃逸）一律拒绝。
+ * @type {boolean}
+ */
+export const DEFAULT_ALLOW_DATA_OUTSIDE_WORKSPACE = false
 /** 默认的图类产物保留天数。 */
 const DEFAULT_RETENTION_PLOT_DAYS = 30
 /** 默认的指标类产物保留天数。 */
@@ -54,6 +74,8 @@ const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils'])
  * @property {string} hydroutilsVersion - 固定的 hydroutils 版本。
  * @property {number} installTimeoutMs - 单次环境安装超时（毫秒）。
  * @property {number} maxInlineSamples - 允许内联的最大样本数。
+ * @property {boolean} allowDataOutsideWorkspace - 是否允许输入数据落在会话工作区之外（默认 false）。
+ * @property {number} maxInputBytes - 单个输入文件的大小上限（字节，默认 256 MiB）。
  * @property {'mtime-size'|'sha256'} hashStrategy - 输入指纹策略。
  * @property {boolean} mirrorPlots - 是否把图类产物镜像到工作区。
  * @property {string|null} mirrorDir - 镜像根；null 表示 `<ws>/.dsh-hydrosystem`。
@@ -122,6 +144,9 @@ export function normalizeConfig(raw, env = process.env) {
     hydroutilsVersion: nonEmptyString(config.hydroutilsVersion, DEFAULT_HYDROUTILS_VERSION),
     installTimeoutMs: toCount(config.installTimeoutMs, DEFAULT_INSTALL_TIMEOUT_MS),
     maxInlineSamples: toCount(config.maxInlineSamples, DEFAULT_MAX_INLINE_SAMPLES),
+    // 只有显式 true 才放宽：'true' / 1 之类的「真值」不静默放宽路径边界（R15）
+    allowDataOutsideWorkspace: config.allowDataOutsideWorkspace === true,
+    maxInputBytes: toCount(config.maxInputBytes, DEFAULT_MAX_INPUT_BYTES),
     hashStrategy,
     mirrorPlots: config.mirrorPlots !== false,
     mirrorDir: emptyToNull(config.mirrorDir),

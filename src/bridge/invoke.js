@@ -23,9 +23,11 @@ export const DEFAULT_INVOKE_TIMEOUT_MS = 60_000
 
 /**
  * @typedef {object} InvokeIo
- * @property {(prefix: string) => Promise<string>} mkdtemp - 创建临时目录，返回绝对路径。
- * @property {(path: string, text: string) => Promise<void>} writeFile
- * @property {(path: string) => Promise<void>} rm - 递归删除。
+ * 统一契约：文件系统操作一律在 `io.fs.*` 下（与 env/artifacts 层一致），
+ * 进程与时间在顶层。历史上本文件曾按扁平结构调用，与 createNodeIo 的嵌套
+ * 返回形状不一致，导致真实调用 `TypeError: io.writeFile is not a function`
+ * —— 已修正并由 test/integration/invoke-real-io.test.mjs 守护。
+ * @property {{ mkdtemp: (prefix: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, rm: (path: string) => Promise<void> }} fs
  * @property {(argv: string[], opts: {timeoutMs: number, signal?: AbortSignal}) =>
  *   Promise<{code: number|null, stdout: string, stderr: string, timedOut?: boolean, aborted?: boolean}>} run
  * @property {() => number} now
@@ -70,11 +72,11 @@ export async function invokePython(options) {
   if (!io) throw new HydroToolError(ERROR_CODES.INTERNAL, 'invoke 缺少 io 注入')
 
   // 先分配目录再进入 try：目录一旦创建，就必须在 finally 里回收。
-  const dir = await io.mkdtemp('dsh-hydro-')
+  const dir = await io.fs.mkdtemp('dsh-hydro-')
   try {
     const envelope = buildEnvelope(operation, params, artifactDir)
     const requestPath = join(dir, 'request.json')
-    await io.writeFile(requestPath, JSON.stringify(envelope))
+    await io.fs.writeFile(requestPath, JSON.stringify(envelope))
 
     /** @type {{code: number|null, stdout: string, stderr: string, timedOut?: boolean, aborted?: boolean}} */
     let runResult
@@ -115,7 +117,7 @@ export async function invokePython(options) {
   } finally {
     // 清理失败不得覆盖主结果或主错误（specs/01b R4）。
     try {
-      await io.rm(dir)
+      await io.fs.rm(dir)
     } catch (cause) {
       io.logger.warn(
         `临时目录清理失败（不影响本次结果）：${cause instanceof Error ? cause.message : String(cause)}`,

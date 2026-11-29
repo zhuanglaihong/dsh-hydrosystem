@@ -18,16 +18,18 @@ function makeIo({ runResults = [], rmThrows = false } = {}) {
   return {
     calls,
     io: {
-      async mkdtemp(prefix) {
-        calls.mkdtemp.push(prefix)
-        return `/tmp/dsh-hydro-test`
-      },
-      async writeFile(path, text) {
-        calls.writeFile.push({ path, text })
-      },
-      async rm(path) {
-        calls.rm.push(path)
-        if (rmThrows) throw new Error('rm failed')
+      fs: {
+        async mkdtemp(prefix) {
+          calls.mkdtemp.push(prefix)
+          return `/tmp/dsh-hydro-test`
+        },
+        async writeFile(path, text) {
+          calls.writeFile.push({ path, text })
+        },
+        async rm(path) {
+          calls.rm.push(path)
+          if (rmThrows) throw new Error('rm failed')
+        },
       },
       async run(argv, opts) {
         calls.run.push({ argv, opts })

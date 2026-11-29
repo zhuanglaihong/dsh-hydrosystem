@@ -8,13 +8,21 @@
  * 注册顺序（不可调换）：
  *   1. `hydro_workspace` 必须先注册：环境不可用时，模型仍需要一个可调用的入口
  *      去 ensure / 看 status，否则只能看到一堆 ENV_NOT_READY 而无从自救。
- *   2. 其余工具（inspect / diagnose / plot / convert）在 P3–P4 加入。
+ *   2. `hydro_diagnose` 在 workspace 之后注册。环境未就绪时**不阻塞注册**：
+ *      工具始终可调用，调用时才报 ENV_NOT_READY（specs/07 R11）。
+ *   3. 其余工具（inspect / plot / convert）在 P3–P4 加入。
  *
  * @module dsh-hydrosystem/packages/hydroutils
  */
 
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { ERROR_CODES, HydroToolError } from '../../bridge/errors.js'
+import { invokePython } from '../../bridge/invoke.js'
 import { readRuntimeState } from '../../env/runtime-state.js'
 import { ensureEnvironment } from '../../env/provision.js'
+import { registerDiagnoseTool } from './tools/diagnose.js'
 import { registerWorkspaceTool } from './tools/workspace.js'
 
 /**
@@ -39,9 +47,20 @@ export function registerHydroutils(ctx, deps) {
   const { config, io } = deps
   const isToolEnabled = deps.isToolEnabled ?? (() => true)
 
+  // diagnose 的解释器路径只能在调用时确定：venv 可能在插件注册之后才 ensure 出来。
+  // 环境适配器每次 status() 都会把解析到的解释器写回这里，工具层经 paths.python 读取。
+  const diagnoseRuntime = { python: '' }
+  const env = createEnvAdapter({
+    config,
+    io,
+    onInterpreter(python) {
+      diagnoseRuntime.python = python
+    },
+  })
+
   const adapters = {
     config,
-    env: createEnvAdapter({ config, io }),
+    env,
     artifacts: createArtifactAdapter(),
     datasets: createDatasetAdapter(),
   }
@@ -51,7 +70,107 @@ export function registerHydroutils(ctx, deps) {
   if (isToolEnabled('hydro_workspace')) {
     disposers.push(registerWorkspaceTool(ctx, adapters))
   }
+  // 顺序在 workspace 之后：环境不可用时先让模型有 ensure 入口（specs/07 R11）
+  if (isToolEnabled('hydro_diagnose')) {
+    disposers.push(registerDiagnoseTool(ctx, createDiagnoseDeps({
+      config,
+      io,
+      env,
+      runtime: diagnoseRuntime,
+      workingDirectory: createWorkingDirectoryView(ctx),
+    })))
+  }
   return disposers
+}
+
+/**
+ * 会话工作目录服务的**收窄视图**（specs/07 R15）。
+ *
+ * `workingDirectory` 是 DSH 的**可选服务**：用 `ctx.get('workingDirectory')` 取，
+ * 取不到时返回 `undefined`。工具层只在有 `path` 时才需要它；缺失时工具层会报错
+ * （而不是退回进程 cwd 猜测基准）。这里保留 `ensure(agent, signal)` 的形状，
+ * 由工具层把每次调用的 agent / signal 传进来。
+ *
+ * @param {any} ctx - cordis Context。
+ * @returns {{ ensure: (agent: unknown, signal?: unknown) => Promise<string|undefined> }}
+ */
+function createWorkingDirectoryView(ctx) {
+  return {
+    /**
+     * @param {unknown} agent - 本次调用所属 Agent。
+     * @param {unknown} [signal] - 取消信号。
+     * @returns {Promise<string|undefined>} 会话工作目录；服务不可用时 undefined。
+     */
+    async ensure(agent, signal) {
+      const service = typeof ctx?.get === 'function' ? ctx.get('workingDirectory') : undefined
+      if (!service || typeof service.ensure !== 'function') return undefined
+      const directory = await service.ensure(agent, signal)
+      return typeof directory === 'string' && directory !== '' ? directory : undefined
+    },
+  }
+}
+
+/**
+ * 构造 `hydro_diagnose` 的 deps：环境层 + 收窄过的 `invokePython` + 路径。
+ *
+ * 两处接线细节：
+ *   1. `paths.python` 是 getter，指向 `runtime.python`。注册时 venv 往往还不存在，
+ *      因此不能在注册时就固化路径；`handleDiagnose` 会先 await `env.status()`
+ *      （由上面的适配器写回解释器），再读取 `paths.python`。
+ *   2. `invokePython` 每次调用前再读一次 runtime.json：注册后环境才 ensure 好的
+ *      常见路径下，这次读到的就是刚装好的 venv 解释器（find 不到时退回缓存值）。
+ *
+ * @param {{config: any, io: any, env: any, runtime: {python: string}, workingDirectory?: {ensure: Function}}} input
+ * @returns {import('./tools/diagnose.logic.js').DiagnoseDeps} 工具层可直接消费的 deps。
+ */
+function createDiagnoseDeps({ config, io, env, runtime, workingDirectory }) {
+  const script = fileURLToPath(new URL('./python/diagnose.py', import.meta.url))
+  // diagnose 不落产物（specs/07 §1），但信封协议要求 artifactDir 是绝对路径；
+  // 给 stateRoot 下一个固定槽位，Python 侧不会写入任何文件。
+  const artifactDir = join(config.stateRoot, 'tmp', 'diagnose')
+  return {
+    config: {
+      maxInlineSamples: config.maxInlineSamples,
+      allowDataOutsideWorkspace: config.allowDataOutsideWorkspace === true,
+      maxInputBytes: config.maxInputBytes,
+    },
+    env,
+    // R15：path 相对会话工作目录解析；服务缺失时工具层报错（不猜 cwd）。
+    ...(workingDirectory === undefined ? {} : { workingDirectory }),
+    paths: {
+      /** @returns {string} 最近一次 status() 解析到的 venv 解释器（未就绪时为 ''）。 */
+      get python() {
+        return runtime.python
+      },
+      script,
+    },
+    async invokePython(options) {
+      const state = await readRuntimeState(config.stateRoot, io)
+      const resolved = typeof state?.venv?.python === 'string' ? state.venv.python : ''
+      const python = resolved !== '' ? resolved : runtime.python
+      if (python === '') {
+        throw new HydroToolError(
+          ERROR_CODES.ENV_NOT_READY,
+          'Python 环境尚未就绪：找不到 venv 解释器（本工具不会自行安装环境）。',
+          {
+            details: {
+              hints: ['调用 hydro_workspace({action:\'ensure\'}) 准备 Python 环境（约 3–8 分钟，需网络）。'],
+              hint: '先 ensure 再重试 hydro_diagnose。',
+            },
+          },
+        )
+      }
+      runtime.python = python
+      return invokePython({
+        python,
+        script,
+        operation: options.operation,
+        params: options.params,
+        artifactDir,
+        io,
+      })
+    },
+  }
 }
 
 /**
@@ -60,10 +179,14 @@ export function registerHydroutils(ctx, deps) {
  * `status` 必须是**只读**的：只读 `runtime.json` 并做一次存在性检查，
  * 不探测能力、不起子进程——工具层的 `status` 要求快且永不失败。
  *
- * @param {{config: any, io: any}} input
+ * `onInterpreter` 是给 diagnose 的旁路回调：每次 status() 把解析到的解释器路径
+ * 写回接线层，工具层不必自己读 runtime.json（读文件属于 env 层职责）。
+ *
+ * @param {{config: any, io: any, onInterpreter?: (python: string) => void}} input
  * @returns {{status: () => Promise<any>, ensure: (opts?: any) => Promise<any>}}
  */
-function createEnvAdapter({ config, io }) {
+function createEnvAdapter({ config, io, onInterpreter }) {
+  const publish = typeof onInterpreter === 'function' ? onInterpreter : () => {}
   return {
     async status() {
       const state = await readRuntimeState(config.stateRoot, io)
@@ -71,6 +194,9 @@ function createEnvAdapter({ config, io }) {
       const exists = python !== null && await io.fs.exists(python)
       const hydroutilsVersion = state?.packages?.hydroutils ?? null
       const ready = Boolean(state) && exists && hydroutilsVersion !== null
+
+      // 未就绪也给 diagnose 一个可用的解释器路径兜底（它自己会先判 ready）
+      publish(python ?? '')
 
       return {
         ready,

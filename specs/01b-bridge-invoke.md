@@ -26,7 +26,7 @@ export async function invokePython(options)
 | `artifactDir` | string | ✅ | 产物目录绝对路径（由 artifact-store 分配） |
 | `timeoutMs` | number | — | 默认 60000 |
 | `signal` | AbortSignal | — | 取消 |
-| `io` | object | ✅ | `{ mkdtemp, writeFile, rm, run, now, logger }` |
+| `io` | object | ✅ | **`{ fs: { mkdtemp, writeFile, rm, … }, run, now, logger }`** —— 文件系统操作一律在 `io.fs.*` 下（与 env/artifacts 层一致） |
 
 `io.run(argv, { timeoutMs, signal })` → `{ code: number|null, stdout: string, stderr: string, timedOut?: boolean, aborted?: boolean }`
 
@@ -75,6 +75,14 @@ export async function invokePython(options)
 | TC-01b-07 | 假 run 成功但 `rm` 抛错 | 调用 | 仍返回 `ok:true`；logger.warn 被调用 |
 | TC-01b-08 | 假 run 抛异常（进程无法启动） | 调用 | 抛 `HydroToolError`，code=`INTERNAL`，且临时目录已清理 |
 | TC-01b-09 | 任意失败场景 | 检查 io | `rm` 恰好被调用 1 次（临时目录） |
+
+## 6b. 契约形状事故（已修复，保留记录）
+
+初版实现按**扁平** `io.writeFile` / `io.rm` 调用，而生产 `createNodeIo()` 返回**嵌套** `io.fs.*`。
+两侧的单元测试各自造假 io，形状不一致被完全掩盖 → 真实调用 `TypeError: io.writeFile is not a function`。
+
+修复：统一为 `io.fs.*`，并新增 `test/integration/invoke-real-io.test.mjs`
+**不造假 io**（真实文件系统 + 真实子进程）守护该契约。
 
 ## 7. 未决问题
 

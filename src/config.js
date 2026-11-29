@@ -56,6 +56,15 @@ export const Config = z.object({
 
   /** 允许内联数组的最大样本数；超出时要求使用文件路径。 */
   maxInlineSamples: z.natural().default(4096),
+  /**
+   * 是否允许输入数据文件落在会话工作区之外。
+   *
+   * 默认 `false`（specs/07 R15）：`path` 解析后必须落在会话工作目录内，
+   * `..` 或符号链接逃逸一律拒绝。只有在明确要读工作区外数据时才打开。
+   */
+  allowDataOutsideWorkspace: z.boolean().default(false),
+  /** 单个输入文件的大小上限（字节，默认 256 MiB）；超限要求先切片/降采样。 */
+  maxInputBytes: z.natural().default(268_435_456),
   /** 输入文件指纹策略：mtime-size 更快，sha256 更严格。 */
   hashStrategy: z.string().default('mtime-size'),
 

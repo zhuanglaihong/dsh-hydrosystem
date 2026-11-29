@@ -69,13 +69,13 @@ Python 运行脚本时会把**脚本所在目录**插入 `sys.path[0]`。因此 
 
 | Spec | 模块 | 阶段 | 状态 |
 |---|---|---|---|
-| [01-envelope](01-envelope.md) | `bridge/envelope` | P2 | approved |
-| [02-config](02-config.md) | `config` | P2（回溯补齐 P1） | approved |
-| [04-env-provision](04-env-provision.md) | `env/*` | P2 | approved |
-| [05-tool-workspace](05-tool-workspace.md) | `tools/workspace` | P2 | approved |
-| 03-artifact-store | `artifacts/*` | P3 | 待写 |
+| [01-envelope](01-envelope.md) | `bridge/envelope` | P2 | implemented |
+| [02-config](02-config.md) | `config` | P2（回溯补齐 P1） | implemented |
+| [04-env-provision](04-env-provision.md) | `env/*` | P2 | implemented（真机验证） |
+| [05-tool-workspace](05-tool-workspace.md) | `tools/workspace` | P2 | implemented |
+| [07-tool-diagnose](07-tool-diagnose.md) | `tools/diagnose` | P3-a | implemented（真机验证） |
+| 03-artifact-store | `artifacts/*` | P3-b | 待写 |
 | 06-tool-inspect | `tools/inspect` | P3 | 待写 |
-| 07-tool-diagnose | `tools/diagnose` | P3 | 待写 |
 | 08-tool-plot | `tools/plot` | P3 | 待写 |
 | 09-tool-convert | `tools/convert` | P4 | 待写 |
 | 10-datasets-registry | `datasets/registry` | P8 | 待写 |

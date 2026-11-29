@@ -17,3 +17,6 @@ coverage/
 .tmp-npm-cache/
 # 验收临时目录
 .smoke/
+
+# 健壮性测试临时目录
+test/robustness/.tmp/

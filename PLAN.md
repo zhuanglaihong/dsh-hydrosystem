@@ -839,3 +839,49 @@ ensure.caps       = missing: [] · plotKinds: 8 类全可用 · chineseFont: tru
 **接线层**：`src/index.js` 按 `enabledPackages`/`enabledTools` 装配；`packages/hydroutils/index.js`
 把 env/artifacts/datasets 收成工具层 deps。产物层与数据集层当前返回"空"（P3/P8 实现），
 这是**事实正确**而非占位——尚无任何工具产出产物。
+
+### P3-a 算指标工具 `hydro_diagnose`（2026-11-29 完成）
+
+**交付**：`tools/diagnose.{logic,js}` + `python/diagnose.py` + 规格 `specs/07-tool-diagnose.md`（TC-07-01..30）。
+测试：**324 条全绿**（P2 结束时 235）· Python 侧 52 条（50 绿 + 2 numpy-only skip）。
+
+**真机验证（真实 hydroutils 0.2.0，venv 用后即删）**
+
+```
+命令：.verify-venv/bin/python src/packages/hydroutils/python/diagnose.py <request.json>
+
+8 行样例：NSE 0.971817 · KGE 0.970550 · RMSE 0.639463 · Bias 0.213500
+          ubRMSE 0.602769 · Corr 0.987410 · R2 0.974979 · FLV -1.163245 · FHV null
+40 行对照：9 项全有限（NSE 0.973378 · KGE 0.974014 · FHV -0.382890 · FLV 4.490584 …）
+nValid=8 · nMissing=0 · nDropped=0 · dataset 回显正常
+```
+
+`FHV=null` 是上游真实行为（`stat_error_i` 用 `round(0.98*n)` 切片，n=8 时为空 → NaN → 降级 null），
+已写入 spec 并在验收说明中标注，避免误判为缺陷。
+
+**独立审阅 + 边界破坏测试（两位子智能体并行，互不共享上下文）**
+
+*代码审阅者*给出 3 条阻塞 + 7 条重要 + 11 条次要，并用**变异测试**证明原有测试有 8 处盲区
+（改坏实现后测试仍全绿）。
+
+*边界破坏者*新增 36 条真实场景测试（BOM/CRLF、GBK、千分位逗号、重复日期、路径穿越、
+全零/常量序列、50 万行 CSV、并发、目录当文件…），其中 9 条直接写成失败用例以复现缺陷。
+
+**两人合计挖出并修复的真实缺陷（每条都有测试守护）**
+
+| 级别 | 缺陷 | 后果 |
+|---|---|---|
+| P0 | 传给上游的是 Python `list`，而 `stat_error_i` 要求 ndarray | **每次真实调用都 TypeError**，被包成"上游故障"，提示完全指错方向 |
+| P0 | `createNodeIo()` 返回嵌套 `io.fs.*`，`invokePython` 按扁平调用 | **每次调用都 `io.writeFile is not a function`**；两侧单测各造假 io 互相掩盖 |
+| P1 | 相对路径以插件进程 cwd 为基准 | 用户写 `data/obs.csv` 必然失败，且报错暴露宿主路径 |
+| P1 | 路径可越界读任意文件（`../` 与符号链接） | 模型可控 path 成为宿主任意 CSV/JSON 读原语 |
+| P1 | 重复时间戳静默错配 | 同一模拟值被复用多次、另一条静默丢弃，指标"看着合理但是错的" |
+| P1 | 时间交集丢弃无披露、`samples` 虚报 | 少一个月的站点数据不会触发任何提示 |
+| P1 | GBK 编码报错不可执行 | 中文 Excel 导出的 CSV 是高频场景，用户拿不到"另存为 UTF-8"的指引 |
+| P1 | 未加引号的千分位 `1,234` 被静默截断成 1 | 指标整体失真且无信号 |
+| P1 | 数据退化（常量/全零）被误报为上游故障 | 把用户推向"重装环境" |
+| P2 | `inf` 不算缺测、无扩展名报成 `"s"`、null 指标补假 warning、`dataset` 死载荷、无输入体积上限 | 诊断信息错误或误导 |
+
+**由此固化的规则**：新增 R13–R19（重复时间戳、丢弃必报、路径边界、编码、字段数完整性、
+非有限值即缺测、合理性质检），以及 `test/integration/invoke-real-io.test.mjs`——
+**不造假 io**、用真实文件系统与真实子进程守护桥接契约，正是 P0 两条的根因所在。

@@ -279,6 +279,34 @@ describe('normalizeConfig 字符串数组（R7）', () => {
 })
 
 describe('normalizeConfig 其他字段', () => {
+  test('TC-02-05b 新字段默认值：allowDataOutsideWorkspace=false、maxInputBytes=256 MiB', () => {
+    const config = normalizeConfig({}, ENV_NO_DSH_HOME)
+    assert.equal(config.allowDataOutsideWorkspace, false, 'specs/07 R15：默认不得允许越界读取')
+    assert.equal(config.maxInputBytes, 268_435_456, 'specs/07 §5：默认 256 MiB')
+  })
+
+  test('allowDataOutsideWorkspace 只有显式 true 才生效，非布尔真值按 false', () => {
+    assert.equal(
+      normalizeConfig({ allowDataOutsideWorkspace: true }, ENV_NO_DSH_HOME).allowDataOutsideWorkspace,
+      true,
+    )
+    for (const value of ['true', 1, [], {}]) {
+      assert.equal(
+        normalizeConfig({ allowDataOutsideWorkspace: value }, ENV_NO_DSH_HOME).allowDataOutsideWorkspace,
+        false,
+        `非布尔值 ${JSON.stringify(value)} 不得放宽路径边界`,
+      )
+    }
+  })
+
+  test('maxInputBytes 非法值回退 256 MiB，合法数值原样采用', () => {
+    assert.equal(normalizeConfig({ maxInputBytes: -1 }, ENV_NO_DSH_HOME).maxInputBytes, 268_435_456)
+    assert.equal(normalizeConfig({ maxInputBytes: 'abc' }, ENV_NO_DSH_HOME).maxInputBytes, 268_435_456)
+    assert.equal(normalizeConfig({ maxInputBytes: Infinity }, ENV_NO_DSH_HOME).maxInputBytes, 268_435_456)
+    assert.equal(normalizeConfig({ maxInputBytes: '1024' }, ENV_NO_DSH_HOME).maxInputBytes, 1024)
+    assert.equal(normalizeConfig({ maxInputBytes: 0 }, ENV_NO_DSH_HOME).maxInputBytes, 0)
+  })
+
   test('mirrorPlots 只有显式 false 才关闭', () => {
     assert.equal(normalizeConfig({ mirrorPlots: false }, ENV_NO_DSH_HOME).mirrorPlots, false)
     assert.equal(normalizeConfig({ mirrorPlots: true }, ENV_NO_DSH_HOME).mirrorPlots, true)
