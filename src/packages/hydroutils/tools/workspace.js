@@ -21,6 +21,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 import {
+  BASE_SOURCES,
   WORKSPACE_DESCRIPTION,
   WORKSPACE_CONCURRENCY,
   handleWorkspaceAction,
@@ -59,7 +60,9 @@ function baseSchema() {
         properties: {
           python: { type: 'string', required: true, description: '基底解释器绝对路径。' },
           version: { type: 'string', required: true, description: '基底解释器版本。' },
-          source: { type: 'string', required: true, enum: ['config', 'bundled', 'system'], description: '来源。' },
+          // 枚举直接取 logic 层的 BASE_SOURCES：手写副本一定会漂移（曾漏 'standalone'，
+          // 导致 status/ensure 在 uv/conda 基底上必崩）。
+          source: { type: 'string', required: true, enum: [...BASE_SOURCES], description: '来源。' },
         },
       },
     ],

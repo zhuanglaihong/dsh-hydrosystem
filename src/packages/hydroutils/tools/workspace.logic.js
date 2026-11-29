@@ -99,7 +99,15 @@ function provisioningHint(provisioning) {
 }
 
 /** 合法的解释器来源（spec 04 §3.1）。 */
-const BASE_SOURCES = /** @type {const} */ (['config', 'standalone', 'bundled', 'system'])
+/**
+ * 解释器来源的**唯一**枚举来源。
+ *
+ * 必须导出并让输出 schema 复用它：曾经 schema 里手写了一份少了 `'standalone'` 的
+ * 枚举，而逻辑层允许它——结果当基底是 uv/pyenv/conda 解释器时，
+ * `hydro_workspace({action:'status'})` 被 harness 判成"0 个 oneOf 分支匹配"，
+ * 用户彻底失去环境入口（真实端到端验证才发现的 P0）。
+ */
+export const BASE_SOURCES = /** @type {const} */ (['config', 'standalone', 'bundled', 'system'])
 
 /* ------------------------------------------------------------------ *
  * 依赖契约
@@ -738,7 +746,10 @@ async function datasetsAction(deps) {
     items,
     total: items.length,
     hints: items.length === 0
-      ? ['尚无已注册数据集；运行 diagnose 或 plot 时会自动登记用到的数据集。']
+      // 措辞必须与实现一致：数据集注册表当前是空壳（P8 才实现），
+      // 产物虽然按 dataset 目录组织，但**不会**自动登记到注册表。
+      // 之前这里写"运行 diagnose/plot 会自动登记"，与事实不符（端到端验证发现）。
+      ? ['数据集注册表尚未实现（P8）；产物已按 dataset 目录组织，可用 list 按 dataset 过滤查看。']
       : [],
   }
 }

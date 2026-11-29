@@ -1050,3 +1050,45 @@ workspace  list 返回 2 条真实产物
 
 > 记一条教训：平台的锅不要靠"记得分支"来防——**要有一条在任意平台都能跑的假 io 测试**，
 > 否则 macOS 上的绿灯毫无意义。
+
+### 端到端实测（2026-11-29，用子智能体走真实工具链）
+
+**做法**：开子智能体（与主会话共享同一 Host 工具注册表），让它**真的调用**五个工具，逐字回报返回内容。
+这比单测更接近用户视角——它能发现"schema 与逻辑不一致""harness 渲染层拒绝输出"这类只在真实派发时暴露的问题。
+
+**首轮结果**：4 个工具通过，`hydro_workspace` **部分不通过**。
+
+| 工具 | 结果 |
+|---|---|
+| `hydro_inspect` / `hydro_diagnose` / `hydro_plot` / `hydro_convert` | ✅ 指标经独立复算一致、出图 1350×675/47KB、复用命中、换算 factor 11.574 |
+| `hydro_workspace` | ❌ `status` 必崩；`list` / `datasets` / `prune` 正常 |
+
+**P0 缺陷（单测全绿也发现不了）**
+
+```
+Error: tool "hydro_workspace" returned invalid output: "value" must match exactly one oneOf branch (matched 0)
+```
+
+根因：输出 schema 里 `env.base.source` 的枚举是**手写副本** `['config','bundled','system']`，
+漏了 `'standalone'`；而逻辑层 `BASE_SOURCES` 允许它。我们的环境基底正是 uv 独立解释器
+（`source: 'standalone'`），于是 `status` 100% 失败——**用户会彻底失去环境入口**。
+
+修复与防护：
+1. `workspace.logic` 导出 `BASE_SOURCES`，`workspace.js` 的 enum 改为 `[...BASE_SOURCES]`（单一事实来源，杜绝手写副本漂移）
+2. 新增 `test/unit/workspace.schema.test.mjs`：把 logic 的**真实输出**喂给工具定义里**同一份** output.schema 校验，
+   并遍历 `BASE_SOURCES` 全集（此前唯一样本是 `source:'system'`，恰好绕过了 bug）
+3. 顺带修正 `datasets` 的失实提示（原写"运行 diagnose/plot 会自动登记"，实际注册表是 P8 才实现的空壳）
+
+**复验结果**（同一方式，第二轮）：
+
+```json
+{ "ready": true,
+  "env": { "base": { "source": "standalone" }, "own": true },
+  "hydroutils": { "version": "0.2.0" },
+  "capabilities": { "plotKinds": [8 项全可用], "chineseFont": true },
+  "artifacts": { "total": 2, "byDataset": { "e2e": 2 } } }
+```
+
+**教训（新增第 16 条工程约束）**：**schema 与逻辑必须同源，且必须有"真实输出喂真 schema"的测试**。
+只测逻辑（值对不对）或只测 DSL 合法性都不够——两者不一致时，工具在 harness 层被整体拒绝，
+而所有单测仍然是绿的。

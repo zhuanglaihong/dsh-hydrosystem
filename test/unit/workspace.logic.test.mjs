@@ -541,7 +541,11 @@ test('TC-05-13 datasets：注册表为空时返回空数组与说明，不报错
   assert.deepEqual(result.items, [])
   assert.equal(result.total, 0)
   assert.ok(result.hints.length > 0, '空注册表必须给说明')
-  assert.ok(result.hints.join('\n').includes('尚无已注册数据集'))
+  // 提示语必须与实现一致：注册表是 P8 才实现的空壳，产物按 dataset 目录组织
+  // 但不会自动登记（旧文案声称"运行 diagnose/plot 会自动登记"，与事实不符）。
+  const hintText = result.hints.join('\n')
+  assert.ok(hintText.includes('数据集注册表'), `提示应说明注册表状态，实际：${hintText}`)
+  assert.ok(hintText.includes('list'), `提示应指出可用的替代手段，实际：${hintText}`)
   assert.equal(calls.datasets, 1)
 })
 
