@@ -1,0 +1,105 @@
+# 插件运行环境锁定清单（P8 起生效）
+#
+# 来源：当前 56 个已装包（uv pip freeze）+ P8 新增包的解析结果（uv pip compile，
+#      含传递依赖）。**这是唯一权威版本清单**：安装、开发、CI 都必须按它执行。
+#
+# 生成流程（P8-1 实装后需重新冻结一次，把"解析值"换成"实装值"）：
+#   uv pip freeze --python <venv python> > packaging/requirements.lock.txt
+#   然后人工确认 pandas==2.3.3 等关键 pin 未被改动
+#
+# 关键 pin 与理由：
+#   pandas==2.3.3   aqua-fetch 硬性要求 <=2.3.3；xarray 要求 >=2.2；交集只有这一档
+#   numpy==2.5.5    与 pandas 2.3.3 / scipy 1.18 / matplotlib 3.11 实测兼容
+#   hydroutils==0.2.0 / hydrodataset==0.3.0 / hydrodatasource==0.3.0  经源码审阅的版本
+#   aqua-fetch==1.1.0  与 hydrosystem 项目锁一致（1.2.1 的 pandas 约束未放松）
+#
+# 禁止事项：
+#   - 插件不得声明宽松版本区间（>=x 之类），避免与用户机器已有包互相拉扯
+#   - 不得在不改本文件的情况下升级任何一个包
+#   - 升级流程：改本文件 → 全新安装 → 跑全量回归（JS 642 条 + Python 187 条 + 真机 smoke）
+
+aiobotocore==3.10.0
+aiodns==4.0.4
+aiofiles==25.1.0
+aiohappyeyeballs==2.7.1
+aiohttp==3.14.5
+aiohttp-client-cache==0.15.0
+aioitertools==0.13.0
+aiosignal==1.4.0
+aiosqlite==0.22.1
+aqua-fetch==1.1.0
+async-retriever==0.19.3
+attrs==26.1.0
+botocore==1.43.117
+brotli==1.2.1
+cartopy==0.26.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+contourpy==1.4.0
+cycler==0.12.1
+cytoolz==1.2.0
+donfig==0.8.1.post1
+et-xmlfile==2.0.0
+flexcache==0.3
+flexparser==0.4
+fonttools==4.69.1
+frozenlist==1.8.0
+fsspec==2026.9.0
+geopandas==1.2.0
+google-crc32c==1.9.0
+h5netcdf==1.8.3
+h5py==3.16.0
+hydroerr==2.0.0
+hydroutils==0.2.0
+idna==3.20
+intake==2.0.9
+itsdangerous==2.2.0
+jmespath==1.1.0
+kerchunk==0.2.10
+kiwisolver==1.5.1
+matplotlib==3.11.2
+msgspec==0.23.0
+multidict==7.2.1
+networkx==3.7
+numcodecs==0.17.1
+numpy==2.5.5
+openpyxl==3.1.5
+orjson==3.13.0
+packaging==26.4
+pandas==2.3.3
+pillow==13.0.0
+pint==0.26.2
+pint-xarray==0.6.1
+platformdirs==4.14.9
+polars==2.2.0
+polars-runtime-32==2.2.0
+propcache==0.5.4
+pycares==5.2.1
+pycparser==3.12
+pyogrio==0.13.0
+pyparsing==3.3.3
+pyproj==3.8.0
+pyshp==3.1.9
+python-dateutil==2.9.0.post0
+pytz==2026.6
+pywavelets==1.10.0
+pyyaml==6.0.4
+requests==2.34.2
+s3fs==2026.9.0
+scipy==1.18.1
+seaborn==0.13.2
+shapely==2.2.0
+six==1.17.0
+toolz==1.2.0
+tqdm==4.70.1
+typing-extensions==4.16.0
+tzdata==2026.6
+tzfpy==2.1.2
+ujson==6.1.0
+url-normalize==4.0.0
+urllib3==2.8.0
+wrapt==2.5.2
+xarray==2026.9.0
+yarl==1.25.1
+zarr==3.4.2

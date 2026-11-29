@@ -1243,3 +1243,105 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 2. **清洗器接口**：接受"临时 CSV 进出"的适配吗？（cleaner 是文件式接口，与 xarray 管道不兼容）
 3. **pandas 钉版**：确认统一钉 `pandas==2.3.3`（为 aqua_fetch）？我会在 P8-1 做全量回归验证。
 
+
+### 16.10 版本固定（已落地）
+
+见 `packaging/requirements.lock.txt`（85 个包，含传递依赖）与 `packaging/README.md`。规则：
+
+1. 插件**不声明**宽松版本区间；安装按锁文件 `--no-deps` 原样执行
+2. 关键 pin：`pandas==2.3.3`、`numpy==2.5.5`、`hydroutils==0.2.0`、`hydrodataset==0.3.0`、`hydrodatasource==0.3.0`、`aqua-fetch==1.1.0`
+3. 升级流程：改锁文件 → 全新安装 → 全量回归 → 提交
+4. P8-1 实装后需重新 `uv pip freeze` 一次，把"解析值"换成"实装值"
+
+### 16.11 "按需安装"到底可不可行（实证结论）
+
+**可行，但分界线由"模块导入闭包"决定，不是由功能愿望决定。**
+
+| 能力 | 需要 import 的模块 | 新增依赖 | 增量 |
+|---|---|---|---|
+| **只下载** Caravan | `hydrodataset.caravan` | `tqdm pyyaml` | **≈1.6 MB** |
+| **只下载** CAMELS（aqua 系） | `aqua_fetch` | `aqua-fetch` + pandas 降级 | **≈3.2 MB** |
+| 读 CAMELS / Caravan | `hydrodataset.hydro_dataset` / `.camels` / `.caravan` | + `h5netcdf h5py` | ≈12 MB |
+| 自建/站点/预报/长期/GRDC/gages/洪水/降雨/水库 | **`hydrodatasource.reader.data_source`** | + `geopandas pyogrio polars networkx s3fs fsspec intake ujson zarr kerchunk numcodecs` | **+95 MB** |
+| 清洗器 | `hydrodatasource.cleaner.*` | + `pywavelets openpyxl` | +9 MB |
+| 处理器（DMCA-ESR / 泰森面雨量） | `hydrodatasource.processor.*` | 无（scipy/geopandas 已在） | 0 |
+
+**关键结论**：
+- **"下载工具"确实可以只装 2–3 MB**——`hydrodataset.caravan` 与 `aqua_fetch` 都不碰 `data_source.py`。
+- **任何要用 `SelfMadeHydroDataset` 的能力，都必然付 95 MB**。原因是 `hydrodatasource/reader/data_source.py` 在**模块顶层**就 `import geopandas / polars / networkx / access_fs`（access_fs 再拉 intake/kerchunk/zarr/ujson/fsspec）。其中 `polars` 在该文件里**零使用**，是纯死导入——但要绕开它就得改上游源码。
+- 因此建议：**默认全量安装（≈118 MB，按你的意见）**，同时保留 `datasetPacks: [download|read|selfmade|qc]` 配置，供受限环境裁剪。若将来想瘦 B 层，正确路径是**给上游提 PR**：把 `polars` 删除、把 `access_fs` 改成函数内延迟导入（可省 ≈10 MB 并把 pyogrio 变为可选）。
+
+### 16.12 上游可直接调用的接口清单（详见 §17）
+
+**结论先说**：绝大部分能力**不用自己写**，直接调上游 Python API 即可；但有 4 类必须写胶水（数据集登记、单位归一、cleaner 文件适配、结果落产物）。**不要 shell 调 CLI**——CLI 是给人看的打印输出，不是结构化数据。
+
+---
+
+## 17. 上游接口清单（可直接调用的功能）
+
+### 17.1 hydrodataset：CLI（7 个命令，Typer）
+
+| 命令 | 签名 | 输出 | 我们是否用 |
+|---|---|---|---|
+| `list` | `hydrodataset list` | 表格：dataset_id / reader / module.class，末行 `27 datasets` | 不用（读 `READER_ALIASES` 更结构化） |
+| `resolve` | `resolve <dataset> [--source/-s]` | 单行绝对路径或 `s3://` | 不用（调 `resolve_data_path()`） |
+| `info` | `info <dataset> [-s]` | 6 行：dataset/source/uri/t_range/stations/static features/dynamic features | 不用（调 reader 方法） |
+| `ids` | `ids <dataset> [-s] [-n/--limit]` | 每行一个 basin id | 不用（调 `read_object_ids()`） |
+| `read-ts` | `read-ts <dataset> [-g 逗号] [-v 逗号] [-t START,END] [-o out.nc\|out.csv]` | 落盘或打印 `ds` | 不用（调 `read_ts_xrdataset()`） |
+| `read-attr` | `read-attr <dataset> [--vars] [-o …]` | 同上 | 不用（调 `read_attr_xrdataset()`） |
+| `config` | `config` | settings file / default_source / local.root / cache dir / s3（密钥打码） | 不用（调 settings getter） |
+
+> CLI 的价值在于**它证明了上游认为"列数据集/查路径/看信息/列 id/读时序/读属性/看配置"是 7 个独立操作**——这正是我们划分工具 action 的依据。但实现上我们**直接调 Python API**，不 `subprocess` 调 CLI。
+
+### 17.2 hydrodataset：Python API（可直接用）
+
+| 接口 | 签名要点 | 返回 | 可用性 |
+|---|---|---|---|
+| `open_dataset(id, *, source, ctx, **reader_kwargs)` | 唯一读取入口 | reader 实例 | **直接可用** |
+| `resolve_data_path(id, *, source, ctx)` | id → 路径 | `str` | 直接可用 |
+| `get_local_root()` / `get_cache_dir()` / `get_storage_config()` / `get_default_source()` | 配置 | 路径/Dict | 直接可用 |
+| `READER_ALIASES` | 27 条别名→module/class | dict | 直接可用（用于 `list`） |
+| `MultiDatasetReader(cache_dir, datasets, source)` | `.collect_all_ids()` / `.get_global_unique_ids()` / `.read_data(gage_ids, t_range, variables)` | id 映射 / Dict[str, DataFrame] | **直接可用**（跨数据集批量取数） |
+| Reader 通用方法 | `read_object_ids()`、`read_attr_xrdataset(gages, vars)`、`read_ts_xrdataset(gages, t_range, vars)`、`read_area(gages)`、`read_mean_prcp(gages, unit)`、`get_available_static_features()`、`get_available_dynamic_features()` | `np.ndarray` / `xr.Dataset` | **直接可用（27 个数据集签名一致）** |
+| `cache_attributes_xrdataset()` / `cache_timeseries_xrdataset()` | 建 nc 缓存 | None | 不直接暴露（工具内部按需触发） |
+
+### 17.3 hydrodatasource：reader 层（11 个别名 + 类专属方法）
+
+| 别名 | 类 | 专属方法（可直接用） |
+|---|---|---|
+| `selfmade` | `SelfMadeHydroDataset` | `read_site_info()`、`read_object_ids()`、`read_timeseries()`、`read_attributes()`、`read_ts_xrdataset()`、`read_attr_xrdataset()`、`read_area()`、`read_mean_prcp()`、`get_attributes_cols()`、`get_timeseries_cols()` |
+| `longterm` | `LongTermDataset` | `read_global_data()`、`cache_global_dataset()` |
+| `forecast` | `SelfMadeForecastDataset` | `read_forecast_xrdataset()`、`read_forecast()` |
+| `station` | `StationHydroDataset` | `read_station_info()`、`read_station_object_ids()`、`read_basin_stations()`、`read_basin_adjacency()`、`read_station_timeseries()`、`read_station_ts_xrdataset()`、`get_stations_by_basin()` |
+| `tghydro` | `TgHydroDatasource` | `read_graph_data(as_numpy=True)`、`classify_nodes()`、`read_intermediate_timeseries()` |
+| `grdc` | `Grdc` | `read_site_info()`、`read_grdc_daily_data()`、`read_streamflow_xrdataset()` |
+| `gages` | `Gages` | `read_site_info()`、`get_constant_cols()`、`read_attr_all()`、`read_relevant_cols()`、`read_target_cols()`（`prepare_usgs_data()` 需联网，本期不用） |
+| `floodevent` | `FloodEventDatasource` | `extract_flood_events()`、`load_1basin_flood_events()`、`discover_augmented_files()`、`read_ts_xrdataset_augmented()`、`get_user_contributions_summary()` |
+| `rainfall` | `RainfallReader` | `read_station_info()`、`read_basin_station_info()`、`read_basin_stations_rainfall()`、`read_basin_rainfall()` |
+| `rsvrinflow` | `RsvrInflowReader` | `read_rsvr_info()`、`read_1rsvr_inflow()`、`read_rsvr_inflow()` |
+| `crd` | `Crd` | `.reservoir_info`（GeoDataFrame，无时序） |
+
+### 17.4 hydrodatasource：cleaner / processor 层
+
+| 类/函数 | 接口 | 可用性 |
+|---|---|---|
+| `StreamflowCleaner(csv, window_size=…)` | `.anomaly_process(methods=[…], output_file=…)` — 11 种：moving_average / kalman / moving_average_diff / robfit / lowpass / FFT / wavelet / rolling_mean / EMA / ewma | **需适配**（文件式：输入单个 CSV，输出列） |
+| `WaterlevelCleaner(csv, grad_max, window_size)` | `.anomaly_process(methods=["moving_grad","roll"])` | 需适配 |
+| `RainfallCleaner(folder, out)` | `.data_check_yearly()` / `.data_check_hourly_extreme()` / `._consistency_check()` / `._gradient_limit_check()` | 需适配（目录式，产出 4 个 CSV） |
+| `RainfallAnalyzer(folder, out)` | 面雨量出图 + 日志 | 不暴露（出图归 `hydro_plot`） |
+| `ReservoirInflowBacktrack(folder, out)` | `.rsvr_inflow_clean()` → 库容异常剔除 → Z–W 拟合 → 水量平衡反推 → 负值平抑 → 插值 | 需适配（目录式） |
+| `rainfall_runoff_event_identify(rain, flow, rain_min, max_window, multiple, flow_threshold)` | 返回 `DataFrame`（8 列事件表） | **直接可用**（纯函数，Series 进出） |
+| `get_rr_events(rain_df, flow_df, basin_area, …)` | 批量版，返回 `dict[basin, DataFrame]` | **直接可用** |
+| `plot_rr_events(...)` | 出图 | 不暴露（或用 `hydro_plot` 自己画） |
+| `calculate_thiesen_polygons(stations, basin)` / `basin_mean_func(df, weights)` / `stations_within_basin(...)` | 泰森多边形与面雨量 | **直接可用** |
+| `calculate_basin_offsets(shp, …)` / `cal_area_from_shp(...)` | 内部工具 | 不暴露 |
+
+### 17.5 必须自己写胶水的 4 件事
+
+| 胶水 | 为什么上游不给 |
+|---|---|
+| **数据集登记表** | 上游只有"datasets.yml + resolver"，没有"插件自己的数据集实例与状态"概念 |
+| **单位归一与记录** | 上游各 reader 单位命名不统一（CAMELS-US `m^3/s`、Caravan `mm/day`、`cms`/`mm` 混用），只写在 xarray attrs 里，不落表 |
+| **cleaner 的文件适配** | cleaner 是"给 CSV 目录、产出 CSV"，与我们的 xarray 管道不通 |
+| **产物落盘与复用** | 上游无产物概念；这是我们插件自己的产物库职责 |
+
