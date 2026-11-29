@@ -1271,7 +1271,7 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 - **任何要用 `SelfMadeHydroDataset` 的能力，都必然付 95 MB**。原因是 `hydrodatasource/reader/data_source.py` 在**模块顶层**就 `import geopandas / polars / networkx / access_fs`（access_fs 再拉 intake/kerchunk/zarr/ujson/fsspec）。其中 `polars` 在该文件里**零使用**，是纯死导入——但要绕开它就得改上游源码。
 - 因此建议：**默认全量安装（≈118 MB，按你的意见）**，同时保留 `datasetPacks: [download|read|selfmade|qc]` 配置，供受限环境裁剪。若将来想瘦 B 层，正确路径是**给上游提 PR**：把 `polars` 删除、把 `access_fs` 改成函数内延迟导入（可省 ≈10 MB 并把 pyogrio 变为可选）。
 
-### 16.12 上游可直接调用的接口清单（详见 §17）
+### 16.12 上游接口的"可包装性"分级（详见 `docs/UPSTREAM-API.md`）
 
 **结论先说**：绝大部分能力**不用自己写**，直接调上游 Python API 即可；但有 4 类必须写胶水（数据集登记、单位归一、cleaner 文件适配、结果落产物）。**不要 shell 调 CLI**——CLI 是给人看的打印输出，不是结构化数据。
 
@@ -1345,3 +1345,15 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 | **cleaner 的文件适配** | cleaner 是"给 CSV 目录、产出 CSV"，与我们的 xarray 管道不通 |
 | **产物落盘与复用** | 上游无产物概念；这是我们插件自己的产物库职责 |
 
+
+### 16.13 接口可包装性结论（三分钟版）
+
+上游 78 个源文件里的公开接口，按"能否直接交给 agent 调用"分三级：
+
+| 级别 | 数量 | 典型接口 | 处理方式 |
+|---|---|---|---|
+| **A 直接包装** | 40+ | `open_dataset` / `resolve_data_path` / `read_object_ids` / `read_attr_xrdataset` / `read_ts_xrdataset` / `read_area` / `read_mean_prcp` / `MultiDatasetReader.read_data` / `rainfall_runoff_event_identify` / `basin_mean_func` / 各 reader 的专有 `read_*` | 直接调 API，套一层"xarray→产物+摘要" |
+| **B 需适配** | 12 | 5 个 cleaner（文件式）、`read_graph_data`（torch）、`Crd.reservoir_info`（GeoDataFrame）、`plot_rr_events`（出图）、`prepare_usgs_data`（联网）、`read_grdc_daily_data`（格式苛刻） | 写胶水：临时 CSV 往返 / `as_numpy=True` / 转表 / 出图交给 hydro_plot |
+| **C 不暴露** | 20+ | 所有 `cache_*`、`set_data_source_describe`、13 个遗留抽象读方法、`access_fs.spec_path`、内部工具函数、上游空实现 | 不放进工具 schema |
+
+**一句话**：读取与运算几乎全是现成的（A 级 40+），真正要自己写的只有四类"插件职责"——产物落盘、数据集登记、单位归一、cleaner 适配。
