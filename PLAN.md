@@ -1092,3 +1092,119 @@ Error: tool "hydro_workspace" returned invalid output: "value" must match exactl
 **教训（新增第 16 条工程约束）**：**schema 与逻辑必须同源，且必须有"真实输出喂真 schema"的测试**。
 只测逻辑（值对不对）或只测 DSL 合法性都不够——两者不一致时，工具在 harness 层被整体拒绝，
 而所有单测仍然是绿的。
+
+---
+
+## 16. 下一阶段计划：集成 hydrodataset 与 hydrodatasource（待审阅，未开工）
+
+> 本节省略实现，只定方案与取舍。**批准后再写代码。**
+
+### 16.1 两个包是什么
+
+| 包 | 版本 | 提供什么 | 关键入口 |
+|---|---|---|---|
+| **hydrodataset** | 0.3.0 | 公开数据集**读取器**：27 个内置数据集（`camels_us`、`camels_aus`、`camels_br`… `caravan` 等），每个数据集一个 reader 类 | `open_dataset(dataset_id, source='local'\|'cloud', **reader_kwargs)`；`list_datasets()`（CLI） |
+| **hydrodatasource** | 0.3.0 | 自建/长序列/预报/洪水/站点等**数据源**读写 + 清洗器 + 处理器：`streamflow/rainfall/waterlevel/reservoir_inflow` 清洗、`basin_mean_rainfall`、DMCA/ESR | `SelfMadeHydroDataset(uri=..., time_unit=['1D'], version=..., offset_to_utc=..., trange4cache=...)`、`LongTermDataset`、`StationHydroDataset` 等 |
+
+两者共享一套解析设施：`READER_ALIASES`（别名→模块/类）+ `ResolverContext` + 配置 `~/hydro_setting.yml`
+（`storage.local.root` / `storage.cache` / `storage.s3` / `default_source`）。
+hydrodataset 还支持 `{project_root}/configs/datasets.yml` 覆盖注册表。
+
+### 16.2 最大风险：依赖体量与"运行环境必须瘦"冲突
+
+**实测声明的依赖**（来自 wheel METADATA，不是猜）：
+
+- hydrodataset：`aqua-fetch[all]`、`bokeh`、`dask[complete]`、`dask[distributed]`、`netcdf4`、`py7zr`、`s3fs`、`zarr`、`pint-pandas`、`xlrd`、`typer`、`scipy`、`xarray`、`hidden`…
+- hydrodatasource：`cfgrib`、`eccodes`、`geopandas`、`h5py<3.15`、`hydrotopo`、`intake`、`kerchunk`、`psycopg2-binary`、`pygeohydro`、`pykalman`、`pywavelets`、`sqlalchemy`、`dataretrieval`、`polars`、`loguru`、`wget`、`xarray`…
+
+对照：**hydroutils 瘦身后运行环境是 211 MB**。全量装这两个包，粗估 **1.5–3 GB**（`eccodes` 的 GRIB 库、`geopandas`+`pyproj`+`shapely`、`dask`+`zarr`+`s3fs`、`pygeohydro` 会再拉一批）。
+按 §14 的原则，**不能全量装**。方案见 16.4。
+
+### 16.3 架构方案：数据集作为"另一种数据来源"，而不是新工具
+
+现有 5 个工具的输入都是 `DataSpec`（`path` / `inline`）。
+**方案：给 `DataSpec` 增加第三种形态**，让所有现有工具自动支持数据集，而不是复制一套工具：
+
+```jsonc
+// 现在的两种
+{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }
+{ "inline": [1,2,3], "unit": "mm/d", "basinId": "demo" }
+
+// 新增第三种（需要先 install / prepare 数据集）
+{ "dataset": "camels_us", "basin": "01013500", "variable": "streamflow", "unit": "mm/d" }
+```
+
+好处：
+- `hydro_inspect` / `hydro_diagnose` / `hydro_plot` / `hydro_convert` **一行不改**的业务逻辑即可吃数据集（它们只认"一组序列 + 时间 + 单位"）
+- 产物库天然按 `dataset/basin` 归位（§5.2 早就按这个组织），复用自动生效
+- 工具数量不变（仍是 5 个），模型选择负担不增加
+
+**新增 1 个工具** `hydro_dataset`（唯一的新工具），承担"数据集的发现与准备"：
+
+| action | 作用 | 是否需要网络 |
+|---|---|---|
+| `list` | 列出可用数据集：内置注册表 + 本地已准备实例 | 否 |
+| `describe` | 单个数据集的元信息：流域数、变量、时间范围、单位、许可、本地是否就绪 | 否 |
+| `prepare` | 准备数据（下载/建缓存/登记本地目录）；**必须显式调用**，绝不隐式联网 | **是** |
+| `status` | 已准备实例的状态、占用空间、缓存位置、失败原因 | 否 |
+| `remove` | 删除某个本地实例的缓存与登记（只删自己管的） | 否 |
+
+### 16.4 依赖分层（关键取舍）
+
+按"能不能离线工作"分三层，让用户按需增长：
+
+| 层 | 装什么 | 覆盖能力 | 体积（估） |
+|---|---|---|---|
+| **L0 已有** | hydroutils 那 211 MB | 文件/内联数据 → 体检/指标/画图/换算 | 0 |
+| **L1 本地读取**（推荐默认） | `xarray`（已有）+ `netcdf4` + `h5py` + `py7zr` + `aqua-fetch`（不含 `[all]`） | **自建数据（Caravan 布局）+ CAMELS 系列本地文件**；完全离线 | +150–250 MB |
+| **L2 云端/大文件** | `s3fs` + `zarr` + `dask`（不装 distributed） | S3/云端数据、超大集合数据的分块读 | +300–500 MB |
+| **L3 高级数据源**（可选，默认不装） | `hydrodatasource` 全套（`eccodes`/`geopandas`/`psycopg2`/`pygeohydro`…） | GRIB、数据库、在线 API（GRDC/GAGES）、清洗与处理器 | +800 MB–1.5 GB |
+
+落地方式沿用 hydroutils 的成熟做法：**`--no-deps` + 显式白名单**，外加"分层安装"配置：
+
+```jsonc
+// config
+"datasetTier": "local" | "cloud" | "full",   // 默认 "local"
+```
+
+`prepare` 时检查当前层缺哪些包，缺失则给出**可执行**提示（"当前为 local 层，读取 S3 需要把 datasetTier 改为 cloud"），不静默降级。
+
+### 16.5 配置与目录
+
+用户侧不再需要手写 `~/hydro_setting.yml`。插件生成并管理自己的配置，同时**兼容**用户已有的那份：
+
+| 项 | 位置 | 说明 |
+|---|---|---|
+| 插件配置 | `$DSH_HOME/data/hydrosystem/datasets/config.yml` | 由插件写：`local.root`、`cache`、`default_source` |
+| 用户既有配置 | `~/hydro_setting.yml` | 若存在则优先（尊重用户已有环境），并在 `hydro_dataset(status)` 里说明用了哪份 |
+| 数据集实例登记 | `$DSH_HOME/data/hydrosystem/datasets/<id>/dataset.json` | 就是 §5.9 设计的注册表，本次落地 |
+| 原始数据根 | 用户指定（`prepare` 参数或配置） | 不复制用户数据，只登记路径 |
+
+### 16.6 分阶段（每阶段独立可验收）
+
+| 阶段 | 内容 | 验收 | 风险 |
+|---|---|---|---|
+| **P8-a 自建数据（离线）** | `DataSpec.dataset` 支持 + `hydro_dataset(list/describe/prepare/status)`；`prepare` 只登记本地目录（`SelfMadeHydroDataset(uri=...)`），不联网 | 用一个 Caravan 布局的假数据集跑通：inspect→diagnose→plot 全链路，产物按 dataset/basin 归位 | 低（无网络、无重依赖） |
+| **P8-b 内置注册表（本地）** | 接入 hydrodataset 的 27 个数据集；`prepare` 校验本地文件是否齐全（`is_data_ready`） | 用 CAMELS 的本地小样本验证 list/describe/prepare 与读取 | 中（配置兼容、reader 差异） |
+| **P8-c 下载与缓存（联网）** | `prepare` 支持下载；缓存目录管理；断点/失败恢复；空间统计 | 真机下载一个小数据集；校验缓存复用与失败提示 | 高（网络、许可、体积） |
+| **P8-d 高级数据源（可选层）** | 引入 hydrodatasource 的清洗器/处理器与在线数据源 | 按需启用；未装该层时给出明确提示 | 高（eccodes/db/依赖地狱） |
+
+### 16.7 测试策略（不联网）
+
+- **单元/集成**：用**假 reader**（注入）验证 `DataSpec.dataset` 的解析、参数校验、错误分类；不导入真实重依赖
+- **夹具**：造一个 3 流域 × 365 天的最小 Caravan 布局目录（几十 KB），作为"自建数据集"的黄金样本
+- **真机（本地/手动）**：装了 L1 层之后跑一次真实 `SelfMadeHydroDataset` 读取；与 CI 无关
+- **网络（手动/定时）**：下载类只放在 `env-smoke` 风格的独立工作流，不在 PR 跑
+
+### 16.8 需要你拍板的四个决策
+
+1. **依赖分层**：是否接受"默认只装 L1（本地读取），云端与高级数据源按需开启"？（我推荐接受——否则单插件体积会到 GB 级）
+2. **工具数量**：新增一个 `hydro_dataset`（总数 5→6），还是把数据集的四个 action 塞进现有 `hydro_workspace`（保持 5 个但那个工具会变臃肿）？
+3. **配置文件归属**：插件自己生成 `config.yml` 并**兼容** `~/hydro_setting.yml`（推荐），还是要求用户自己准备好 `~/hydro_setting.yml`？
+4. **数据是否入库**：`prepare` 只**登记用户已有目录**（推荐，不复制、不占双份空间），还是把数据下载/复制到插件目录统一管理？
+
+### 16.9 不在本阶段范围
+
+- 不做数据集的清洗/质控（hydrodatasource 的 cleaner）——那是独立能力，等 P8-d 再谈
+- 不做在线数据源（GRDC/GAGES/USGS API）——需要网络与凭据
+- 不做数据集之间的单位统一（camel 系列单位各异，先用 `hydro_convert` 手工换算）
