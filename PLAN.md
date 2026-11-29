@@ -1239,13 +1239,14 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 - **关键回归**：P8-1 必须重跑现有 642 条 JS 测试 + Python 187 条，确认 pandas 2.3.3 无回归
 - 不联网、不做下载
 
-### 16.9 累积待拍板点（更新到 5 项）
+### 16.9 已确认的裁决（2026-11-30）
 
-1. **全量装**：已确认（≈118 MB，环境总量约 373 MB）
-2. **工具数量**：数据侧 5 个（dataset / catalog / series / qc / events，总数 10）还是 4 个（并 catalog 进 series）？
-3. **pandas 钉版**：确认统一钉 `pandas==2.3.3`？
-4. **datasetsRoot 默认值**：`$DSH_HOME/data/datasets`（独立，推荐）还是 `$DSH_HOME/data/hydrosystem/datasets`（插件内）？
-5. **缓存目录**：接受上游默认 `~/.cache/hydrodataset`（推荐）还是强制搬 `cacheRoot`？
+1. **全量装**：✅ ≈118 MB，环境总量约 373 MB
+2. **pandas 钉版**：✅ `pandas==2.3.3`（aqua_fetch 唯一交集）
+3. **数据根**：✅ `$DSH_HOME/data/hydrodatasets`（带 hydro 标记，独立于插件软件/产物）
+4. **缓存**：✅ `$DSH_HOME/cache/hydrodataset`，经 `~/hydro_setting.yml` 的 `storage.cache` 指向（不写死、不 symlink）
+5. **settings**：✅ 接管 `~/hydro_setting.yml`（不存在则生成、存在则尊重），插件侧另存 `stateRoot/locations.json` 视图
+6. **工具数量**：✅ 数据侧 **5 个**（dataset / catalog / series / qc / events），总数 10；「工具=agent 可变操作面」与「规则=写死约束」见 §18.5
 
 
 ### 16.10 版本固定（已落地）
@@ -1361,3 +1362,49 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 | **C 不暴露** | 20+ | 所有 `cache_*`、`set_data_source_describe`、13 个遗留抽象读方法、`access_fs.spec_path`、内部工具函数、上游空实现 | 不放进工具 schema |
 
 **一句话**：读取与运算几乎全是现成的（A 级 40+），真正要自己写的只有四类"插件职责"——产物落盘、数据集登记、单位归一、cleaner 适配。
+
+
+---
+
+## 18. 系统架构 V2（多能力域）—— 2026-11-30 定稿
+
+> 完整地图见 `docs/ARCHITECTURE.md`。AI 摘要：**一个 npm 包，一个 venv，一条数据总线，N 个能力域。**
+
+### 18.1 四个能力域
+
+| 域 | 上游包 | 依赖增量 | 工具 | 状态 |
+|---|---|---|---|---|
+| A 核验与可视化 | hydroutils 0.2.0 | 已装 | inspect/diagnose/plot/convert/workspace（5） | ✅ |
+| B 数据管理 | hydrodataset+hydrodatasource 0.3.0 | +118 MB | dataset/catalog/series/qc/events（5） | 🔶 P8 |
+| C 模型率定 | hydromodel（版本待调研） | 待调研 | 率定工具 | ⬜ P11 |
+| D 深度学习 | torchhydro（版本待调研） | torch（可能 1–2 GB） | LSTM 训练/推理 | ⬜ P12（前置决策：二级 venv） |
+
+域独立：加域 = `src/packages/<name>/` + `PACKAGE_REGISTRARS` 加一行注册，不动 bridge/artifacts/env。
+
+### 18.2 路径四级体系（核心修订）
+
+数据与模型**独立**于插件软件，带 hydro 标记；配置表在用户 home，天然不随 DSH 卸载消失。
+
+```
+$DSH_HOME/data/{hydrosystem(软件+产物) , hydrodatasets(数据) , hydromodels(权重)}
+$DSH_HOME/state/hydrosystem/（runtime.json · locations.json · datasets/登记表 · 日志 · 锁）
+$DSH_HOME/cache/hydrodataset/（上游 nc 缓存，可重建）
+~/hydro_setting.yml（生态统一配置表：local.root/cache/s3）
+```
+
+### 18.3 目录接管（不用 symlink）
+
+上游目录**不是硬编码死目录**，是"默认值写死 + 可经 `~/hydro_setting.yml` 覆盖"（`DEFAULT_SETTING_PATH` / `get_cache_dir()` 兜底 / `LOCAL_ROOT` 兜底都能覆盖）。插件：不存在则生成 `~/hydro_setting.yml` 指向我们的目录；存在则尊重。symlink 跨平台不可靠、多机同步会断，不用作主机制；"数据在别处"用登记路径解决（`local.root` / `SelfMadeHydroDataset(uri=…)` 都指向任意目录）。
+
+### 18.4 工具 vs 规则
+
+- **工具**：agent 的可变操作面（现有 5 + 数据 5 + 未来率定/训练）。
+- **规则**：写死约束，不单独给工具 —— 单位不静默换算、数据不复制、访问统一 `open_dataset`、缓存内部触发、就绪校验、并发锁、错误分类。
+
+### 18.5 分阶段 P8–P12（SDD/TDD 门禁贯穿）
+
+P8-1 环境与锁（datasetsRoot + locations + 接管 hydro_setting.yml + doctor + 全量装 + pandas 2.3.3 回归）
+→ P8-2 数据集管理 → P8-3 读取 → P8-4 公开数据集 → P8-5 清洗 → P8-6 事件
+→ P9 下载（联网，需授权）→ P10 发布打磨 → P11 hydromodel → P12 torchhydro。
+
+每阶段流程（已验有效）：SDD 规格→审阅→TDD 红→实现绿→模块验收→独立审阅+边界破坏→真机→提交（附缺陷→测试→规格记录）。
