@@ -1200,7 +1200,9 @@ pandas 2.3.3 · numpy 2.5.5 · xarray 2026.9.0 · hydroutils 0.2.0
 
 **不单独成工具**（并说明理由）：`cache_*`（内部机制）、`prepare_usgs_data`（联网下载，本期不做）、`RainfallAnalyzer.plot_*`/`plot_rr_events`（出图归 `hydro_plot`）、`access_fs.spec_path`（内部读取原语）、`utils.calculate_basin_offsets`（内部工具）、`TgHydroDatasource` 的 torch 分支（用 `as_numpy=True` 绕过，不装 torch）。
 
-### 16.5 数据组织（不变，略述）
+### 16.5 数据组织（详见 `docs/DATA-MANAGEMENT.md`）
+
+核心：**一个数据根 + 登记表 + 统一 resolver**，公开与自制混放在同一根下、不复制、不按物理分区区分，靠 `kind` 字段区分语义。三个根三种性质：`datasetsRoot`（用户数据，可共享可超大）、`stateRoot/datasets/`（登记表，可重建）、`dataRoot/artifacts`（产物，可 prune）。访问统一走 `open_dataset(id)`，自制数据集经 `extra_registry_dicts` 注入注册表。
 
 ```
 ① 上游数据（不复制）：CAMELS_US/ · CARAVAN/Caravan/Caravan/ · 自建 <uri>/{attributes,timeseries/<unit>,shapes}
@@ -1237,11 +1239,13 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 - **关键回归**：P8-1 必须重跑现有 642 条 JS 测试 + Python 187 条，确认 pandas 2.3.3 无回归
 - 不联网、不做下载
 
-### 16.9 还需你定的三件事
+### 16.9 累积待拍板点（更新到 5 项）
 
-1. **工具数量**：数据侧 5 个（总数 10）可以吗？（若想更少：把 `hydro_catalog` 并入 `hydro_series` 成 9 个）
-2. **清洗器接口**：接受"临时 CSV 进出"的适配吗？（cleaner 是文件式接口，与 xarray 管道不兼容）
-3. **pandas 钉版**：确认统一钉 `pandas==2.3.3`（为 aqua_fetch）？我会在 P8-1 做全量回归验证。
+1. **全量装**：已确认（≈118 MB，环境总量约 373 MB）
+2. **工具数量**：数据侧 5 个（dataset / catalog / series / qc / events，总数 10）还是 4 个（并 catalog 进 series）？
+3. **pandas 钉版**：确认统一钉 `pandas==2.3.3`？
+4. **datasetsRoot 默认值**：`$DSH_HOME/data/datasets`（独立，推荐）还是 `$DSH_HOME/data/hydrosystem/datasets`（插件内）？
+5. **缓存目录**：接受上游默认 `~/.cache/hydrodataset`（推荐）还是强制搬 `cacheRoot`？
 
 
 ### 16.10 版本固定（已落地）
