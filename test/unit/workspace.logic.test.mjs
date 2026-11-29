@@ -392,6 +392,30 @@ test('TC-05-08 list：dataset 过滤生效，total 是过滤后的数量', async
   for (const item of result.items) assert.equal(item.dataset, 'a')
 })
 
+test('TC-05-16 list：损坏产物计入 skippedCorrupt，hint 给 prune 自救路径（D6）', async () => {
+  const { deps } = makeDeps({
+    list: async () => ({
+      items: [artifact()],
+      total: 1,
+      skippedCorrupt: 2,
+    }),
+  })
+
+  const result = await handleWorkspaceAction({ action: 'list' }, deps)
+  assert.equal(result.items.length, 1, '正常产物照常返回')
+  assert.equal(result.skippedCorrupt, 2, '损坏数量必须回显，不能静默漏报')
+  const joined = result.hints.join('\n')
+  assert.match(joined, /损坏/, 'hint 必须说明有产物元数据损坏')
+  assert.match(joined, /prune/, 'hint 必须给出 prune 自救路径')
+  assert.ok(!/diagnose/.test(joined), '不得给“先运行 diagnose”这种误导性提示')
+})
+
+test('TC-05-16b list：没有损坏产物时不出现 skippedCorrupt 字段', async () => {
+  const { deps } = makeDeps({ list: async () => filterArtifacts(LIST_FIXTURE, {}) })
+  const result = await handleWorkspaceAction({ action: 'list' }, deps)
+  assert.equal(Object.hasOwn(result, 'skippedCorrupt'), false)
+})
+
 test('TC-05-08b list：多个过滤条件为 AND 关系', async () => {
   const { deps, calls } = makeDeps({
     list: async (filter) => filterArtifacts(LIST_FIXTURE, filter),
@@ -448,7 +472,17 @@ test('TC-05-09b list：limit 夹到 1–200，空结果给可执行提示', asyn
   const empty = await handleWorkspaceAction({ action: 'list', dataset: 'missing' }, deps)
   assert.equal(empty.total, 0)
   assert.deepEqual(empty.items, [])
-  assert.ok(empty.hints.some((hint) => hint.includes('diagnose') || hint.includes('plot')))
+  assert.ok(empty.hints.some((hint) => hint.includes('plot')), '应指出产物来源')
+})
+
+test('TC-05-09c list 无结果时文案与事实一致：diagnose 不落产物', async () => {
+  const { deps } = makeDeps({ list: async () => ({ items: [], total: 0 }) })
+  const result = await handleWorkspaceAction({ action: 'list', class: 'diagnose' }, deps)
+  const hint = result.hints.join('\n')
+
+  assert.ok(hint.includes('不落产物'), `必须说明指标结果不落产物：${hint}`)
+  assert.ok(hint.includes('plot') && hint.includes('convert'), `必须指出真正的产物来源：${hint}`)
+  assert.equal(/先运行\s*diagnose/.test(hint), false, `不得让用户去运行不落产物的 diagnose：${hint}`)
 })
 
 /* ------------------------------------------------------------------ *
@@ -546,6 +580,7 @@ test('TC-05-13 datasets：注册表为空时返回空数组与说明，不报错
   const hintText = result.hints.join('\n')
   assert.ok(hintText.includes('数据集注册表'), `提示应说明注册表状态，实际：${hintText}`)
   assert.ok(hintText.includes('list'), `提示应指出可用的替代手段，实际：${hintText}`)
+  assert.equal(hintText.includes('P8'), false, `提示不得出现内部里程碑代号：${hintText}`)
   assert.equal(calls.datasets, 1)
 })
 
@@ -655,6 +690,22 @@ test('TC-05-14 WORKSPACE_CONCURRENCY：status/list/datasets 可并发，ensure/p
   assert.ok(Object.isFrozen(WORKSPACE_CONCURRENCY), '必须是冻结常量，防止运行时被改写')
   // 与 action 枚举一一对应，避免新增 action 时漏标
   assert.deepEqual(Object.keys(WORKSPACE_CONCURRENCY).sort(), [...WORKSPACE_ACTIONS].sort())
+})
+
+test('TC-05-17 description：datasets 不得承诺“已登记数据集”（W7）', () => {
+  const datasetsLine = WORKSPACE_DESCRIPTION
+    .split('\n')
+    .find((line) => line.startsWith('- datasets：'))
+  assert.ok(datasetsLine !== undefined, 'description 必须有 datasets 一行')
+  assert.ok(
+    /没有.*注册表|尚未.*注册表|当前版本/.test(datasetsLine),
+    `datasets 的描述必须说明当前版本没有注册表：${datasetsLine}`,
+  )
+  assert.match(datasetsLine, /list/, 'datasets 的描述必须建议改用 list')
+  assert.ok(
+    !/已登记数据集|列出已登记/.test(datasetsLine),
+    `不得承诺“已登记数据集”（实现恒为空）：${datasetsLine}`,
+  )
 })
 
 test('TC-05-15 description：含五个 action 各自一句用途，以及四条必备信息', () => {

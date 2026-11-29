@@ -155,6 +155,11 @@ export const CONVERT_DESCRIPTION = [
   '',
   '典型用法：把实测流量 m^3/s 与 CAMELS 的径流深 mm/d 换到同一量纲；或 mm/d ↔ mm/h。',
   '',
+  '输入怎么填：input 是 DataSpec 对象（或它的数组），里面放 inline 数组或文件路径：',
+  '  内联：{ "inline": [1,2,3], "unit": "mm/d", "basinId": "demo" }',
+  '  文件：{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }',
+  '例：{ "input": { "path": "data/obs.csv", "column": "flow", "unit": "m^3/s" }, "targetUnit": "mm/d", "area": 1200 }',
+  '',
   '参数：',
   '- input：DataSpec 或 DataSpec 数组（path 与 inline 二选一；相对路径按会话工作目录解析，越界拒绝）；',
   '- targetUnit：目标单位，必填；',
@@ -485,13 +490,17 @@ export async function handleConvert(args, deps) {
   }
 
   // 7. 整形（§2.2）
-  return {
+  /** @type {Record<string, any>} */
+  const result = {
     converted,
     sourceUnit,
     targetUnit,
     factor: pickFactor(factors, warnings),
     warnings,
   }
+  // W8：dataset 会被规范化（中文/大写/超长 → ds-<hash8>），回显原值用户才认得出项目。
+  if (dataset !== undefined) result.datasetInput = dataset
+  return result
 }
 
 /**
@@ -544,6 +553,16 @@ async function convertOne(options) {
   let stagingDir
   /** @type {string|undefined} 命中/未命中都能拿到的产物槽位目录（用于补 path） */
   let locatedDir
+  /**
+   * 本次是否命中了已有产物。
+   *
+   * 命中**不代表可以直接返回旧 path**：命中只说明输入指纹相同，本次仍会重算。
+   * 若把本次统计与旧文件拼在一起，一旦指纹误判（`mtime-size` 下内容变了而
+   * 大小/mtime 没变），同一响应里 `inline` 是新的、`path` 指向的 CSV 是旧的
+   * （用户实测的 P0）。裁决：命中时重算并**覆盖同一槽位**，保证 path 与统计一致。
+   * @type {boolean}
+   */
+  let reuseHit = false
 
   if (artifacts !== null) {
     if (reuse && !force) {
@@ -564,9 +583,11 @@ async function convertOne(options) {
         if (candidateDir !== undefined) locatedDir = candidateDir
       }
       if (isPlainObject(hit) && hit.hit === true && isPlainObject(hit.meta)) {
-        meta = hit.meta
-        if (locatedDir !== undefined && meta.dir === undefined) meta = { ...meta, dir: locatedDir }
-        warnings.push(`复用已有产物 ${String(meta.artifactId ?? '')}（同 content-key），本次未重新落盘。`)
+        reuseHit = true
+        warnings.push(
+          `命中已有产物 ${String(hit.meta.artifactId ?? '')}（输入指纹相同）：`
+            + '已按本次输入重算并覆盖同一产物目录，path 内容与返回的统计一致。',
+        )
       }
     }
     if (meta === null) {
@@ -623,7 +644,8 @@ async function convertOne(options) {
       params: contentParams,
       inputs,
       payloads,
-      force,
+      // 命中时也要覆盖同一槽位（D2）：否则会返回"新统计 + 旧文件"。
+      force: force || reuseHit,
       extra: {
         unit: targetUnit,
         samples: shaped.samples,
@@ -764,7 +786,11 @@ function shapeConversion(response, ctx) {
 function pickFactor(factors, warnings) {
   if (factors.length === 0) return null
   if (factors.some((value) => !Number.isFinite(value))) {
-    warnings.push('面积为逐时步变化（或上游未给出单一因子），factor 为 null。')
+    // W9：Python 侧在逐时步面积时已经写过原因（"面积为逐时步变化…"）。
+    // 同一语义只出一条 warning，避免"factor 为 null"被说两遍。
+    if (!warnings.some((line) => line.includes('factor'))) {
+      warnings.push('面积为逐时步变化（或上游未给出单一因子），factor 为 null。')
+    }
     return null
   }
   const first = factors[0]
@@ -1490,7 +1516,7 @@ function normalizeStringArray(value) {
  */
 function invalidField(field, reason) {
   return new HydroToolError(ERROR_CODES.INVALID_INPUT, `${field} ${reason}`, {
-    details: { field, hint: '按 specs/09 §2.1 的参数表修正后重试。' },
+    details: { field, hint: '按参数说明修正后重试。' },
   })
 }
 

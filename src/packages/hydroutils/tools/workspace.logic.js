@@ -64,7 +64,7 @@ export const WORKSPACE_DESCRIPTION = [
   '- ensure：准备 Python 环境（首次约 3–8 分钟，需网络）；已就绪时立即返回、不重复安装。',
   '- list：按数据集/流域/产物类筛选历史产物，返回路径与体积，默认每页 20 条。',
   '- prune：按保留期清理过期产物，默认真删；先传 dryRun:true 可预演清单。',
-  '- datasets：列出已登记的数据集及其流域、时间范围与产物数量。',
+  '- datasets：查询数据集注册表；当前版本还没有注册表，恒返回空列表，请改用 list 查看实际产物。',
   '',
   '产物按数据集/流域组织在 $DSH_HOME 下，不在当前工作区；工作区里只有图的镜像副本。',
 ].join('\n')
@@ -153,6 +153,7 @@ export const BASE_SOURCES = /** @type {const} */ (['config', 'standalone', 'bund
  * @typedef {object} ArtifactListResult
  * @property {Array<Record<string, unknown>>} items
  * @property {number} total
+ * @property {number} [skippedCorrupt] - meta 不可读、已跳过的产物数（D6）
  */
 
 /**
@@ -169,7 +170,7 @@ export const BASE_SOURCES = /** @type {const} */ (['config', 'standalone', 'bund
  * 接线约定（两条最容易踩坑的地方）：
  *   1. `artifacts.list` **只过滤 + 统计总数**，不要分页、也不要用产物层的默认
  *      limit 截断；`limit`/`offset` 由本模块负责（TC-05-09 断言的就是这里的分页）。
- *      参考实现：`const items = await listArtifacts({ ...filter, limit: Number.MAX_SAFE_INTEGER }); return { items, total: items.length }`。
+ *      参考实现：`const r = await listArtifacts({ ...filter, limit: Number.MAX_SAFE_INTEGER }); return r`（`{items,total,skippedCorrupt}`）。
  *   2. `artifacts.prune` 必须用 `filter.retention`（已剔除 `null` / `0` 的类）判定过期，
  *      不要退回读 `config.retention`；`kept` 是"本次未删除的产物件数"，由产物层统计回传。
  *
@@ -540,15 +541,32 @@ async function listAction(input, deps) {
   const total = Number.isFinite(Number(response?.total)) ? Number(response.total) : all.length
   const items = all.slice(offset, offset + limit)
 
+  // 元数据损坏的产物被跳过（不报错），但必须让用户知道少了东西、以及怎么处理。
+  // 否则用户只会看到"产物总数为 0"，然后被提示"先运行 diagnose 或 plot"（用户实测的 D6）。
+  const skippedCorruptRaw = Number(response?.skippedCorrupt)
+  const skippedCorrupt = Number.isFinite(skippedCorruptRaw) && skippedCorruptRaw > 0
+    ? Math.trunc(skippedCorruptRaw)
+    : 0
+
   const hints = []
   if (items.length === 0) {
-    hints.push('当前过滤条件下没有产物；先运行 diagnose 或 plot 生成产物。')
+    hints.push('当前过滤条件下没有产物。指标结果不落产物（只返回数值）；产物目前来自 plot 与 convert。')
   } else {
     const remaining = total - offset - items.length
     if (remaining > 0) hints.push(`还有 ${remaining} 条未显示，用 offset=${offset + items.length} 继续翻页。`)
   }
+  if (skippedCorrupt > 0) {
+    hints.push(
+      `另有 ${skippedCorrupt} 个产物的元数据（meta.json）损坏，已跳过；`
+        + '运行 hydro_workspace({action:"prune"}) 可隔离损坏目录，'
+        + '或对对应产物加 force:true 重新生成。',
+    )
+  }
 
-  return { action: 'list', items, total, offset, limit, hints }
+  /** @type {Record<string, any>} */
+  const result = { action: 'list', items, total, offset, limit, hints }
+  if (skippedCorrupt > 0) result.skippedCorrupt = skippedCorrupt
+  return result
 }
 
 /**
@@ -746,10 +764,9 @@ async function datasetsAction(deps) {
     items,
     total: items.length,
     hints: items.length === 0
-      // 措辞必须与实现一致：数据集注册表当前是空壳（P8 才实现），
-      // 产物虽然按 dataset 目录组织，但**不会**自动登记到注册表。
-      // 之前这里写"运行 diagnose/plot 会自动登记"，与事实不符（端到端验证发现）。
-      ? ['数据集注册表尚未实现（P8）；产物已按 dataset 目录组织，可用 list 按 dataset 过滤查看。']
+      // 措辞必须与实现一致，且用户能懂：不出现里程碑代号/规格编号。
+      // 之前写"P8 才实现"，模型完全无从理解（用户实测 P1-c）。
+      ? ['当前版本还没有数据集注册表；产物按数据集目录存放，可用 {action:"list"} 查看。']
       : [],
   }
 }

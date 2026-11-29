@@ -115,7 +115,7 @@ test('TC-03-03 normalizeParams 剔除控制字段与 dataset', () => {
   assert.ok(!('dataset' in normalized))
 })
 
-test('TC-03-04 plot 类只剔除 title/xlabel/ylabel；legend 必须进 key（会改像素）', () => {
+test('TC-03-04 plot 类不剔除任何视觉参数：title/xlabel/ylabel/legend 全进 key', () => {
   const normalized = normalizeParams(
     {
       kind: 'timeseries',
@@ -137,6 +137,9 @@ test('TC-03-04 plot 类只剔除 title/xlabel/ylabel；legend 必须进 key（�
     layout: 'overlay',
     legend: false,
     separate: true,
+    title: '径流过程',
+    xlabel: '时间',
+    ylabel: '流量',
   })
 })
 
@@ -163,13 +166,29 @@ test('TC-03-04c legend / series[].label / series[].style / basinId 都会换 key
   const basinB = computeContentKey({ ...base, params: { ...base.params, series: [{ basinId: '002' }] } })
   assert.notEqual(basinA, basinB, '换流域（默认图例名）必须换 key')
 
-  // title 仍不进 key（有意为之的取舍）——剔除发生在 normalizeParams。
-  assert.deepEqual(normalizeParams({ title: 'A', kind: 'timeseries' }, 'timeseries'), { kind: 'timeseries' })
-  assert.equal(
+  // title 也改像素：只换标题必须换 key（P0-c，旧实现把它当纯表现字段剔除，
+  // 结果新标题被静默吞掉）。
+  assert.deepEqual(
+    normalizeParams({ title: 'A', kind: 'timeseries' }, 'timeseries'),
+    { kind: 'timeseries', title: 'A' },
+  )
+  assert.notEqual(
     computeContentKey({ ...base, params: normalizeParams({ title: 'A', kind: 'timeseries' }, 'timeseries') }),
     computeContentKey({ ...base, params: normalizeParams({ title: 'B', kind: 'timeseries' }, 'timeseries') }),
-    'title 仍是纯表现字段',
+    '只改 title 必须换 key',
   )
+})
+
+test('TC-03-04d 只改 title / xlabel / ylabel 都会换 key（不存在纯表现字段）', () => {
+  const base = keyInput()
+  const baseline = computeContentKey(base)
+  for (const field of ['title', 'xlabel', 'ylabel']) {
+    const changed = computeContentKey({
+      ...base,
+      params: { ...base.params, [field]: '改过的值' },
+    })
+    assert.notEqual(changed, baseline, `只改 ${field} 必须换 key`)
+  }
 })
 
 test('TC-03-04b 非 plot 类只剔除控制字段（表现性字段表按类生效）', () => {

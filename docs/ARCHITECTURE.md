@@ -162,7 +162,7 @@ contentKey = sha256( toolName + toolVersion + normalizedParams
                    + sorted(inputFingerprints) + envFingerprint )
 ```
 
-- `normalizedParams` 剔除不影响结果的字段；`inputFingerprints` 默认 `size + mtime`，`hashStrategy: 'sha256'` 时改用内容哈希；`envFingerprint` 由 hydroutils 版本 + 插件版本 + Python 版本组成，依赖升级会让旧产物自动失效。
+- `normalizedParams` 剔除不影响结果的字段；`inputFingerprints` 默认 `size + sha256`（内容哈希），显式 `hashStrategy: 'mtime-size'` 时改用 `size + mtime`（超大文件的省时选项）；`envFingerprint` 由 hydroutils 版本 + 插件版本 + Python 版本组成，依赖升级会让旧产物自动失效。
 - 复用流程：算 key → 目标目录存在且 `meta.json` 的 `contentKey` 一致且文件校验通过则命中返回 → 否则写入 `cacheRoot/tmp/<uuid>/`、校验、原子 rename 到目标目录、写 `meta.json`。先写临时目录再 rename，杜绝半成品被后续复用。
 - `reuse: true`（默认）命中即返回，`force: true` 忽略已有产物重建。
 - 产物类注册表决定镜像与保留策略：`plot` 镜像、30 天；`diagnose` 不镜像、90 天；`convert` 不镜像、7 天。`ttlDays: null` 表示永不自动删除，留给率定结果、模型权重这类"丢了就是丢用户工作"的产物。

@@ -145,7 +145,8 @@ describe('normalizeConfig 默认值与形状', () => {
     assert.equal(config.pipIndexUrl, null)
     assert.equal(config.installTimeoutMs, 900_000)
     assert.equal(config.maxInlineSamples, 4096)
-    assert.equal(config.hashStrategy, 'mtime-size')
+    // D2（specs/02 修订）：默认改为内容哈希 sha256；mtime-size 只作为显式选项。
+    assert.equal(config.hashStrategy, 'sha256')
     assert.equal(config.mirrorDir, null)
     assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 7 })
     assert.deepEqual(config.enabledPackages, ['hydroutils'])
@@ -377,6 +378,34 @@ describe('normalizeConfig autoProvision / slimEnvironment（specs/02 §2 新字�
     const source = fs.readFileSync(join(ROOT, 'src/config.js'), 'utf8')
     assert.match(source, /autoProvision:\s*z\.boolean\(\)\.default\(true\)/)
     assert.match(source, /slimEnvironment:\s*z\.boolean\(\)\.default\(true\)/)
+  })
+})
+
+describe('D2 / D4：hashStrategy 默认与 maxInspectColumns（specs/02 TC-02-18/19/20）', () => {
+  test("TC-02-18 默认 hashStrategy 是 'sha256'（内容哈希，正确性优先）", () => {
+    const config = normalizeConfig({}, ENV_NO_DSH_HOME)
+    assert.equal(config.hashStrategy, 'sha256', '默认必须走内容哈希：mtime-size 会把“内容变了但大小/mtime 没变”误判为同一输入')
+    assert.ok(HASH_STRATEGIES.includes(config.hashStrategy))
+    assert.equal(config.maxInspectColumns, 500, 'maxInspectColumns 默认 500')
+  })
+
+  test("TC-02-19 显式 'mtime-size' 仍然可用（超大文件的显式选项）", () => {
+    const config = normalizeConfig({ hashStrategy: 'mtime-size' }, ENV_NO_DSH_HOME)
+    assert.equal(config.hashStrategy, 'mtime-size')
+  })
+
+  test('TC-02-20 maxInspectColumns 只接受正整数，非法值回退 500', () => {
+    for (const raw of [0, -1, 'abc', Number.NaN, Number.POSITIVE_INFINITY]) {
+      const config = normalizeConfig({ maxInspectColumns: raw }, ENV_NO_DSH_HOME)
+      assert.equal(config.maxInspectColumns, 500, `maxInspectColumns=${String(raw)} 必须回退 500`)
+    }
+    assert.equal(normalizeConfig({ maxInspectColumns: 12 }, ENV_NO_DSH_HOME).maxInspectColumns, 12)
+  })
+
+  test('TC-02-20b 配置 schema 默认值同步（config.js 源码）', () => {
+    const source = fs.readFileSync(join(ROOT, 'src/config.js'), 'utf8')
+    assert.match(source, /hashStrategy:\s*z\.string\(\)\.default\('sha256'\)/, 'schema 默认必须改为 sha256')
+    assert.match(source, /maxInspectColumns:\s*z\.natural\(\)\.default\(500\)/, 'schema 必须声明 maxInspectColumns')
   })
 })
 

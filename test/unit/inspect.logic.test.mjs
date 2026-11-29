@@ -18,6 +18,7 @@ import assert from 'node:assert/strict'
 import {
   INSPECT_DESCRIPTION,
   SUPPORTED_FORMATS,
+  ANOMALY_CODES,
   handleInspect,
 } from '../../src/packages/hydroutils/tools/inspect.logic.js'
 import { HydroToolError } from '../../src/bridge/errors.js'
@@ -147,9 +148,13 @@ test('TC-06-01 正常调用：结果严格是 spec §2.2 的六个键，参数�
 
   assert.equal(calls.status, 1, '必须先做一次环境就绪检查')
   assert.equal(calls.invoke.length, 1, '参数合法时应恰好调用一次 Python')
+  // D4：columnsTotal / columnsTruncated 是本轮新增字段（specs/06 §2.2）。
   assert.deepEqual(Object.keys(result).sort(), [
-    'anomalies', 'columns', 'interval', 'rows', 'timeRange', 'warnings',
+    'anomalies', 'columns', 'columnsTotal', 'columnsTruncated',
+    'interval', 'rows', 'timeRange', 'warnings',
   ])
+  assert.equal(result.columnsTotal, 2, '未截断时 columnsTotal 等于 columns.length')
+  assert.equal(result.columnsTruncated, false)
   assert.equal(result.rows, 4)
   assert.equal(result.interval, '1d')
   assert.deepEqual(result.timeRange, { start: '2020-01-01', end: '2020-01-04' })
@@ -170,6 +175,7 @@ test('TC-06-01 正常调用：结果严格是 spec §2.2 的六个键，参数�
   assert.equal(sent.params.workspaceRoot, '/ws')
   assert.equal(sent.params.allowDataOutsideWorkspace, false)
   assert.equal(sent.params.maxInputBytes, 268435456)
+  assert.equal(sent.params.maxColumns, 500, 'D4：列数上限必须随请求下发（默认 500）')
 })
 
 test('TC-06-01b 默认 format 为 auto，且未给的可选参数不出现在请求体里', async () => {
@@ -513,6 +519,64 @@ test('TC-06-10c invoke 契约被破坏（ok:false 未抛错）：INTERNAL', asyn
  * TC-06-11 结果整形健壮性
  * ------------------------------------------------------------------ */
 
+test('TC-06-32 列数截断：columnsTotal/columnsTruncated 透传，maxColumns 来自配置（D4）', async () => {
+  const data = clone(PY_DATA)
+  data.columnsTotal = 100_000
+  data.columnsTruncated = true
+  const { deps } = makeDeps({
+    invokePython: async () => ({ ok: true, data, artifacts: [], warnings: [] }),
+    config: { maxInlineSamples: 4096, maxInspectColumns: 12, allowDataOutsideWorkspace: false, maxInputBytes: 268435456 },
+  })
+  const result = await handleInspect(validArgs(), deps)
+  assert.equal(result.columnsTruncated, true)
+  assert.equal(result.columnsTotal, 100_000, '必须回显真实列数，不能只说被截断')
+})
+
+test('TC-06-33 无有限值的数值列不得编造 min:0/max:0（D3）', async () => {
+  // 只有表头的 CSV / 整列缺测：Python 给 null（或缺键），JS 侧 Number(null)===0
+  // 曾把它变成"零流量站点"，这是用户实测的 P1。
+  const data = clone(PY_DATA)
+  data.rows = 0
+  data.timeRange = null
+  data.interval = null
+  data.columns = [
+    { name: 'date', type: 'time', missingPct: 0 },
+    { name: 'flow', type: 'number', missingPct: 0, min: null, max: null },
+  ]
+  const { deps } = makeDeps({
+    invokePython: async () => ({ ok: true, data, artifacts: [], warnings: [] }),
+  })
+  const result = await handleInspect(validArgs(), deps)
+  const flow = result.columns.find((column) => column.name === 'flow')
+  assert.equal(flow.min, null, '没有有限值时 min 必须是 null（绝不能是 0）')
+  assert.equal(flow.max, null, '没有有限值时 max 必须是 null（绝不能是 0）')
+})
+
+test('TC-06-36b 无扩展名路径的拒收提示要提到“目录”这种可能（W10）', async () => {
+  const { deps } = makeDeps()
+  // 目录名常常没有扩展名：JS 侧无法 stat（纯逻辑层零 I/O），但错误文案必须提示
+  // "path 可能指向目录"，否则用户只会看到"（无扩展名）不受支持"。
+  const error = await expectHydroError(
+    () => handleInspect({ input: { path: 'data/some-directory' } }, deps),
+    'INVALID_INPUT',
+  )
+  assert.match(error.message, /目录/)
+})
+
+test('TC-06-38 inline 4096 / 4097 边界（JS 侧闸门，不依赖 Python）', async () => {
+  const { deps, calls } = makeDeps()
+  const ok = await handleInspect({ input: { inline: Array.from({ length: 4096 }, (_, index) => index) } }, deps)
+  assert.equal(typeof ok.rows, 'number', '4096 恰好在上限内，应进入 Python')
+  assert.equal(calls.invoke.length, 1)
+
+  const tooLong = await expectHydroError(
+    () => handleInspect({ input: { inline: Array.from({ length: 4097 }, (_, index) => index) } }, deps),
+    'INVALID_INPUT',
+  )
+  assert.match(tooLong.message, /4096/)
+  assert.equal(calls.invoke.length, 1, '4097 必须在 JS 侧被拦住，不得交给 Python')
+})
+
 test('TC-06-11 脏返回：计数/百分比夹取、min/max 非有限→null、未知 anomaly 保留并提示', async () => {
   const { deps } = makeDeps({
     invokePython: async () => ({
@@ -548,8 +612,8 @@ test('TC-06-11 脏返回：计数/百分比夹取、min/max 非有限→null、�
   assert.equal(result.columns[0].min, 1)
   assert.equal(result.columns[0].max, -1)
   assert.equal(result.columns[1].missingPct, 0, '负数必须夹到 0')
-  assert.equal(result.columns[1].min, null, 'NaN 必须降级为 null')
-  assert.equal(result.columns[1].max, null, 'Infinity 必须降级为 null')
+  assert.ok(!('min' in result.columns[1]), '非数值列不下发 min（null 也不给）')
+  assert.ok(!('max' in result.columns[1]), '非数值列不下发 max（Infinity 也不给）')
   assert.equal(result.columns[1].name, '', '空列名保留原文（由 Python 侧保证非空）')
   assert.equal(result.columns[1].type, 'string', '未知 type 降级为 string')
 
@@ -653,4 +717,25 @@ test('TC-06-14 description：说明只读边界、必需参数、列选择与 en
     assert.ok(INSPECT_DESCRIPTION.includes(keyword), `description 缺输出字段 ${keyword}`)
   }
   assert.match(INSPECT_DESCRIPTION, /ensure/)
+})
+
+test('TC-06-14c description 与 anomaly 词表同步（D4 / W2 / W5）', () => {
+  assert.ok(INSPECT_DESCRIPTION.includes('maxInspectColumns'), 'description 必须提到列数上限')
+  assert.ok(INSPECT_DESCRIPTION.includes('columnsTruncated'), 'description 必须提到 columnsTruncated')
+  const codes = new Set(ANOMALY_CODES)
+  for (const code of ['UNPARSEABLE_TIME_COLUMN', 'SUSPECT_SENTINEL', 'ALL_MISSING_COLUMN']) {
+    assert.ok(codes.has(code), `anomaly 词表缺少 ${code}`)
+  }
+  // 顺序是契约（时间轴类 → 列类 → 行/列一致性）
+  const order = [...ANOMALY_CODES]
+  assert.ok(order.indexOf('UNPARSEABLE_TIME_COLUMN') < order.indexOf('CONSTANT_COLUMN'))
+  assert.ok(order.indexOf('SUSPECT_SENTINEL') > order.indexOf('UNPARSEABLE_CELLS'))
+})
+
+test('TC-06-14b description 给出可照抄的 DataSpec 示例（inline 与 path）', () => {
+  assert.match(INSPECT_DESCRIPTION, /"inline"/, '必须给 inline 写法')
+  assert.match(INSPECT_DESCRIPTION, /"path"/, '必须给 path 写法')
+  assert.match(INSPECT_DESCRIPTION, /"column"/, '文件示例应带 column')
+  assert.match(INSPECT_DESCRIPTION, /"unit"/, '内联示例应带 unit')
+  assert.match(INSPECT_DESCRIPTION, /basinId/, '内联示例应带 basinId')
 })

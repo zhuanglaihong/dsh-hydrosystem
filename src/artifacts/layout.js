@@ -383,7 +383,7 @@ function requireText(value, field) {
  */
 function invalidInput(message, details = {}) {
   return new HydroToolError(ERROR_CODES.INVALID_INPUT, message, {
-    details: { ...details, hint: typeof details.hint === 'string' ? details.hint : '按 specs/03 §2 的契约修正后重试。' },
+    details: { ...details, hint: typeof details.hint === 'string' ? details.hint : '按参数说明修正后重试。' },
   })
 }
 

@@ -250,6 +250,45 @@ test('TC-03-20d keepPerKey 同 key 只留最新 N 份（reason=keepPerKey）', a
   assert.equal(await io.fs.exists(newest), true)
 })
 
+test('TC-03-20i 同一 contentKey 跨 5 个 dataset：keepPerKey 一件都不删（D5）', async () => {
+  const io = createMemoryIo()
+  // 用户实测事故：同一套参数/输入在不同项目（dataset）下各有一份产物，
+  // 旧实现只按 contentKey 分组，把 5 个项目里的 3 份当"冗余副本"删掉了。
+  const contentKey = `sha256:${'c'.repeat(64)}`
+  const dirs = []
+  for (let index = 0; index < 5; index += 1) {
+    dirs.push(await seed(io, {
+      key8: `c${index}${index}${index}${index}${index}${index}${index}`.slice(0, 8),
+      contentKey,
+      dirContentKey: `sha256:${String(index).repeat(64)}`,
+      dataset: `project-${index + 1}`,
+      createdAt: `2026-05-2${index + 1}T00:00:00.000Z`,
+    }))
+  }
+
+  const result = await pruneArtifacts({ config: CONFIG, io })
+  assert.deepEqual(result.deleted, [], '不同 dataset 的同 key 产物属于不同项目，绝不能当冗余副本删除')
+  for (const dir of dirs) assert.equal(await io.fs.exists(dir), true)
+})
+
+test('TC-03-20i2 同一 dataset 不同 basin 的同 key 产物同样不互删（D5）', async () => {
+  const io = createMemoryIo()
+  const contentKey = `sha256:${'e'.repeat(64)}`
+  const left = await seed(io, {
+    key8: 'aa111111', contentKey, dirContentKey: `sha256:${'1'.repeat(64)}`, basin: '001',
+    createdAt: '2026-05-25T00:00:00.000Z',
+  })
+  const right = await seed(io, {
+    key8: 'bb222222', contentKey, dirContentKey: `sha256:${'2'.repeat(64)}`, basin: '002',
+    createdAt: '2026-05-26T00:00:00.000Z',
+  })
+
+  const result = await pruneArtifacts({ config: CONFIG, io })
+  assert.deepEqual(result.deleted, [])
+  assert.equal(await io.fs.exists(left), true)
+  assert.equal(await io.fs.exists(right), true)
+})
+
 test('TC-03-20e dryRun 只列清单，不动任何文件', async () => {
   const io = createMemoryIo()
   const expired = await seed(io, { createdAt: '2025-01-01T00:00:00.000Z' })

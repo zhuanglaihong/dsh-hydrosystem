@@ -447,16 +447,64 @@ test("TC-08-18 force:true 跳过 find、仍调用 Python，并把 force 传给 c
   assert.equal(calls.commit[0].force, true)
 })
 
-test('TC-08-19 只改 title 不影响复用键（find 的 params 不含表现字段）', async () => {
+test('TC-08-19 只改 title 也会换 key（标题类字段必须进 params，否则新标题被静默吞掉）', async () => {
   const { deps, calls } = makeDeps()
   await handlePlot({ kind: 'timeseries', series: [series()], title: '标题 A' }, deps)
   await handlePlot({ kind: 'timeseries', series: [series()], title: '标题 B' }, deps)
 
   assert.equal(calls.find.length, 2)
-  assert.deepEqual(calls.find[0].params, calls.find[1].params)
-  assert.ok(!('title' in calls.find[0].params))
+  assert.notDeepEqual(calls.find[0].params, calls.find[1].params, '只改标题就必须是不同的 key')
+  assert.equal(calls.find[0].params.title, '标题 A')
+  assert.equal(calls.find[1].params.title, '标题 B')
+  assert.equal(calls.commit[0].params.title, '标题 A')
+  assert.equal(calls.commit[1].params.title, '标题 B')
+  // 标题也仍要下发给 Python（否则图画出来还是没有标题）
   assert.equal(calls.invoke[0].params.title, '标题 A')
   assert.equal(calls.invoke[1].params.title, '标题 B')
+})
+
+test('TC-08-41 未给 basinId → basinIds 为 []、槽位用 _multi，禁止虚构 s1/s2', async () => {
+  const { deps, calls } = makeDeps()
+  const bare = () => series({ basinId: undefined })
+
+  const merged = await handlePlot({ kind: 'timeseries', series: [bare(), bare()] }, deps)
+  assert.deepEqual(merged.images[0].basinIds, [], '未给 basinId 时 basinIds 必须是空数组')
+  assert.deepEqual(calls.commit[0].basins, [], '产物槽位靠 basins=[] 落到 _multi')
+  assert.deepEqual(calls.find[0].basins, [])
+
+  const separated = await handlePlot(
+    { kind: 'timeseries', separate: true, series: [bare(), bare()] },
+    deps,
+  )
+  assert.equal(separated.images.length, 2, 'separate:true 仍按条拆图')
+  assert.ok(separated.images.every((image) => image.basinIds.length === 0))
+  assert.ok(calls.commit.slice(1).every((call) => Array.isArray(call.basins) && call.basins.length === 0))
+
+  const rendered = JSON.stringify({ merged, separated, basins: calls.commit.map((call) => call.basins) })
+  assert.equal(/["']s1["']|["']s2["']/.test(rendered), false, `不得出现虚构的 s1/s2：${rendered}`)
+})
+
+test('TC-08-42 datasetInput 回显用户原值（dataset 被哈希后仍认得出项目，W8）', async () => {
+  const { deps } = makeDeps()
+  const result = await handlePlot(
+    { kind: 'timeseries', series: [series({ basinId: '001' })], dataset: 'Demo Selfmade' },
+    deps,
+  )
+  assert.equal(result.datasetInput, 'Demo Selfmade', '必须回显调用方传的原值')
+
+  const noDataset = await handlePlot({ kind: 'timeseries', series: [series({ basinId: '001' })] }, deps)
+  assert.equal(Object.hasOwn(noDataset, 'datasetInput'), false, '未传 dataset 时不应出现该键')
+})
+
+test('TC-08-43 提交失败给自救路径：force:true 重建或 prune 清理损坏槽位（D6/W6）', async () => {
+  const { deps } = makeDeps()
+  deps.artifacts.commit = async () => {
+    throw new Error('目标槽位 meta 不可读')
+  }
+  const error = await expectError({ kind: 'timeseries', series: [series()] }, deps, 'INTERNAL')
+  const hint = String(error.details?.hint ?? '')
+  assert.match(hint, /force/, 'hint 必须提到 force:true 重建')
+  assert.match(hint, /prune/, 'hint 必须提到 prune 清理损坏槽位')
 })
 
 /* ------------------------------------------------------------------ *
@@ -509,6 +557,14 @@ test('TC-08-22 description 说清 8 种 kind、NaN 行为、中文回退、map �
   assert.match(PLOT_DESCRIPTION, /cartopy/)
   assert.match(PLOT_DESCRIPTION, /复用/)
   assert.match(PLOT_DESCRIPTION, /只出图/)
+})
+
+test('TC-08-22b description 给出可照抄的 DataSpec 示例（inline 与 path）', () => {
+  assert.match(PLOT_DESCRIPTION, /"inline"/, '必须给 inline 写法')
+  assert.match(PLOT_DESCRIPTION, /"path"/, '必须给 path 写法')
+  assert.match(PLOT_DESCRIPTION, /"column"/, '文件示例应带 column')
+  assert.match(PLOT_DESCRIPTION, /"unit"/, '内联示例应带 unit')
+  assert.match(PLOT_DESCRIPTION, /basinId/, '内联示例应带 basinId')
 })
 
 test('TC-08-23 Python 返回 0 个产物 → images 为空数组 + warning，不抛错', async () => {

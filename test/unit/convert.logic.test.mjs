@@ -443,7 +443,9 @@ test('TC-09-11 结果整形：converted 字段齐全、factor/单位回显、小
   const { deps } = makeDeps()
   const result = await handleConvert(validArgs({ dataset: 'demo' }), deps)
 
-  assert.deepEqual(Object.keys(result).sort(), ['converted', 'factor', 'sourceUnit', 'targetUnit', 'warnings'])
+  // W8：调用方给了 dataset 时额外回显原值 datasetInput。
+  assert.deepEqual(Object.keys(result).sort(), ['converted', 'datasetInput', 'factor', 'sourceUnit', 'targetUnit', 'warnings'])
+  assert.equal(result.datasetInput, 'demo')
   assert.equal(result.sourceUnit, 'm^3/s')
   assert.equal(result.targetUnit, 'mm/d')
   assert.equal(result.factor, 0.0864)
@@ -674,7 +676,10 @@ test('TC-09-14c 产物层 newStaging 抛错：INTERNAL（不静默丢弃产物�
  * TC-09-15 复用 / force / 未接线
  * ------------------------------------------------------------------ */
 
-test('TC-09-15 reuse 命中：不新建 staging、不重复 commit，artifactId 复用命中的 meta', async () => {
+test('TC-09-15 reuse 命中：重算并覆盖同一槽位，path 必须与新统计一致（D2）', async () => {
+  // 用户实测 P0：命中旧产物时 inline 是新值（777.6 起），path 指向的 CSV 还是旧值
+  // （86.4 起）——同一响应自相矛盾。裁决：命中时重算并**覆盖同一槽位**，
+  // 绝不允许"本次重算值 + 旧 path"混用。
   const { deps, calls } = makeDeps({
     artifacts: defaultArtifacts({
       find: async () => ({
@@ -689,11 +694,18 @@ test('TC-09-15 reuse 命中：不新建 staging、不重复 commit，artifactId 
   })
   const result = await handleConvert(validArgs(), deps)
 
-  assert.deepEqual(calls.order, ['find', 'invoke', 'mirror'])
-  assert.equal(result.converted[0].artifactId, 'demo/001/convert/series-deadbeef')
-  assert.equal(result.converted[0].path, '/artifacts/demo/001/convert/series-deadbeef/series.csv')
-  assert.equal(Object.hasOwn(calls.invoke[0].params, 'outputDir'), false, '命中时不再写 staging')
-  assert.ok(result.warnings.some((line) => /复用/.test(line)))
+  assert.deepEqual(calls.order, ['find', 'newStaging', 'invoke', 'commit', 'mirror'])
+  assert.equal(typeof calls.invoke[0].params.outputDir, 'string', '命中也要 staging 并重写产物')
+  const commitCall = calls.artifacts.find((call) => call.name === 'commit')
+  assert.ok(commitCall !== undefined, '命中路径也必须 commit（覆盖同一槽位）')
+  assert.equal(commitCall.args[0].force, true, '覆盖同一槽位必须带 force')
+  assert.equal(result.converted[0].artifactId, '_adhoc/001/convert/series-abc12345')
+  assert.equal(result.converted[0].path, '/artifacts/demo/001/convert/series-abc12345/series.csv')
+  assert.deepEqual(result.converted[0].inline, [0.86, 1.73, 2.59, 3.46])
+  const warning = result.warnings.find((line) => /输入指纹相同/.test(line))
+  assert.ok(warning !== undefined, `命中 warning 必须点明“输入指纹相同”：${JSON.stringify(result.warnings)}`)
+  assert.match(warning, /覆盖/, 'warning 必须说明已覆盖同一槽位')
+  assert.ok(!result.warnings.some((line) => /未重新落盘/.test(line)), '不得再说“未重新落盘”（本次确实重写了）')
 })
 
 test('TC-09-15b force:true：跳过 find，重新 staging+commit', async () => {
@@ -733,6 +745,46 @@ test('TC-09-15d 产物层未接线 + 数据超过 maxInlineSamples：INTERNAL（
   })
   const error = await expectHydroError(() => handleConvert(validArgs(), deps), 'INTERNAL')
   assert.match(String(error.details.hint), /产物/)
+})
+
+test('TC-09-15e 逐时步面积的语义重叠 warning 只出一条（W9）', async () => {
+  const data = clone(PY_DATA)
+  data.converted[0].factor = null
+  data.factor = null
+  const pyWarnings = ['面积为逐时步变化，无法给出单一 factor（换算本身逐行正确）。']
+  const { deps } = makeDeps({
+    invokePython: async () => ({ ok: true, data, artifacts: clone(PY_ARTIFACTS), warnings: pyWarnings }),
+  })
+  const result = await handleConvert(validArgs(), deps)
+  assert.equal(result.factor, null)
+  const factorWarnings = result.warnings.filter((line) => /factor/.test(line))
+  assert.equal(factorWarnings.length, 1, `同类 warning 必须合并成一条：${JSON.stringify(result.warnings)}`)
+  assert.match(factorWarnings[0], /逐时步变化/)
+})
+
+test('TC-09-16e inline 4096 / 4097 边界（JS 侧闸门，W11）', async () => {
+  const { deps, calls } = makeDeps()
+  const values = Array.from({ length: 4096 }, (_, index) => index + 1)
+  await handleConvert({ input: { inline: [...values], unit: 'mm/d' }, targetUnit: 'mm/h' }, deps)
+  assert.equal(calls.invoke.length, 1, '4096 恰好在上限内')
+
+  const tooLong = Array.from({ length: 4097 }, (_, index) => index + 1)
+  const error = await expectHydroError(
+    () => handleConvert({ input: { inline: tooLong, unit: 'mm/d' }, targetUnit: 'mm/h' }, deps),
+    'INVALID_INPUT',
+  )
+  assert.match(error.message, /4096/)
+  assert.equal(calls.invoke.length, 1, '4097 必须在 JS 侧被拦住')
+})
+
+test('TC-09-16d datasetInput 回显原值；未传 dataset 时没有该键（W8）', async () => {
+  const withDataset = makeDeps()
+  const result = await handleConvert(validArgs({ dataset: 'Demo Selfmade' }), withDataset.deps)
+  assert.equal(result.datasetInput, 'Demo Selfmade')
+
+  const without = makeDeps()
+  const plain = await handleConvert(validArgs(), without.deps)
+  assert.equal(Object.hasOwn(plain, 'datasetInput'), false)
 })
 
 /* ------------------------------------------------------------------ *
@@ -780,6 +832,14 @@ test('TC-09-16b description：说明只改量纲、必需参数、面积与别�
   assert.match(CONVERT_DESCRIPTION, /mm\/d/)
   assert.match(CONVERT_DESCRIPTION, /m\^3\/s/)
   assert.match(CONVERT_DESCRIPTION, /ensure/)
+})
+
+test('TC-09-16c description 给出可照抄的 DataSpec 示例（inline 与 path）', () => {
+  assert.match(CONVERT_DESCRIPTION, /"inline"/, '必须给 inline 写法')
+  assert.match(CONVERT_DESCRIPTION, /"path"/, '必须给 path 写法')
+  assert.match(CONVERT_DESCRIPTION, /"column"/, '文件示例应带 column')
+  assert.match(CONVERT_DESCRIPTION, /"unit"/, '内联示例应带 unit')
+  assert.match(CONVERT_DESCRIPTION, /basinId/, '内联示例应带 basinId')
 })
 
 test('TC-09-14b3 force/reuse:false 时没有 find 的 location：commit 返回的 dir 必须能拼出 path', async () => {

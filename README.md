@@ -80,7 +80,8 @@ $DSH_HOME/data/hydrosystem/artifacts/
 | `hydroutilsVersion` | `'0.2.0'` | 锁定的上游 hydroutils 版本 |
 | `installTimeoutMs` | `900000` | 单次 `ensure` 超时（15 分钟） |
 | `maxInlineSamples` | `4096` | 允许内联数组的最大样本数，超出需改用文件路径 |
-| `hashStrategy` | `'mtime-size'` | 输入指纹策略；`'sha256'` 更严格但更慢 |
+| `maxInspectColumns` | `500` | `hydro_inspect` 返回的最大列数；超出时截断并用 `columnsTruncated`/`columnsTotal` 声明 |
+| `hashStrategy` | `'sha256'` | 输入指纹策略；默认内容哈希（正确性优先），超大文件可显式改 `'mtime-size'` |
 | `mirror.plots` | `true` | 是否把图类产物镜像到工作区 |
 | `mirrorDir` | `<workspace>/.dsh-hydrosystem` | 镜像根目录；空表示默认位置 |
 | `retention.plot` | `30` | 图类产物保留天数；`null` 表示永不自动删除 |

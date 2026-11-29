@@ -114,6 +114,11 @@ export const PLOT_DESCRIPTION = [
   '- fdc：流量历时曲线；',
   '- map：经纬度散点地图（需要 cartopy；缺失时该 kind 不在可用列表，会提示如何恢复）。',
   '',
+  '输入怎么填：series 是 DataSpec 数组，每一项都是下面这样的对象（不是数字数组）：',
+  '  内联：{ "inline": [1,2,3], "unit": "mm/d", "basinId": "demo" }',
+  '  文件：{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }',
+  '例：{ "kind": "timeseries", "series": [{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }] }',
+  '',
   '布局：layout=auto 时 ≤4 条同单位序列叠加（overlay），超过 4 条或量级差 >10 倍改为分面（facet）；'
     + 'separate:true 则每个流域单独出一张图。同图单位不一致会直接拒绝（先 hydro_convert 换成同一单位）。',
   '',
@@ -342,6 +347,9 @@ export async function handlePlot(args, deps) {
       format,
       timeRange,
       legend,
+      title,
+      xlabel,
+      ylabel,
       series: groupSeries,
     })
 
@@ -431,24 +439,30 @@ export async function handlePlot(args, deps) {
       continue
     }
 
-    // 6c. 提交
-    const meta = await d.artifacts.commit({
-      stagingDir: staging.dir,
-      class: 'plot',
-      kind,
-      dataset: datasetForStorage,
-      basins: group.basins,
-      params: groupParams,
-      inputs: groupInputs,
-      payloads,
-      extra: {
-        layout: returnedLayout ?? requestedLayout,
-        width: toFiniteOrNull(firstImage?.width),
-        height: toFiniteOrNull(firstImage?.height),
-        ...(payloads.length > 1 ? { imageCount: payloads.length } : {}),
-      },
-      force: input.force === true,
-    })
+    // 6c. 提交。失败必须给自救路径（用户实测的 W6：只抛“提交失败”等于没说）。
+    /** @type {Record<string, any>} */
+    let meta
+    try {
+      meta = await d.artifacts.commit({
+        stagingDir: staging.dir,
+        class: 'plot',
+        kind,
+        dataset: datasetForStorage,
+        basins: group.basins,
+        params: groupParams,
+        inputs: groupInputs,
+        payloads,
+        extra: {
+          layout: returnedLayout ?? requestedLayout,
+          width: toFiniteOrNull(firstImage?.width),
+          height: toFiniteOrNull(firstImage?.height),
+          ...(payloads.length > 1 ? { imageCount: payloads.length } : {}),
+        },
+        force: input.force === true,
+      })
+    } catch (error) {
+      throw commitFailedError(error)
+    }
 
     // 6d. 镜像
     const mirrored = await d.artifacts.mirror(meta, workspaceRoot === null ? undefined : { workspaceRoot })
@@ -463,7 +477,8 @@ export async function handlePlot(args, deps) {
     if (shaped !== null) images.push(shaped)
   }
 
-  return {
+  /** @type {Record<string, any>} */
+  const result = {
     images,
     dataset: resolvedDataset,
     // 本次涉及的 dataset 列表。设计上**只会有一个**（dataset 在循环外解析一次）；
@@ -473,6 +488,35 @@ export async function handlePlot(args, deps) {
     layout: finalLayout,
     warnings: dedupeWarnings(warnings),
   }
+  // W8：dataset 会被规范化（中文/大写/超长 → ds-<hash8>），回显原值用户才认得出
+  // 自己的项目。
+  if (dataset !== undefined) result.datasetInput = dataset
+  return result
+}
+
+/**
+ * 产物提交失败 → `INTERNAL` + 可执行自救路径。
+ *
+ * 提交失败通常意味着目标目录里有半成品/损坏 meta，用户唯一的出路是
+ * `force:true` 重建或 `prune` 隔离；错误里必须写出来，否则用户只能反复重试。
+ *
+ * @param {unknown} error
+ * @returns {HydroToolError}
+ */
+function commitFailedError(error) {
+  const hint = '加 force:true 重建，或运行 hydro_workspace({action:"prune"}) 清理损坏的产物目录后重试。'
+  if (isHydroToolError(error)) {
+    const details = isPlainObject(error.details) ? { ...error.details } : {}
+    details.hint = typeof details.hint === 'string' && details.hint !== ''
+      ? `${details.hint} ${hint}`
+      : hint
+    return new HydroToolError(error.code, error.message, { cause: error, details })
+  }
+  return new HydroToolError(
+    ERROR_CODES.INTERNAL,
+    `提交产物失败：${summarizeError(error)}。`,
+    { cause: error, details: { hint } },
+  )
 }
 
 /* ------------------------------------------------------------------ *
@@ -643,6 +687,7 @@ function assertDataSpec(raw, side, maxInlineSamples) {
       throw new HydroToolError(
         ERROR_CODES.INVALID_INPUT,
         `${side}.path 的文件类型 ${extension === '' ? '（无扩展名）' : JSON.stringify(extension)} 不受支持；`
+          + '如果 path 指向的是目录，请给出目录里的具体数据文件；'
           + `只支持 ${[...SUPPORTED_EXTENSIONS].join(' / ')}。`,
         {
           details: {
@@ -1084,36 +1129,41 @@ function translateInvokeError(error) {
 /**
  * 按流域分组（specs/08 R7/R8）。
  *
- * - `separate:false` → 一组：所有序列同一 basin 时归属该流域，否则 `_multi`；
- * - `separate:true` → 每个 basin 一组（无 basinId 时按 `s1…sN`）。
+ * - `separate:false` → 一组：`basins` 是**实际给出的** basinId 去重列表
+ *   （一个都没给就是 `[]`，槽位由产物层落到 `_multi`）；
+ * - `separate:true` → 每个 basin 一组；**没给 basinId 时每条序列自成一组、`basins`
+ *   为 `[]`**，绝不虚构 `s1…sN` 这类占位流域名（用户实测 P1-a：凭空出现的
+ *   `"basinIds": ["s1","s2"]` 没人看得懂，也没处查）。
  *
  * @param {SeriesItem[]} items
  * @param {boolean} separate
  * @returns {Array<{items: SeriesItem[], flows: SeriesItem[], basins: string[]}>}
  */
 function groupByBasin(items, separate) {
-  /** @param {SeriesItem} item @param {number} index */
-  const basinOf = (item, index) => pickString(item.spec.basinId) ?? `s${index + 1}`
+  /** @param {SeriesItem} item @returns {string|undefined} */
+  const basinOf = (item) => pickString(item.spec.basinId)
 
   if (!separate) {
-    const keys = items.map(basinOf)
-    const unique = [...new Set(keys)]
-    const basins = unique.length === 1 ? [unique[0]] : unique
-    return [{ items, flows: items, basins }]
+    const keys = items.map(basinOf).filter((basin) => basin !== undefined)
+    return [{ items, flows: items, basins: [...new Set(keys)] }]
   }
 
-  /** @type {Map<string, SeriesItem[]>} */
-  const buckets = new Map()
-  items.forEach((item, index) => {
-    const key = basinOf(item, index)
-    const bucket = buckets.get(key)
-    if (bucket === undefined) buckets.set(key, [item])
-    else bucket.push(item)
-  })
-  return [...buckets.entries()].map(([basin, groupItems]) => ({
+  // 有 basinId 的按 id 合并；**没有 basinId 的每条自成一组**（separate 的语义
+  // 是"每条序列一张图"），但组内 basins 保持 `[]` —— 绝不用 s1/s2 之类占位名。
+  /** @type {Array<{basin: string|undefined, groupItems: SeriesItem[]}>} */
+  const buckets = []
+  for (const item of items) {
+    const basin = basinOf(item)
+    const existing = basin === undefined
+      ? undefined
+      : buckets.find((bucket) => bucket.basin === basin)
+    if (existing !== undefined) existing.groupItems.push(item)
+    else buckets.push({ basin, groupItems: [item] })
+  }
+  return buckets.map(({ basin, groupItems }) => ({
     items: groupItems,
     flows: groupItems,
-    basins: [basin],
+    basins: basin === undefined ? [] : [basin],
   }))
 }
 
@@ -1129,21 +1179,26 @@ function groupFlows(group) {
 /**
  * content-key 用的参数快照。
  *
- * `title`/`xlabel`/`ylabel` 仍是纯表现字段（换标题不重画，specs/03 §2.3）；
- * 但下面这些**会改像素**，必须计入 key（specs/03 §2.3 / 边界条款 B13）：
+ * **所有会改像素的字段都计入 key**（specs/03 §2.3 / 边界条款 B11）：
+ *   - `title` / `xlabel` / `ylabel`：图面文字（只改标题也必须重画，用户实测 P0-c）；
  *   - `legend`：画不画图例；
  *   - `series[].label`：图例文字；
  *   - `series[].style`：线型（实线/虚线…）；
  *   - `series[].basinId`：决定默认图例名与流域归属。
  *
  * @param {{kind: string, layout: string, separate: boolean, dpi: number, format: string,
- *   timeRange?: [string, string], legend: boolean, series: Array<Record<string, any>>}} input
+ *   timeRange?: [string, string], legend: boolean, title?: string, xlabel?: string,
+ *   ylabel?: string, series: Array<Record<string, any>>}} input
  * @returns {Record<string, unknown>}
  */
-function buildStorageParams({ kind, layout, separate, dpi, format, timeRange, legend, series }) {
+function buildStorageParams({ kind, layout, separate, dpi, format, timeRange, legend, title, xlabel, ylabel, series }) {
   /** @type {Record<string, unknown>} */
   const params = { kind, layout, separate, dpi, format, legend }
   if (timeRange !== undefined) params.timeRange = timeRange
+  // 缺省（undefined）不写入：同一个请求两次调用必须得到同一个 key。
+  if (title !== undefined) params.title = title
+  if (xlabel !== undefined) params.xlabel = xlabel
+  if (ylabel !== undefined) params.ylabel = ylabel
   params.series = (Array.isArray(series) ? series : []).map((item) => {
     /** @type {Record<string, unknown>} */
     const descriptor = {}
@@ -1325,6 +1380,8 @@ function extensionOf(path) {
  * @returns {number|null}
  */
 function toFiniteOrNull(value) {
+  // Number(null) === 0：宽高缺省必须保持 null，不能变成 0（老产物没有尺寸记录）。
+  if (value === null || value === undefined) return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
 }
@@ -1373,7 +1430,7 @@ function dedupeWarnings(warnings) {
  */
 function invalidField(field, reason) {
   return new HydroToolError(ERROR_CODES.INVALID_INPUT, `${field} ${reason}`, {
-    details: { field, hint: '按 specs/08 §2.1 的参数表修正后重试。' },
+    details: { field, hint: '按参数说明修正后重试。' },
   })
 }
 

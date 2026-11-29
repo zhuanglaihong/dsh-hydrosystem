@@ -20,7 +20,9 @@
 
 ```js
 // src/config.normalize.js —— 纯函数，仅依赖 node:os / node:path，零第三方 import
-export const HASH_STRATEGIES = ['mtime-size', 'sha256']
+export const HASH_STRATEGIES = ['mtime-size', 'sha256']  // 枚举顺序无关；默认见常量
+export const DEFAULT_HASH_STRATEGY = 'sha256'             // 内容哈希（D2 裁决）
+export const DEFAULT_MAX_INSPECT_COLUMNS = 500
 export function resolveDshHome(env = process.env): string
 export function defaultRoots(env = process.env, owner = 'hydrosystem'): {dataRoot, stateRoot, cacheRoot}
 export function normalizeConfig(raw, env = process.env): ResolvedConfig
@@ -45,7 +47,8 @@ export * from './config.normalize.js'
 | hydroutilsVersion | string | `'0.2.0'` | 固定版本 |
 | installTimeoutMs | number | 900000 | ensure 超时 |
 | maxInlineSamples | number | 4096 | 内联数组上限 |
-| hashStrategy | `'mtime-size'\|'sha256'` | `'mtime-size'` | 输入指纹策略 |
+| maxInspectColumns | number | 500 | `hydro_inspect` 返回的最大列数（正整数）；超出时截断并给 `columnsTruncated`/`columnsTotal` |
+| hashStrategy | `'sha256'\|'mtime-size'` | `'sha256'` | 输入指纹策略。**默认内容哈希**：数据工具正确性优先于毫秒级开销；`'mtime-size'` 仅作为超大文件的显式选项（跳过读文件，但可能把"内容改了、大小与 mtime 没变"误判为同一输入） |
 | mirrorPlots | boolean | true | 图类镜像到工作区 |
 | mirrorDir | string\|null | null → `<ws>/.dsh-hydrosystem` | 镜像根 |
 | retention.plot/diagnose/convert | number | 30/90/7 | 天；0 = 永不删 |
@@ -60,8 +63,8 @@ export * from './config.normalize.js'
 | R2 | 路径字段：patch 给出非空值 → 采用；空串/空白/非字符串 → 回退到 `defaultRoots(env)` |
 | R3 | `$DSH_HOME`：去空白后非空则用，否则 `join(homedir(), '.dsh')`；**空白串按未设置处理**（避免解析成 cwd） |
 | R4 | `pythonPath` / `pipIndexUrl` / `mirrorDir`：空串→null |
-| R5 | `hashStrategy` 非法值 → **抛错**（配置错误应尽早暴露，不做静默回退） |
-| R6 | 数值字段：`Number(v)`；非有限数或负数 → 回退默认值 |
+| R5 | `hashStrategy` 非法值 → **抛错**（配置错误应尽早暴露，不做静默回退）。缺省取默认值 `'sha256'`（内容哈希） |
+| R6 | 数值字段：`Number(v)`；非有限数或负数 → 回退默认值。`maxInspectColumns` 要求**正整数**（0 / 负数 / 非数字都回退 500，避免"截断到 0 列"这种静默空结果） |
 | R7 | `enabledPackages`/`enabledTools`：**非数组**才回退默认；数组一律按过滤结果采用（元素去空白、丢弃非字符串）。**显式 `[]` 表示"一个也不要"**，不得回退默认 |
 | R8 | 归一过程**不触碰文件系统**（不 mkdir、不 stat），纯计算 |
 
@@ -100,6 +103,9 @@ export * from './config.normalize.js'
 | TC-02-15 | 回归：P1 缺陷 | 读 `cordis.patch.yml` | 不含 `!!js dshPath(` |
 | TC-02-16 | raw `{}` | `normalizeConfig` | `autoProvision===true`、`slimEnvironment===true` |
 | TC-02-17 | raw `{autoProvision:false, slimEnvironment:false}` | 同上 | 均为 false，且不被默认值覆盖 |
+| TC-02-18 | raw `{}` | `normalizeConfig` | `hashStrategy==='sha256'`（**默认内容哈希**）、`maxInspectColumns===500` |
+| TC-02-19 | raw `{hashStrategy:'mtime-size'}` | 同上 | 原样保留（显式选项仍然可用） |
+| TC-02-20 | raw `{maxInspectColumns:0}` / `{-1}` / `{'abc'}` | 同上 | 一律回退 500（正整数约束） |
 
 TC-02-14/15 属回归保护，可留在静态测试文件里。
 

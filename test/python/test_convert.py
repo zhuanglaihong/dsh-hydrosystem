@@ -719,5 +719,23 @@ class DepthFamilyTest(ConvertTestBase):
         self.assertIn('cm', error['message'])
 
 
+# ----------------------------------------------------------------------
+# TC-09-27：path 指向目录（W10）
+# ----------------------------------------------------------------------
+
+
+class PathKindTest(ConvertTestBase):
+    def test_tc_09_27_directory_path_is_rejected_explicitly(self):
+        directory = os.path.join(self.tmpdir, 'a-directory.csv')
+        os.makedirs(directory, exist_ok=True)
+        error = self.expect_error({
+            'input': {'path': directory, 'unit': 'm^3/s'},
+            'targetUnit': 'mm/d',
+            'area': 1000,
+        }, 'INVALID_INPUT')
+        self.assertIn('目录', error['message'])
+        self.assertNotIn('不受支持', error['message'])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

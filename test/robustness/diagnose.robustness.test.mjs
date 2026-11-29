@@ -293,25 +293,46 @@ test('TC-R01b CSV 数值列含未加引号的千分位逗号：字段数超表�
   assert.match(String(error.details.hint), /1,234|引号/, 'hint 要给出可执行的修法')
 })
 
-test('TC-R01c 占位符 NA/null：应报 DATA_PARSING_FAILED 并指出具体单元格', async (t) => {
+test('TC-R01c 占位符 NA/null 视为缺测：error 策略给出可执行建议，drop 策略成功', async (t) => {
   if (!PYTHON_OK) return t.skip('python3 不可用')
   const dir = await fixtureDir('R01c')
   const na = await writeFixture(dir, 'na.csv', 'q\n1\nNA\n3\n4\n')
   const nulls = await writeFixture(dir, 'null.csv', 'q\n1\nnull\n3\n4\n')
 
+  // P0-a：无法解析即缺测（与 hydro_inspect 口径统一）。error 策略下失败，但 message
+  // 必须是可执行的：说清有几个、示例是什么、两条出路（改空值 / drop）。
   const errorNa = expectEnvelopeError(await runDiagnose({
     observed: { path: na, column: 'q' },
     simulated: { inline: [1, 2, 3, 4] },
   }), 'DATA_PARSING_FAILED')
-  assert.match(errorNa.message, /'NA'/, 'message 必须点出非法值本身')
-  assert.equal(errorNa.details.value, 'NA')
-  assert.match(String(errorNa.details.hint), /清洗|列名/, '必须给出可执行的下一步')
+  assert.match(errorNa.message, /无法解析/, 'message 必须说明这是"无法解析"（缺测），不是格式灾难')
+  assert.match(errorNa.message, /NA/, 'message 必须点出示例值本身')
+  assert.match(errorNa.message, /空值/, '必须提示可以改成空值')
+  assert.match(errorNa.message, /drop/, '必须提示 missingPolicy:drop 这条出路')
+  assert.equal(errorNa.details.nUnparseable, 1)
+  assert.match(String(errorNa.details.hint), /空单元格|drop/, '必须给出可执行的下一步')
 
   const errorNull = expectEnvelopeError(await runDiagnose({
     observed: { path: nulls, column: 'q' },
     simulated: { inline: [1, 2, 3, 4] },
   }), 'DATA_PARSING_FAILED')
   assert.match(errorNull.message, /null/)
+
+  // drop 策略必须成功，并把 NA/null 计入 nMissing（旧实现这两种数据 drop 也救不了）。
+  const droppedNa = expectEnvelopeOk(await runDiagnose({
+    observed: { path: na, column: 'q' },
+    simulated: { inline: [1, 2, 3, 4] },
+    missingPolicy: 'drop',
+  }))
+  assert.equal(droppedNa.nMissing, 1, 'NA 必须计入 nMissing')
+  assert.equal(droppedNa.nValid, 3)
+
+  const droppedNull = expectEnvelopeOk(await runDiagnose({
+    observed: { path: nulls, column: 'q' },
+    simulated: { inline: [1, 2, 3, 4] },
+    missingPolicy: 'drop',
+  }))
+  assert.equal(droppedNull.nMissing, 1, 'null 必须计入 nMissing')
 })
 
 test('TC-R01d GBK 编码的 CSV（Excel 中文版默认）：应报解析失败且信息可指向编码', async (t) => {
@@ -510,18 +531,18 @@ test('TC-R03b 单文件内日期格式混杂 + timeRange：丢弃数必须披露
   assert.ok(warningsOf(result).length > 0, '必须披露被丢弃的行')
 })
 
-test('TC-R06a 两侧都无时间列且行数不同：截断到较短一侧并给出 warning', async (t) => {
+test('TC-R06a 两侧都无时间列且行数不同：INVALID_INPUT，绝不再静默截断', async (t) => {
   if (!PYTHON_OK) return t.skip('python3 不可用')
-  const result = await runDiagnose({
+  const error = expectEnvelopeError(await runDiagnose({
     observed: { inline: [1, 2, 3] },
     simulated: { inline: [1.1, 2.1] },
-  })
-  const data = expectEnvelopeOk(result)
-  assert.equal(data.nValid, 2, '按位置对齐应截断到较短一侧')
-  assert.equal(data.nDropped, 1, '截断掉的 1 行必须计入 nDropped')
-  const warnings = warningsOf(result)
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /样本数不同|截断/, 'warning 必须说明发生了截断')
+  }), 'INVALID_INPUT')
+
+  assert.match(error.message, /3/, 'message 必须给出观测侧长度')
+  assert.match(error.message, /2/, 'message 必须给出模拟侧长度')
+  assert.match(error.message, /timeColumn/, '必须提示补 timeColumn 按时间对齐')
+  assert.match(error.message, /等长/, '必须提示先把数据裁到等长')
+  assert.equal(error.retryable, false)
 })
 
 /* ================================================================== *
@@ -904,7 +925,7 @@ test('TC-R17a 路径穿越（../outside/*.csv）：INVALID_INPUT，不读工作�
   assert.match(String(error.details.hint), /allowDataOutsideWorkspace/)
 })
 
-test('TC-R18a 传入目录（名字以 .csv 结尾）：DATA_PARSING_FAILED，不是崩溃', async (t) => {
+test('TC-R18a 传入目录（名字以 .csv 结尾）：INVALID_INPUT 且明确说“指向的是目录”（W10）', async (t) => {
   if (!PYTHON_OK) return t.skip('python3 不可用')
   const dir = await fixtureDir('R18a')
   const asFile = join(dir, 'a_directory.csv')
@@ -914,8 +935,10 @@ test('TC-R18a 传入目录（名字以 .csv 结尾）：DATA_PARSING_FAILED，�
   const error = expectEnvelopeError(await runDiagnose({
     observed: { path: asFile, column: 'q' },
     simulated: { path: sim, column: 'q' },
-  }), 'DATA_PARSING_FAILED')
-  assert.match(error.message, /无法读取|Is a directory|目录/)
+  }), 'INVALID_INPUT')
+  // W10 裁决：目录当文件时必须是"指向的是目录"，而不是把目录当普通文件去读后
+  // 报 DATA_PARSING_FAILED（用户实测：旧行为让人以为是自己文件格式的问题）。
+  assert.match(error.message, /目录/)
   assert.equal(error.details.path, asFile, '必须回显是哪个 path 出的问题')
 })
 

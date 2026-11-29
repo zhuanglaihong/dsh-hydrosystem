@@ -482,13 +482,13 @@ async function resolveExistingSlot({ config, io, location, meta, stagingDir, cau
     await removeSafe(io, stagingDir)
     throw new HydroToolError(
       ERROR_CODES.INTERNAL,
-      `提交失败：目标槽位已存在、meta 不可读，且槽位里还有无法识别的载荷（${location.dir}）。`,
+      `提交失败：目标产物目录已存在、meta 不可读，且目录里还有无法识别的载荷（${location.dir}）。`,
       {
         cause,
         details: {
           dir: location.dir,
           stagingDir,
-          hint: '为避免删掉你的数据，本次不做覆盖；运行 hydro_workspace({action:"prune"}) 把它隔离到 tmp/quarantine/ 后重试。',
+          hint: '为避免删掉你的数据，本次不做覆盖：加 force:true 重建，或运行 hydro_workspace({action:"prune"}) 把它隔离到 tmp/quarantine/ 后重试。',
         },
       },
     )
@@ -511,7 +511,7 @@ async function resolveExistingSlot({ config, io, location, meta, stagingDir, cau
       details: {
         dir: location.dir,
         stagingDir,
-        hint: '目标槽位反复被占用；运行 hydro_workspace({action:"prune"}) 清理损坏产物后重试。',
+        hint: '目标产物目录反复被占用：加 force:true 重建，或运行 hydro_workspace({action:"prune"}) 清理损坏产物后重试。',
       },
     })
   }
@@ -543,12 +543,12 @@ async function commitViaCopy({ config, io, location, meta, stagingDir, files }) 
       await removeSafe(io, stagingDir)
       throw new HydroToolError(
         ERROR_CODES.INTERNAL,
-        `提交失败：目标槽位已存在、meta 不可读，且槽位里还有无法识别的载荷（${location.dir}）。`,
+        `提交失败：目标产物目录已存在、meta 不可读，且目录里还有无法识别的载荷（${location.dir}）。`,
         {
           details: {
             dir: location.dir,
             stagingDir,
-            hint: '为避免删掉你的数据，本次不做覆盖；运行 hydro_workspace({action:"prune"}) 把它隔离到 tmp/quarantine/ 后重试。',
+            hint: '为避免删掉你的数据，本次不做覆盖：加 force:true 重建，或运行 hydro_workspace({action:"prune"}) 把它隔离到 tmp/quarantine/ 后重试。',
           },
         },
       )
@@ -776,9 +776,21 @@ export async function listArtifacts(filter) {
 
   /** @type {ArtifactSummary[]} */
   const items = []
+  // 元数据损坏的槽位不能静默消失：用户 list 时看不到它、也不知道为什么。
+  // 计入 skippedCorrupt，由工具层提示"可用 prune 隔离/force 重建"（用户实测的 D6）。
+  let skippedCorrupt = 0
   for (const slot of await scanArtifactSlots(config, io)) {
     const meta = await readMeta(slot.dir, io)
-    if (meta === null) continue
+    if (meta === null) {
+      // 损坏槽位读不到 meta.dataset/basins，只能用路径里的段做同口径过滤，
+      // 保证 counted 与用户当前筛选条件一致。
+      if (typeof filter.dataset === 'string' && filter.dataset !== '' && slot.dataset !== filter.dataset) continue
+      if (typeof filter.className === 'string' && filter.className !== '' && slot.className !== filter.className) continue
+      if (typeof filter.kind === 'string' && filter.kind !== '' && slot.kind !== filter.kind) continue
+      if (typeof filter.basin === 'string' && filter.basin !== '' && slot.basin !== filter.basin) continue
+      skippedCorrupt += 1
+      continue
+    }
     const dataset = typeof meta.dataset === 'string' && meta.dataset !== '' ? meta.dataset : slot.dataset
     const basins = Array.isArray(meta.basins) ? meta.basins.filter((basin) => typeof basin === 'string') : []
     const className = typeof meta.class === 'string' && meta.class !== '' ? meta.class : slot.className
@@ -813,7 +825,8 @@ export async function listArtifacts(filter) {
 
   items.sort((left, right) => timestampOf(right.createdAt) - timestampOf(left.createdAt))
   const limit = Number(filter.limit)
-  return Number.isFinite(limit) && limit >= 0 ? items.slice(0, Math.trunc(limit)) : items
+  const page = Number.isFinite(limit) && limit >= 0 ? items.slice(0, Math.trunc(limit)) : items
+  return { items: page, total: items.length, skippedCorrupt }
 }
 
 /* ------------------------------------------------------------------ *
@@ -844,7 +857,7 @@ export async function listArtifacts(filter) {
  * @property {() => Promise<{dir: string}>} newStaging
  * @property {(input: {stagingDir: string, class: string, kind: string, dataset?: string, basins?: string[], params?: Record<string, unknown>, inputs?: Array<Record<string, unknown>>, payloads?: Array<string|{name: string, bytes?: number}>, extra?: Record<string, unknown>, force?: boolean}) => Promise<ArtifactMeta>} commit
  * @property {(meta: ArtifactMeta, options?: {workspaceRoot?: string|null}) => Promise<{mirrored: boolean, workspacePath?: string, paths?: string[], warnings: string[]}>} mirror
- * @property {(filter?: Record<string, unknown>) => Promise<{items: ArtifactSummary[], total: number}>} list
+ * @property {(filter?: Record<string, unknown>) => Promise<{items: ArtifactSummary[], total: number, skippedCorrupt: number}>} list
  * @property {(filter?: Record<string, unknown>) => Promise<{deleted: string[], removed: string[], skipped: number, kept: number, bytesFreed: number, dryRun: boolean, warnings: string[]}>} prune
  */
 
@@ -864,7 +877,7 @@ export function createArtifactStore(options) {
     throw new HydroToolError(ERROR_CODES.INTERNAL, 'createArtifactStore 需要 config.dataRoot。')
   }
   if (!isPlainObject(io) || !isPlainObject(io.fs)) {
-    throw new HydroToolError(ERROR_CODES.INTERNAL, 'createArtifactStore 需要 io 注入（见 specs/03 §1.1）。')
+    throw new HydroToolError(ERROR_CODES.INTERNAL, '内部接线缺少文件系统适配器：createArtifactStore 需要可用的 io。')
   }
 
   const pluginVersion = typeof options.pluginVersion === 'string' && options.pluginVersion !== ''
@@ -1035,17 +1048,16 @@ export function createArtifactStore(options) {
   /** @param {Record<string, unknown>} [filter] */
   async function list(filter = {}) {
     const requestedLimit = Number(filter?.limit)
-    const all = await listArtifacts({
+    const result = await listArtifacts({
       ...filter,
       config,
       io,
       limit: Number.MAX_SAFE_INTEGER,
     })
-    const total = all.length
     const items = Number.isFinite(requestedLimit) && requestedLimit >= 0
-      ? all.slice(0, Math.trunc(requestedLimit))
-      : all
-    return { items, total }
+      ? result.items.slice(0, Math.trunc(requestedLimit))
+      : result.items
+    return { items, total: result.total, skippedCorrupt: result.skippedCorrupt }
   }
 
   /** @param {Record<string, unknown>} [filter] */
@@ -1103,7 +1115,9 @@ async function fingerprintInputs(inputs, config, io) {
       details: { field: 'inputs' },
     })
   }
-  const strategy = config.hashStrategy === 'sha256' ? 'sha256' : 'mtime-size'
+  // 未配置时按内容哈希（specs/02：默认 sha256）；只有显式 'mtime-size' 才降级
+  // ——它不读内容，会把"内容变了但大小/mtime 没变"误判为同一输入。
+  const strategy = config.hashStrategy === 'mtime-size' ? 'mtime-size' : 'sha256'
   /** @type {Array<Record<string, any>>} */
   const out = []
   for (const [index, spec] of inputs.entries()) {

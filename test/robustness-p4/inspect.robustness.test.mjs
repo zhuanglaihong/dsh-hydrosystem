@@ -68,13 +68,25 @@ test('TC-P4-15a 只有表头（0 数据行）：rows=0、无除零、columns 齐
   assert.equal(data.columns.length, 2, '两列都要列出来')
   for (const column of data.columns) {
     assert.equal(column.missingPct, 0, `0 行时 missingPct 必须是 0（不得除零得 NaN），列 ${column.name}`)
-    assert.equal(column.min, null)
-    assert.equal(column.max, null)
   }
   assert.deepEqual(data.columns.map((column) => column.type), ['time', 'number'])
+  // 时间列不下发 min/max（否则会被读成"日期最小值是 0"）；数值列确实没有有限值才给 null。
+  assert.ok(!('min' in data.columns[0]) && !('max' in data.columns[0]), '时间列不应有 min/max')
+  assert.equal(data.columns[1].min, null, '0 行时数值列没有有限值 → null')
+  assert.equal(data.columns[1].max, null)
   assert.equal(data.timeRange, null, '没有数据行就没有时间范围')
   assert.equal(data.interval, null)
-  assert.deepEqual(data.anomalies, [], '0 行不产生异常')
+  // D3（用户实测 P1）：0 行不是"零流量站点"，必须显式说明"只有表头/没有数据行"，
+  // 并用 ALL_MISSING_COLUMN 表达"该列没有任何可解析数值"（旧断言是"无异常"，
+  // 那会让用户只看到 rows:0 + min:null 而读不出原因）。
+  assert.ok(
+    data.anomalies.some((anomaly) => anomaly.code === 'ALL_MISSING_COLUMN'),
+    `只有表头时应报 ALL_MISSING_COLUMN，实际：${JSON.stringify(data.anomalies)}`,
+  )
+  assert.ok(
+    data.warnings.some((line) => /表头|没有数据行/.test(line)),
+    `只有表头时必须显式 warning，实际：${JSON.stringify(data.warnings)}`,
+  )
 })
 
 test('TC-P4-15b 完全空文件：DATA_PARSING_FAILED，message 指出"CSV 为空"', async (t) => {
@@ -100,7 +112,7 @@ test('TC-P4-15c [BOUNDARY] 重复列名 → INVALID_INPUT，不再静默取第�
   assert.match(String(error.details.hint), /唯一|改名/, 'hint 必须给出可执行下一步')
 })
 
-test('TC-P4-15d [RED] 10 万列的 CSV：经生产桥接层调用不得因 stdout 截断而报 INTERNAL', async (t) => {
+test('TC-P4-15d [RED] 10 万列的 CSV：截断到 maxInspectColumns 且显式声明（D4）', async (t) => {
   if (!SYSTEM_PYTHON_OK) return t.skip(SKIP_NO_PYTHON)
   const base = await freshDir('i15d')
   const columns = 100_000
@@ -119,12 +131,17 @@ test('TC-P4-15d [RED] 10 万列的 CSV：经生产桥接层调用不得因 stdou
   assert.equal(
     result.ok,
     true,
-    '宽表是合法输入（specs/06 §2.2：columns.length 就是列数，没有列数上限）；'
-      + `实际 ${result.error}: ${String(result.message).slice(0, 400)}。`
-      + '根因：node-io 的 run() 把 stdout 静默截断在 8 MiB，19 MB 的合法信封被截成半个 JSON。',
+    '宽表仍是合法输入；经生产桥接层不得因 stdout 截断而报 INTERNAL；'
+      + `实际 ${result.error}: ${String(result.message).slice(0, 400)}。`,
   )
-  assert.equal(result.data.columns.length, columns + 1, '每一列都要被判体检到')
+  // D4（用户实测 P1）：10 万列曾返回 23 MB + 近 10 万条重复 warning。
+  // 现在只返回前 maxInspectColumns（默认 500）列，并用 columnsTruncated/columnsTotal 显式声明。
+  assert.equal(result.data.columns.length, 500, '只返回前 500 列')
+  assert.equal(result.data.columnsTruncated, true, '必须显式声明被截断')
+  assert.equal(result.data.columnsTotal, columns + 1, '必须回显真实列数')
   assert.equal(result.data.rows, 2)
+  const envelopeBytes = Buffer.byteLength(JSON.stringify(result.data), 'utf8')
+  assert.ok(envelopeBytes < 4 * 1024 * 1024, `响应体积必须可控（此前 23 MB），实际 ${envelopeBytes} 字节`)
 })
 
 test('TC-P4-15e 单列 CSV（没有时间列）：正常体检 + 明确 warning', async (t) => {

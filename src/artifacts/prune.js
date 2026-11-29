@@ -109,7 +109,7 @@ export async function pruneArtifacts(input) {
     throw new HydroToolError(ERROR_CODES.INTERNAL, 'pruneArtifacts 需要 config.dataRoot。')
   }
   if (!isPlainObject(io) || !isPlainObject(io.fs)) {
-    throw new HydroToolError(ERROR_CODES.INTERNAL, 'pruneArtifacts 需要 io 注入（见 specs/03 §1.1）。')
+    throw new HydroToolError(ERROR_CODES.INTERNAL, '内部接线缺少文件系统适配器：pruneArtifacts 需要可用的 io。')
   }
 
   const dryRun = input?.dryRun === true
@@ -121,7 +121,8 @@ export async function pruneArtifacts(input) {
   const nowTimestamp = Number.isFinite(now) ? now : nowMs(io)
 
   /** @type {Array<{artifactId: string, dir: string, className: string, kind: string,
-   *   contentKey: string, createdAtMs: number, bytes: number, ttl: number|null}>} */
+   *   dataset: string, basin: string, contentKey: string, createdAtMs: number,
+   *   bytes: number, ttl: number|null}>} */
   const candidates = []
   /** @type {string[]} */
   const warnings = []
@@ -177,6 +178,10 @@ export async function pruneArtifacts(input) {
       dir: slot.dir,
       className,
       kind: typeof meta.kind === 'string' ? meta.kind : slot.kind,
+      // dataset/basin 参与 keepPerKey 分组：同一 content-key 出现在不同项目/流域下
+      // 时它们是**不同产物**，不是冗余副本（用户实测的 D5）。
+      dataset: typeof meta.dataset === 'string' && meta.dataset !== '' ? meta.dataset : slot.dataset,
+      basin: slot.basin,
       contentKey: typeof meta.contentKey === 'string' ? meta.contentKey : '',
       createdAtMs,
       bytes: sumFileBytes(meta),
@@ -187,12 +192,16 @@ export async function pruneArtifacts(input) {
   /** @type {Map<string, {artifactId: string, className: string, bytes: number, reason: string}>} */
   const doomed = new Map()
 
-  // 1) keepPerKey：同一 (class, contentKey) 只留最新 N 份
+  // 1) keepPerKey：同一 (class, dataset, basin, contentKey) 只留最新 N 份。
+  //    分组键必须含 dataset+basin——只按 contentKey 分组会把**别的项目**里
+  //    参数与输入都相同的产物当"冗余副本"删掉（用户实测的 P1 事故）。
   /** @type {Map<string, typeof candidates>} */
   const groups = new Map()
   for (const candidate of candidates) {
     if (candidate.contentKey === '') continue
-    const key = `${candidate.className}\u0000${candidate.contentKey}`
+    const key = [
+      candidate.className, candidate.dataset, candidate.basin, candidate.contentKey,
+    ].join('\u0000')
     const bucket = groups.get(key)
     if (bucket === undefined) groups.set(key, [candidate])
     else bucket.push(candidate)

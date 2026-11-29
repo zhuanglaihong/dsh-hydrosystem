@@ -142,7 +142,7 @@ export function createConvertToolDefinition(deps) {
       reuse: {
         type: 'boolean',
         default: true,
-        description: '命中同 content-key 的已有产物时复用其 artifactId（仍会重新计算，保证 inline 与统计是最新的）。',
+        description: '命中同 content-key 的已有产物时复用其 artifactId，并重算后覆盖同一产物目录（保证 path 内容与统计一致）。',
       },
       force: {
         type: 'boolean',
@@ -182,6 +182,10 @@ export function createConvertToolDefinition(deps) {
           },
           sourceUnit: { type: 'string', required: true, description: '归一后的源单位。' },
           targetUnit: { type: 'string', required: true, description: '归一后的目标单位。' },
+          datasetInput: {
+            type: 'string',
+            description: '调用方传的 dataset 原值（被规范化/哈希时靠它认出自己的项目）。',
+          },
           factor: {
             ...NUMBER_OR_NULL,
             required: true,

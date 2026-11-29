@@ -94,14 +94,14 @@ export function createDiagnoseToolDefinition(deps) {
         type: 'object',
         required: true,
         additionalProperties: false,
-        description: '观测序列（DataSpec）：path 与 inline 二选一；CSV 可用 column 指定数值列。',
+        description: '观测序列（DataSpec 对象）：path 与 inline 二选一，例 {inline:[1,2,3],unit:"mm/d"} 或 {path:"data/obs.csv",column:"flow",timeColumn:"date"}。',
         properties: dataSpecParameters(),
       },
       simulated: {
         type: 'object',
         required: true,
         additionalProperties: false,
-        description: '模拟序列（DataSpec）：形状与 observed 相同，两侧按时间（或按位置）配对。',
+        description: '模拟序列（DataSpec 对象）：形状同 observed，例 {path:"data/sim.csv",column:"flow"}；按时间或按位置配对。',
         properties: dataSpecParameters(),
       },
       metrics: {
@@ -114,7 +114,7 @@ export function createDiagnoseToolDefinition(deps) {
         type: 'string',
         enum: [...MISSING_POLICIES],
         default: 'error',
-        description: '缺测处理：error（默认，任一侧有 NaN/空值即失败）或 drop（剔除缺测并在 nMissing 汇报）。',
+        description: '缺测处理：error（默认，任一侧有 NaN/空值/n/a 这类无法解析的值即失败）或 drop（剔除缺测并在 nMissing 汇报）。',
       },
       timeRange: {
         type: 'array',
@@ -142,7 +142,7 @@ export function createDiagnoseToolDefinition(deps) {
           nDropped: {
             type: 'integer',
             required: true,
-            description: '因时间无交集、重复时间戳或 timeRange 而未参与计算的样本数。',
+            description: '因时间对齐（无交集/重复时间戳）或 timeRange 而未参与计算的样本数。',
           },
           dataset: { type: 'string', description: '数据集标签（仅当调用方给出时回显）。' },
           observed: { ...sideSchema(), required: true, description: '观测序列摘要与回显。' },

@@ -238,8 +238,16 @@ test('cordis.patch.yml 包含必需的 Loader 行要素', () => {
 
 /** 参与 BOM 扫描的扩展名。 */
 const SCAN_EXTENSIONS = new Set(['.js', '.mjs', '.json', '.yml', '.md', '.svg'])
-/** 不进入的目录。 */
-const SKIP_DIRS = new Set(['node_modules', '.git'])
+/**
+ * 不进入的目录。
+ *
+ * `.tmp` / `.smoke-p4` / `.dsh-hydrosystem` 是测试与联调运行期创建又删除的临时目录：
+ * `node --test` 并行跑多个测试文件时，本用例会在别人清理目录的瞬间读到 ENOENT
+ * （与文件内容无关的竞态）。这些目录不进版本库，也不该参与"仓库文本"扫描。
+ */
+const SKIP_DIRS = new Set([
+  'node_modules', '.git', '.tmp', '.smoke-p4', '.dsh-hydrosystem',
+])
 
 /**
  * 递归收集待扫描文件。

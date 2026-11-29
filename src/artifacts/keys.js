@@ -8,8 +8,9 @@
  *                        + sorted(inputFingerprints) + envFingerprint )
  *
  * 三条影响正确性的规则：
- *   1. `normalizeParams` 必须**剔除**不影响结果的字段（`reuse` / `force` 等控制字段，
- *      以及 `title` 这类纯表现字段），否则同样输入算不出同样 key。
+ *   1. `normalizeParams` 必须**剔除**不影响结果的字段（`reuse` / `force` / `dataset`
+ *      这类控制字段）。**没有"纯表现字段"**：`title`/`xlabel`/`ylabel`/`label`/`style`
+ *      都会改变输出像素，必须进 key（只改标题也要重新出图，见 specs/03 B11）。
  *   2. `inputFingerprints` 必须**排序后**参与哈希，参数顺序变化不能改变 key；
  *      但数组参数内部**保序**（顺序是语义）。
  *   3. `envFingerprint` 含 hydroutils / 插件 / Python 版本 —— 依赖升级后旧产物自动失效。
@@ -35,30 +36,19 @@ import { ERROR_CODES, HydroToolError } from '../bridge/errors.js'
 const CONTROL_FIELDS = Object.freeze(['reuse', 'force', 'signal', 'dryRun', 'dataset'])
 
 /**
- * 各产物类的「纯表现字段」：只换标题/轴标签不重画（specs/03 §2.3 的表格）。
+ * 「纯表现字段」清单：**为空**（specs/03 §2.3 / 边界条款 B11）。
  *
- * 注意这些**不在**此列（都会改像素，必须进 content-key）：
- *   - `dpi` / `format`：改变像素密度与文件格式；
- *   - `legend`：画不画图例（specs/03 边界条款 B13）；
- *   - 序列数组里的 `label` / `style` / `basinId`：改图例文字、线型与默认标签。
+ * 历史教训（用户实测 P0-c）：旧实现把 `title` / `xlabel` / `ylabel` 当纯表现字段
+ * 剔除，于是"只改标题再画"命中旧产物、`reused:true`、字节数不变，新标题被静默
+ * 吞掉。标题、轴标签、图例开关、序列 label/style/basinId、dpi/format/layout 都会
+ * 改变输出文件的像素，因此**全部进 content-key**：只有控制字段
+ * （`reuse`/`force`/`signal`/`dryRun`/`dataset`）与执行环境字段才剔除。
+ *
+ * 保留这个常量是为了让"没有表现字段"这件事显式可见，而不是靠缺省行为。
  *
  * @type {Readonly<Record<string, readonly string[]>>}
  */
-const PLOT_PRESENTATION_FIELDS = Object.freeze(['title', 'xlabel', 'ylabel'])
-
-const PRESENTATION_FIELDS = Object.freeze({
-  // plot 类的 8 种 kind 共用同一套表现字段表（类名 plot 本身不会作为 kind 传入）
-  timeseries: PLOT_PRESENTATION_FIELDS,
-  rainfall_runoff: PLOT_PRESENTATION_FIELDS,
-  scatter: PLOT_PRESENTATION_FIELDS,
-  box: PLOT_PRESENTATION_FIELDS,
-  ecdf: PLOT_PRESENTATION_FIELDS,
-  heatmap: PLOT_PRESENTATION_FIELDS,
-  fdc: PLOT_PRESENTATION_FIELDS,
-  map: PLOT_PRESENTATION_FIELDS,
-  // 类名兜底：调用方把 class 当 kind 传时同样生效
-  plot: PLOT_PRESENTATION_FIELDS,
-})
+const PRESENTATION_FIELDS = Object.freeze({})
 
 /** 支持的指纹策略（与 config.hashStrategy 一致）。 */
 const HASH_STRATEGIES = Object.freeze(['mtime-size', 'sha256'])
@@ -196,7 +186,8 @@ function envLine(env) {
 /**
  * 归一化参数，使语义相同的调用得到相同的对象。
  *
- * 归一化动作：剔除控制字段与按类定义的表现性字段、键名排序、`undefined` 视为缺省、
+ * 归一化动作：剔除控制字段（表现性字段表当前为空，见 PRESENTATION_FIELDS）、
+ * 键名排序、`undefined` 视为缺省、
  * 数值统一为有限数（`NaN`/`±Infinity` → `INVALID_INPUT`）、数组保序、对象深度排序。
  *
  * @param {Record<string, unknown>} params - 工具层传入的原始参数。
@@ -250,7 +241,7 @@ export async function fingerprintFile(path, hashStrategy, io) {
     )
   }
   if (!isPlainObject(io) || !isPlainObject(io.fs) || typeof io.fs.stat !== 'function') {
-    throw invalidInput('fingerprintFile 需要注入 io.fs.stat（见 specs/03 §1.1）。', { field: 'io' })
+    throw invalidInput('内部接线缺少文件系统适配器：fingerprintFile 需要可用的 io.fs.stat。', { field: 'io' })
   }
 
   /** @type {{size: number, mtimeMs: number}} */
@@ -421,7 +412,7 @@ function isPlainObject(value) {
  */
 function invalidInput(message, details = {}) {
   return new HydroToolError(ERROR_CODES.INVALID_INPUT, message, {
-    details: { ...details, hint: typeof details.hint === 'string' ? details.hint : '按 specs/03 §2 的契约修正后重试。' },
+    details: { ...details, hint: typeof details.hint === 'string' ? details.hint : '按参数说明修正后重试。' },
   })
 }
 

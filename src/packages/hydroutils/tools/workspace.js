@@ -243,7 +243,7 @@ const LIST_BRANCH = {
           class: { type: 'string', required: true, description: '产物类：plot / diagnose / convert。' },
           kind: { type: 'string', required: true },
           createdAt: { type: 'string', required: true },
-          path: { type: 'string', required: true, description: '产物槽位的绝对路径。' },
+          path: { type: 'string', required: true, description: '产物目录的绝对路径。' },
           bytes: { type: 'number', required: true },
         },
       },
@@ -251,6 +251,10 @@ const LIST_BRANCH = {
     total: { type: 'number', required: true, description: '过滤后的总数（分页前）。' },
     offset: { type: 'number', required: true, description: '本页起点。' },
     limit: { type: 'number', required: true, description: '本页条数上限（已夹到 1–200）。' },
+    skippedCorrupt: {
+      type: 'number',
+      description: '元数据损坏、已跳过的产物数量（0 时省略）；可用 prune 隔离或 force:true 重建。',
+    },
     hints: HINTS_PROPERTY,
   },
 }
@@ -327,7 +331,7 @@ export function createWorkspaceToolDefinition(deps) {
       action: {
         type: 'string',
         required: true,
-        description: '要执行的动作：status 查状态、ensure 装环境、list 列产物、prune 清过期、datasets 列数据集。',
+        description: '要执行的动作：status 查状态、ensure 装环境、list 列产物、prune 清过期、datasets 查数据集注册表（当前恒返回空列表，请改用 list）。',
         enum: ['status', 'ensure', 'list', 'prune', 'datasets'],
       },
       dataset: {

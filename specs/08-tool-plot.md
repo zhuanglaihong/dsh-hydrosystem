@@ -84,6 +84,7 @@
     reused: false,                // 本次是否复用已有产物
   }],
   dataset: 'demo',
+  datasetInput: 'Demo Selfmade', // 调用方传的**原值**（dataset 被哈希成 ds-xxxxxxxx 时靠它认人；未传则省略）
   layout: 'overlay',              // 本次（或复用命中时记录的）最终布局
   warnings: [],
 }
@@ -132,18 +133,27 @@
 
 - 产物类 `plot`：`ttlDays 30`、`keepPerKey 2`、`mirror: true`。
 - 槽位：`<dataset>/<basin|_multi>/plot/<kind>-<key8>/figure.<ext>`。
-- **复用**：`reuse !== false && !force` 时先 `artifacts.find`；命中 → 直接按 `meta` 整形返回
-  （**不启动 Python**，`reused: true`）。`force: true` → 跳过查找并替换槽位。
+- **复用语义（写死）**：`reuse !== false && !force` 时先 `artifacts.find`；命中 → **只按 `meta`
+  整形返回**（**不启动 Python**、不用任何本次重算值配旧 `path`，`reused: true`）。
+  `force: true` → 跳过查找并替换槽位。
+- **提交失败必须给自救路径**：`artifacts.commit` 抛错时归一为 `INTERNAL`，`details.hint`
+  必须含「加 `force:true` 重建，或运行 `hydro_workspace({action:'prune'})` 清理损坏的产物目录」
+  （用户实测的 W6：之前只抛"提交失败"四个字，用户完全不知道下一步）。
 - **命中也要镜像**：复用路径同样调用 `artifacts.mirror(meta, { workspaceRoot })`，
   把 `workspacePath` 填回 `images[]`；否则第二个会话在工作区看不到图
   （[03](03-artifact-store.md) §3.4 边界条款 B10）。镜像失败只 warn，不影响复用。
   命中但 `meta.files` 没有可用的图片文件名 → 补一条 warning（不静默返回空 `images`）。
+- **`datasetInput` 回显原值**：`dataset` 会被规范化（非法字符/超长 → `ds-<hash8>`），
+  返回值额外给 `datasetInput`（调用方原值，未传则省略），便于在 `hydro_workspace list`
+  里认出自己的项目（用户实测的 W8）。
 - **dataset 只解析一次**：`separate` 拆的是"图"，不是"数据集"；dataset 在循环外按
   **全部输入**解析一次，`find`/`commit` 都下发同一个 id，返回值同时给
   `dataset` 与 `datasets[]`（设计上长度为 1；若确实跨多个 dataset 给 `[]`，
   绝不只报最后一个——边界条款 B3）。
-- content-key 计入 `legend`、`series[].label`、`series[].style`、`basins`，
-  见 [03](03-artifact-store.md) §2.3（`title/xlabel/ylabel` 仍剔除）。
+- content-key 计入 `legend`、`title`、`xlabel`、`ylabel`、`series[].label`、
+  `series[].style`、`basins`，见 [03](03-artifact-store.md) §2.3。**只改标题也会换 key
+  并重新渲染**——旧实现把标题类当"纯表现字段"剔除，结果新标题被静默吞掉
+  （`reused:true`、字节数不变），这是用户实测发现的 P0。
 - 镜像：交给 [03](03-artifact-store.md) §3.4；失败只进 `warnings`。
 
 ### 2.6 依赖注入（接线契约）
@@ -167,6 +177,20 @@ deps = {
 
 与 [03](03-artifact-store.md) §2.6 的门面一一对应；本工具**不直接接触** `io` 与 `node:fs`。
 
+### 2.7 工具描述必含「输入怎么填」
+
+`PLOT_DESCRIPTION` 必须给出可直接照抄的 DataSpec 示例（内联与文件各一条；`series` 是数组，
+要让人看出"数组里放 DataSpec"）：
+
+```json
+{ "inline": [1,2,3], "unit": "mm/d", "basinId": "demo" }
+```
+```json
+{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }
+```
+
+对应 TC-08-22b。
+
 ## 3. 行为规则
 
 | 规则 | 说明 |
@@ -177,8 +201,8 @@ deps = {
 | R4 | `path` 相对路径以 `deps.workspaceRoot` 解析；`workspaceRoot === null` 且用了 path → `INTERNAL`（接线缺失，不猜 cwd） |
 | R5 | `layout` 必须在 `auto/overlay/facet`；`format` 必须在 `png/svg`；`dpi` ∈ [50,600]（默认 150） |
 | R6 | 单位一致性见 §2.4；`rainfall_runoff` 的 flows 之间必须同单位，rainfall 单独（长度单位缺失 → warning） |
-| R7 | `separate:true` → 按 `basinId` 分组（无 `basinId` 时每条序列自成一组 `s1…sN`），每组一次提交 |
-| R8 | `separate:false` → 一张图：所有序列同一 `basinId` 时归属该流域，否则 `_multi` |
+| R7 | `separate:true` → 按 `basinId` 分组；**无 `basinId` 时每条序列自成一组，但组内 `basins` 为 `[]`、槽位仍用 `_multi`**，不得虚构 `s1…sN` 这类占位流域名，每组一次提交 |
+| R8 | `separate:false` → 一张图：所有序列同一 `basinId` 时归属该流域；未给 `basinId` 或给了多个不同值时 `basins` 为**实际给出的** id 列表（一个都没有就是 `[]`），槽位用 `_multi`。**绝不虚构标识**：`images[].basinIds` 只回显调用方真的给过的 `basinId` |
 | R9 | 环境未就绪 → `ENV_NOT_READY` + `hydro_workspace({action:'ensure'})` 提示；**不得**让 Python 装环境 |
 | R10 | `kind` 不在 `env.capabilities.plotKinds` 内 → `INVALID_INPUT`，details 给 `available` 与"如何恢复"（`map` → 装 cartopy/重跑 ensure；全部为空 → `ENV_NOT_READY`） |
 | R11 | 中文字体：`capabilities.chineseFont === false` 时，**含中日韩字符**的 `title/xlabel/ylabel/label` 回退英文默认值 + warning（绝不画方块）。即使字体可用，也只在探测到 CJK 字体时才启用中文 rcParams |
@@ -245,12 +269,17 @@ deps = {
 | TC-08-16 | 已有产物命中（假 `find` 返回 meta） | 调用 | **不调用** `invokePython`；返回同 `artifactId`/尺寸；`reused:true` |
 | TC-08-17 | 未命中 | 调用 | `newStaging` → `invokePython(artifactDir=staging.dir)` → `commit(payloads)` → `mirror`；`images` 为数组 |
 | TC-08-18 | `force:true` | 调用 | 跳过 `find`，仍调用 Python，且 `commit` 带 `force:true` |
-| TC-08-19 | 只改 `title` | 调用 | 传给 `find` 的 params 已剔除 title（两次键一致，命中） |
+| TC-08-19 | 只改 `title` | 调用 | 传给 `find` 的 params **含** title（两次 key 不同，视为未命中、重新渲染） |
 | TC-08-20 | Python 返回 `DATA_PARSING_FAILED` | 调用 | 原样透传错误码与 details |
 | TC-08-21 | 用 `path` 但 `workspaceRoot:null` | 调用 | `INTERNAL`（接线问题，不猜 cwd） |
 | TC-08-22 | 静态检查 `PLOT_DESCRIPTION` | 读常量 | 含 8 种 kind、NaN 散点说明、中文回退、map 需 cartopy、复用语义 |
+| TC-08-22b | 静态检查 `PLOT_DESCRIPTION` | 读常量 | 同时含 `inline` 与 `path` 两种 DataSpec 示例；不含内部代号 |
 | TC-08-23 | `images` 永远数组：Python 返回 0 个 artifact | 调用 | `images: []` + warning，不抛错 |
 | TC-08-24 | `commit` 返回的 meta 无 width/height（老产物） | 调用 | 尺寸降级为 `null`，不抛错 |
+| TC-08-41 | 序列都不给 `basinId`（`separate:false` / `separate:true`） | 调用 | `images[].basinIds` 为 `[]`；`commit`/`find` 的 `basins` 为 `[]`（槽位 `_multi`）；**不出现 `s1`/`s2`** |
+| TC-08-42 | `dataset:'Demo Selfmade'`（非法 id，会被哈希） | 调用 | 返回 `dataset==='ds-<hash8>'`，同时 `datasetInput==='Demo Selfmade'`（W8） |
+| TC-08-43 | 假 `artifacts.commit` 抛错 | 调用 | `INTERNAL`；`details.hint` 同时含 `force:true` 与 `prune`（D6/W6 自救路径） |
+| TC-08-44 | 读 `hydro_plot` 工具定义（description + 全部参数说明） | 静态断言 | **不含**"不参与复用键"/"纯表现字段"；`title`/`label`/`style` 的说明不再声称不影响复用（D1） |
 
 ### B. Python 侧（`test/python/test_plot.py`，注入假 renderer，不依赖 matplotlib/hydroutils）
 

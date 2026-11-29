@@ -121,12 +121,17 @@ contentKey = "sha256:" + sha256([
 | `reuse` `force` `signal` `dryRun` | **剔除** | 控制字段，不影响产物内容 |
 | `dataset` | **剔除** | 只决定目录 |
 | `workspaceRoot` `allowDataOutsideWorkspace` `maxInputBytes` | **剔除** | 执行环境而非结果；变化不影响图 |
-| `title` `xlabel` `ylabel`（class=`plot`） | **剔除** | 纯表现字段：换标题不重画（**有意为之**） |
+| `title` `xlabel` `ylabel`（class=`plot`） | **计入** | 它们直接改变图上像素；只改标题也必须重画（边界条款 B11） |
 | `legend`（class=`plot`） | **计入** | 画不画图例会改变像素（边界条款 B11） |
 | `series[].label` `series[].style` `series[].basinId`（class=`plot`） | **计入** | 改图例文字/线型/默认标签 → 改像素（边界条款 B11） |
 | `dpi` `format` `layout` `separate` `timeRange`（class=`plot`） | **计入** | 改变像素/格式/布局/数据切片 |
 | 其余字段 | 计入 | 默认从严 |
 
+- **表现字段清单为空**：没有"不影响像素"的视觉参数——`title`/`xlabel`/`ylabel`/`legend`/
+  `series[].label`/`series[].style`/`dpi`/`format`/`layout`/`separate`/`timeRange`
+  全部改变输出文件内容，因此**全部进 content-key**。唯一被剔除的是控制字段
+  （`reuse`/`force`/`signal`/`dryRun`/`dataset`）与执行环境字段。这样"只换标题再画"
+  会得到新键并重新渲染，不会静默返回带旧标题的图。
 - 归一化动作：键名排序、`undefined` 视为缺省、`null` 保留、数值统一
   （`-0 → 0`；`NaN`/`±Infinity` → `INVALID_INPUT`）、数组**保序**（顺序是语义）、
   对象深度排序。
@@ -144,8 +149,11 @@ contentKey = "sha256:" + sha256([
 `basinId` 也进指纹：它决定图例默认名与产物归属的流域（`_multi` 还是单流域），
 换一个 `basinId` 就是另一张图（边界条款 B11）。
 
-- `mtime-size`（默认，`config.hashStrategy`）：`bytes + mtime`（ISO 8601，毫秒精度）。
-- `sha256`：`bytes + sha256`（内容哈希），不依赖 mtime，适合"文件被 touch 过但内容没变"。
+- `sha256`（**默认**，`config.hashStrategy`）：`bytes + sha256`（内容哈希），不依赖 mtime。
+  数据工具里正确性优先：内容变了但大小与 mtime 没变时，`mtime-size` 会误判为同一输入并
+  返回旧产物（用户实测的 P0）。
+- `mtime-size`：`bytes + mtime`（ISO 8601，毫秒精度）。**只作为超大文件的显式选项**：
+  不读文件内容，因此存在上述误判风险。
 - 内联数组：`{ inline: "sha256:<hash>", bytes: 0 }`，hash 为数组规范化 JSON 的 sha256。
 - 指纹**排序后**参与 content-key（传参顺序无关）；每条指纹内部键也排序。
 - 文件不存在 / 不可读 → `INVALID_INPUT`（message 带路径与建议）。
@@ -191,7 +199,7 @@ const artifacts = createArtifactStore({ config, io, pluginVersion?, envFingerpri
 | `newStaging` | `() => Promise<{ dir }>` | 建 `<cacheRoot>/tmp/<uuid>` |
 | `commit` | `({ stagingDir, class, kind, dataset, basins, params, inputs, payloads, extra, force? }) => Promise<meta>` | 原子落盘（§3.2） |
 | `mirror` | `(meta, options?: {workspaceRoot?}) => Promise<{ mirrored, workspacePath?, paths?, warnings }>` | 工作区镜像（§3.4）；`workspaceRoot` 可按次覆盖（会话工作区在注册后才确定） |
-| `list` | `(filter) => Promise<{ items, total }>` | 只过滤 + 计数，不分页（`filter.limit` 给了才截断） |
+| `list` | `(filter) => Promise<{ items, total, skippedCorrupt }>` | 只过滤 + 计数，不分页（`filter.limit` 给了才截断）。meta 不可读的槽位**跳过不报错**，但必须计入 `skippedCorrupt`（工具层据此提示"有 N 个产物元数据损坏，已跳过；可用 prune 隔离"） |
 | `prune` | `(filter) => Promise<{ deleted, removed, skipped, kept, bytesFreed, dryRun, warnings }>` | `deleted` 与 `removed` 同为 artifactId 列表（兼容 workspace 的两种读法） |
 
 - `inputs` 一律是 **DataSpec 数组**（`path`/`inline`/`column`/`timeColumn`），指纹由门面自己算
@@ -251,8 +259,8 @@ staging/<payload files>            ← 由工具层 + Python 写好
    隔离（rename 到 `<cacheRoot>/tmp/trash-<uuid>`）后重试 rename，让重建
    **自愈**——用户不必先手动 prune。重试前若另一会话抢先落地，再复核一次。
 3. **meta 不可读且槽位里有载荷**：我们不知道目录里是什么，**绝不替用户删数据**
-   → `INTERNAL` + `hint` 指向 `prune`（`prune` 会把它隔离到 `tmp/quarantine/`）。
-   只残留 `meta.json.tmp`/空目录时走第 2 条自愈。
+   → `INTERNAL` + `hint` 给出自救路径：「加 `force:true` 重建，或运行
+   `hydro_workspace({action:'prune'})` 隔离损坏槽位」。只残留 `meta.json.tmp`/空目录时走第 2 条自愈。
 
 - `rename` 因跨设备失败（`EXDEV`）：回退为「**mkdir 目标目录** → 逐文件复制 →
   最后写 meta → 删 staging」。目录必须自己建（`copyFile` 不会替调用方建），
@@ -301,8 +309,12 @@ staging/<payload files>            ← 由工具层 + Python 写好
 - `retention` 的每个值必须是 `null`（永不删）或**有限且 ≥0** 的天数。负数 /
   `NaN` / `±Infinity` → `INVALID_INPUT`，**绝不**退化成"类默认 30 天"去删产物
   （边界条款 B9——把用户明确拒绝的配置解释成更短保留期属于静默破坏数据）。
-- 顺序：先 `keepPerKey`（按 `meta.contentKey` 分组，保留 `createdAt` 最新的 N 份），
+- 顺序：先 `keepPerKey`（按 **`dataset + basin + contentKey`** 分组，保留 `createdAt` 最新的 N 份），
   再 `ttlDays`（超期删除）。后者不会误删刚重建的产物。
+  - 分组键必须含 dataset 与 basin：同一个 content-key 可能出现在**不同项目**里（同样的
+    参数、同样的输入指纹，各自的项目目录不同）。只按 contentKey 分组会把别的项目的
+    产物当"冗余副本"删掉——用户实测的 P1 事故。
+  - 同一 (dataset, basin, contentKey) 内才是真正的历史版本，才允许 keepPerKey 收敛。
 - 安全：只处理 `<dataRoot>/artifacts/` 下、`parseArtifactId` 能解析的 4~5 段目录。
 - **meta 不可读分两种**（边界条款 B4）：
   - `meta.json` 存在但损坏 → 计入 `skipped` + warning，**原地保留**（用户可能手工修）；
@@ -322,7 +334,7 @@ staging/<payload files>            ← 由工具层 + Python 写好
 |---|---|---|
 | B1 | **真实载荷才算命中**：`meta.files` 至少 1 项、`bytes` 为有限数且等于磁盘大小。空 `files` / `bytes:null` / 文件被删 / 大小不符 → miss。 | TC-P4-02a/02b、TC-03-14 |
 | B2 | **key8 撞车必须复核**：`key8` 只有 32 bit，目录同名不代表同一产物；复用与提交回退都比对完整 `contentKey`。 | TC-03-16d |
-| B3 | **半成品槽位自愈**：meta 可读但 key/载荷不符 → 隔离旧槽位后重建；meta 不可读且有载荷 → `INTERNAL` + prune 提示，绝不删用户数据。 | TC-P4-02b/03a/03c、TC-03-16e |
+| B3 | **半成品槽位自愈**：meta 可读但 key/载荷不符 → 隔离旧槽位后重建；meta 不可读且有载荷 → `INTERNAL` + 自救提示（`force:true` 重建或 `hydro_workspace({action:'prune'})` 隔离），绝不删用户数据。 | TC-P4-02b/03a/03c、TC-03-16e |
 | B4 | **跨设备回退**：`copyFile` 不建目录，回退必须先 `mkdir`；失败路径同时清理目标半成品与 staging。`prune` 把"有载荷无 meta"隔离到 `tmp/quarantine/`。 | TC-P4-04、TC-03-16b、TC-03-20g |
 | B5 | **`commit` 返回 `dir`**：不写进 `meta.json`；`force`/`reuse:false` 时调用方靠它拼 `path`。 | TC-09-14b3 |
 | B6 | **不复活已删除的工作区**：镜像前 `stat(workspaceRoot)`，不存在 → 跳过 + warning。 | TC-P4-19 |
@@ -330,7 +342,7 @@ staging/<payload files>            ← 由工具层 + Python 写好
 | B8 | **跨流域镜像段用 `_multi`**：`scope==='multi-basin'` 或 `basins.length>1`，不得用 `basins[0]`。 | TC-P4-20 |
 | B9 | **`retention` 边界**：只接受 `null` 或有限非负天数；负数/`NaN`/`Infinity` → `INVALID_INPUT`，不退化成类默认。 | TC-P4-07c、TC-03-20h |
 | B10 | **复用命中也要镜像**：命中路径同样 `mirror` 并把 `workspacePath` 填回 `images[]`；命中但无图片文件名 → warning。 | TC-P4-18b、TC-08-36 |
-| B11 | **改像素的字段进 key**：`legend`、`series[].label`、`series[].style`、`basinId` 计入 content-key；`title/xlabel/ylabel` 仍排除。 | TC-08-40、TC-03-04c |
+| B11 | **改像素的字段进 key**：`legend`、`title`、`xlabel`、`ylabel`、`series[].label`、`series[].style`、`basinId` 全部计入 content-key；**不存在"纯表现字段"**（只改标题也必须重画）。 | TC-08-40、TC-03-04c、TC-03-04d |
 
 > 冲突时以本清单为准：例如 TC-P4-05c / TC-P4-07c 原本是 `[PIN]`（固化旧行为），
 > 现已按 B7/B9 改成边界断言。
@@ -364,7 +376,7 @@ staging/<payload files>            ← 由工具层 + Python 写好
 | TC-03-01 | 同一调用两次、键序不同 | `computeContentKey` | 得到同一个 `sha256:<64hex>` |
 | TC-03-02 | inputs 顺序颠倒 / 数组参数换序 | `computeContentKey` | 前者同 key；后者不同 key（数组保序） |
 | TC-03-03 | 参数含 `reuse` `force` `signal` `dryRun` `dataset` | `normalizeParams` | 全部剔除 |
-| TC-03-04 | class=plot 参数含 `title/xlabel/ylabel/legend/dpi/format/layout` | `normalizeParams` | 标题类剔除；`dpi/format/layout` 保留 |
+| TC-03-04 | class=plot 参数含 `title/xlabel/ylabel/legend/dpi/format/layout` | `normalizeParams` | **全部保留**（标题类也改像素，必须进 key） |
 | TC-03-05 | 参数含 `NaN` / `Infinity` | `normalizeParams` | `INVALID_INPUT`，message 指出字段 |
 | TC-03-06 | 只改 hydroutils 版本 / 只改 toolName | `computeContentKey` | 两种改动都换 key |
 | TC-03-07 | 文件存在（mtime-size / sha256）、文件不存在 | `fingerprintFile` | 前者含 `bytes+mtime`、不含 `sha256`；后者含 `sha256`；缺失抛 `INVALID_INPUT` |
@@ -401,6 +413,7 @@ staging/<payload files>            ← 由工具层 + Python 写好
 | ID | 前置 | 动作 | 期望 |
 |---|---|---|---|
 | TC-03-20 | 超期 plot / `ttlDays:null` / meta 损坏 / 布局外目录 / 同 key 多份 | `pruneArtifacts` | 超期删除并计 `bytesFreed`；null 与损坏跳过；布局外不删；`keepPerKey` 只留最新 N 份；`dryRun` 不删 |
+| TC-03-20i | 5 个**不同 dataset**（或不同 basin）共用同一 `contentKey` | `pruneArtifacts` | **一件都不删**：`keepPerKey` 分组键含 dataset+basin（用户实测的 D5：跨项目同 key 被当冗余副本删掉） |
 
 > 说明：门面层（`createArtifactStore`）的 `resolve/find/commit/list/prune` 分支在
 > TC-03-13…18 中一并覆盖；`plot` 的工具级串联（staging → Python → commit → mirror）在
@@ -412,7 +425,7 @@ staging/<payload files>            ← 由工具层 + Python 写好
   工具路径统一产出 `auto-<parent>-<hash8>` 单级形态。是否要切回两级，待数据集注册表
   （[10-datasets-registry](10-datasets-registry.md)）定稿时再定。
 - **Q2**：`sha256` 策略在缺少 `io.fs.readFileBytes` 时对 `.npz` 退化为 UTF-8 文本指纹
-  （内容哈希仍稳定，但理论上存在碰撞）。默认策略 `mtime-size` 不受影响。修法：给
+  （内容哈希仍稳定，但理论上存在碰撞）。默认策略 `sha256` 在正常 CSV/JSON 上不受影响。修法：给
   `src/bridge/node-io.js` 加 `readFileBytes`（属接线层写作用域）。
 - **Q3**：镜像的 `.gitignore` 写在 `<镜像根>/.gitignore`（自忽略），**不**改用户仓库根的
   `.gitignore`。`PLAN.md` §5.6 的措辞可读成"写根 `.gitignore`"，这里选择更保守的做法以免

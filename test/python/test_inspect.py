@@ -49,6 +49,7 @@ EXPECTED_FORMATS = ['auto', 'csv', 'json', 'npz']
 # 固定的 anomaly 词表（specs/06 §2.3），顺序即输出顺序的上半段
 TIME_ANOMALY_ORDER = [
     'EMPTY_TIMESTAMP',
+    'UNPARSEABLE_TIME_COLUMN',
     'NON_MONOTONIC_TIME',
     'DUPLICATE_TIMESTAMPS',
     'IRREGULAR_INTERVAL',
@@ -57,6 +58,7 @@ COLUMN_ANOMALY_ORDER = [
     'CONSTANT_COLUMN',
     'ALL_MISSING_COLUMN',
     'UNPARSEABLE_CELLS',
+    'SUSPECT_SENTINEL',
     'NEGATIVE_VALUES',
     'EXTREME_VALUES',
 ]
@@ -325,8 +327,13 @@ class ColumnProfileTest(InspectTestBase):
 
         text = self.column(data, 'text')
         self.assertEqual(text['type'], 'string')
-        self.assertIsNone(text['min'], '文本列不得给数值 min')
-        self.assertIsNone(text['max'])
+        self.assertNotIn('min', text, '非数值列不下发 min（给 null/0 都会被读成"最小值是 0"）')
+        self.assertNotIn('max', text, '非数值列不下发 max')
+
+        date = self.column(data, 'date')
+        self.assertEqual(date['type'], 'time')
+        self.assertNotIn('min', date, '时间列不下发 min')
+        self.assertNotIn('max', date, '时间列不下发 max')
 
         codes = self.codes(data)
         self.assertIn('CONSTANT_COLUMN', codes)
@@ -407,6 +414,11 @@ class OutlierTest(InspectTestBase):
         data = self.ok({'input': {'path': path}})
         self.assertIn('CONSTANT_COLUMN', self.codes(data))
         self.assertNotIn('EXTREME_VALUES', self.codes(data))
+        self.assertTrue(
+            any('重合' in line for line in data['warnings']),
+            '常数列跳过极端值的原因必须是"分位点与极值重合"，不能说成"样本太少"：%r'
+            % (data['warnings'],),
+        )
 
 
 # ----------------------------------------------------------------------
@@ -727,6 +739,23 @@ class BoundaryContractTest(InspectTestBase):
         self.assertEqual(anomaly['column'], 'q')
         self.assertEqual(anomaly['count'], 1)
         self.assertEqual(anomaly['examples'], ['n/a'])
+        joined = '\n'.join(data['warnings'])
+        self.assertIn("'q'", joined, 'warnings 必须点名列名：%r' % (data['warnings'],))
+        self.assertIn('n/a', joined, 'warnings 必须给出示例值：%r' % (data['warnings'],))
+
+    def test_tc_06_31f_min_max_only_for_numeric_columns(self):
+        path = self.write_text(
+            'minmax.csv',
+            'date,q,note\n2020-01-01,1,a\n2020-01-02,2,b\n2020-01-03,3,c\n',
+        )
+        data = self.ok({'input': {'path': path}})
+        for name in ('date', 'note'):
+            column = self.column(data, name)
+            self.assertNotIn('min', column, '%s 不应有 min' % name)
+            self.assertNotIn('max', column, '%s 不应有 max' % name)
+        q = self.column(data, 'q')
+        self.assertEqual(q['min'], 1)
+        self.assertEqual(q['max'], 3)
 
     def test_tc_06_31b_mostly_dirty_column_is_still_string(self):
         path = self.write_text('text.csv', 'date,k\n2020-01-01,a\n2020-01-02,b\n2020-01-03,1\n')
@@ -790,6 +819,145 @@ class NoSideEffectTest(InspectTestBase):
             list(inspect_data.ANOMALY_ORDER),
             TIME_ANOMALY_ORDER + COLUMN_ANOMALY_ORDER + ['RAGGED_ROWS', 'COLUMN_LENGTH_MISMATCH'],
         )
+
+
+# ----------------------------------------------------------------------
+# TC-06-33 … 37：嘈杂/退化输入（D3 / D4 / W1 / W2 / W4 / W5 / W10）
+# ----------------------------------------------------------------------
+
+
+class NoisyInputTest(InspectTestBase):
+    """用户实测的 P1/P2 缺陷回归。"""
+
+    def test_tc_06_33_header_only_does_not_fabricate_zero_stats(self):
+        path = self.write_text('header.csv', 'date,flow\n')
+        data = self.ok({'input': {'path': path}})
+        self.assertEqual(data['rows'], 0)
+        flow = self.column(data, 'flow')
+        # 允许 null 或缺键，但绝不能是 0（0 会被读成"零流量站点"）
+        self.assertIn(flow.get('min'), (None,), 'min 不得被伪造成 0：%r' % (flow,))
+        self.assertIn(flow.get('max'), (None,), 'max 不得被伪造成 0：%r' % (flow,))
+        joined = '\n'.join(data['warnings'])
+        self.assertIn('表头', joined, '只有表头必须显式 warning：%r' % (data['warnings'],))
+        self.assertIn('ALL_MISSING_COLUMN', self.codes(data))
+
+    def test_tc_06_33b_all_empty_numeric_column_warns(self):
+        path = self.write_text(
+            'empty-col.csv',
+            'date,q\n2020-01-01,\n2020-01-02,\n2020-01-03,\n',
+        )
+        data = self.ok({'input': {'path': path}})
+        q = self.column(data, 'q')
+        self.assertIsNone(q.get('min'))
+        self.assertIsNone(q.get('max'))
+        self.assertIn('ALL_MISSING_COLUMN', self.codes(data))
+        self.assertTrue(
+            any('没有任何可解析数值' in line for line in data['warnings']),
+            '整列无数值必须说明原因：%r' % (data['warnings'],),
+        )
+
+    def test_tc_06_33c_columns_are_truncated_with_explicit_flags(self):
+        header = 'date,' + ','.join('c%d' % index for index in range(8))
+        rows = ['2020-01-01,' + ','.join(str(index) for index in range(8))]
+        path = self.write_text('wide-small.csv', header + '\n' + '\n'.join(rows) + '\n')
+        data = self.ok({'input': {'path': path}, 'maxColumns': 3})
+        self.assertEqual(len(data['columns']), 3, '只返回前 maxColumns 列')
+        self.assertEqual(data['columnsTotal'], 9, '必须给真实列数')
+        self.assertTrue(data['columnsTruncated'])
+        self.assertEqual([c['name'] for c in data['columns']], ['date', 'c0', 'c1'])
+
+    def test_tc_06_33d_warnings_are_aggregated_by_code(self):
+        # 3 列都只有 2 个有限值：旧实现每列一条"样本不足"warning。
+        rows = ['date,a,b,c']
+        for index in range(2):
+            rows.append('2020-01-0%d,1,2,3' % (index + 1))
+        path = self.write_text('aggregate.csv', '\n'.join(rows) + '\n')
+        data = self.ok({'input': {'path': path}})
+        extreme = [line for line in data['warnings'] if '极端值' in line]
+        self.assertEqual(len(extreme), 1, '同类 warning 必须聚合为一条：%r' % (data['warnings'],))
+        self.assertIn('3', extreme[0], '聚合 warning 必须带受影响列数')
+
+    def test_tc_06_34a_unix_seconds_and_millis_are_parsed(self):
+        seconds = self.write_text(
+            'epoch-s.csv',
+            'ts,q\n1577923200,1\n1578009600,2\n1578096000,3\n',
+        )
+        data = self.ok({'input': {'path': seconds}})
+        self.assertEqual(data['interval'], '1d', '10 位 Unix 秒必须能算步长')
+        self.assertEqual(data['timeRange']['start'], '1577923200', 'timeRange 保留原文本')
+
+        millis = self.write_text(
+            'epoch-ms.csv',
+            'ts,q\n1577923200000,1\n1578009600000,2\n',
+        )
+        data_ms = self.ok({'input': {'path': millis}})
+        self.assertEqual(data_ms['interval'], '1d', '13 位 Unix 毫秒必须能算步长')
+
+    def test_tc_06_34b_ambiguous_slash_dates_warn_instead_of_guessing(self):
+        path = self.write_text(
+            'ambiguous.csv',
+            'date,q\n2020-01-01,1\n03/01/2020,2\n2020-01-04,3\n',
+        )
+        data = self.ok({'input': {'path': path}})
+        joined = '\n'.join(data['warnings'])
+        self.assertIn('ISO', joined, '日/月歧义日期必须要求改用 ISO：%r' % (data['warnings'],))
+        self.assertIn('03/01/2020', joined, 'warning 应点名示例值')
+
+    def test_tc_06_34c_fully_unparseable_time_column_has_anomaly(self):
+        path = self.write_text(
+            'bad-time.csv',
+            'date,q\nnot-a-date,1\nalso-bad,2\n',
+        )
+        data = self.ok({'input': {'path': path}})
+        self.assertIn('UNPARSEABLE_TIME_COLUMN', self.codes(data))
+        anomaly = data['anomalies'][self.codes(data).index('UNPARSEABLE_TIME_COLUMN')]
+        self.assertEqual(anomaly['count'], 2)
+        self.assertIn('Unix', anomaly['message'], '必须提示 epoch 的可能性：%r' % (anomaly,))
+
+    def test_tc_06_35_sentinel_values_are_flagged_without_changing_stats(self):
+        path = self.write_text(
+            'sentinel.csv',
+            'date,q\n2020-01-01,1.0\n2020-01-02,-9999\n2020-01-03,9999\n'
+            '2020-01-04,-999\n2020-01-05,-32768\n2020-01-06,2.0\n',
+        )
+        data = self.ok({'input': {'path': path}})
+        self.assertIn('SUSPECT_SENTINEL', self.codes(data))
+        anomaly = data['anomalies'][self.codes(data).index('SUSPECT_SENTINEL')]
+        self.assertEqual(anomaly['column'], 'q')
+        self.assertGreaterEqual(anomaly['count'], 4)
+        self.assertIn('-9999', anomaly['examples'])
+        q = self.column(data, 'q')
+        self.assertEqual(q['min'], -32768, '哨兵只提示，不得改写统计')
+        self.assertEqual(q['max'], 9999)
+        self.assertTrue(
+            any('哨兵' in line for line in data['warnings']),
+            '必须有一条聚合 warning 说明疑似缺测哨兵：%r' % (data['warnings'],),
+        )
+
+    def test_tc_06_36_directory_path_is_rejected_explicitly(self):
+        directory = os.path.join(self.tmpdir, 'a-directory.csv')
+        os.makedirs(directory, exist_ok=True)
+        error = self.expect_error({'input': {'path': directory}}, 'INVALID_INPUT')
+        self.assertIn('目录', error['message'])
+        self.assertNotIn('不受支持', error['message'])
+
+    def test_tc_06_37_fallback_warning_has_no_internal_jargon(self):
+        def broken(_times):
+            raise ValueError("pytz.exceptions.UnknownTimeZoneError: 'Asia/Shanghai'")
+
+        path = self.write_text('daily-jargon.csv', 'date,q\n2020-01-01,1\n2020-01-02,2\n')
+        data = self.ok({'input': {'path': path}}, interval_fn=broken)
+        joined = '\n'.join(data['warnings'])
+        self.assertIn('内置', joined)
+        for forbidden in ('detect_time_interval', 'pytz', 'Traceback', "'0h'"):
+            self.assertNotIn(forbidden, joined, '面向用户的 warning 不得泄漏内部细节：%r' % (data['warnings'],))
+
+        def zero(_times):
+            return '0h'
+
+        data_zero = self.ok({'input': {'path': path}}, interval_fn=zero)
+        joined_zero = '\n'.join(data_zero['warnings'])
+        self.assertNotIn('0h', joined_zero, '不得把上游返回值 "0h" 泄漏给用户')
 
 
 # ----------------------------------------------------------------------

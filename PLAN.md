@@ -322,7 +322,7 @@ contentKey = sha256( toolName + toolVersion + normalizedParams
 ```
 
 - `normalizedParams`：剔除不影响结果的字段（如 `reuse`、`force`、`title` 之外的表现性字段按类决定是否计入）
-- `inputFingerprints`：默认 `size + mtime`（快）；`hashStrategy: 'sha256'` 时用内容哈希（严格）
+- `inputFingerprints`：默认 `size + sha256`（内容哈希，正确性优先）；显式 `hashStrategy: 'mtime-size'` 才用 `size + mtime`（超大文件省时）
 - `envFingerprint`：hydroutils 版本 + 插件版本 + python 版本（依赖升级会失效旧产物）
 
 **复用流程**：
@@ -612,7 +612,7 @@ listDatasets(filter)     // 供 hydro_workspace 使用
   hydroutilsVersion: string,    // 默认 '0.2.0'
   installTimeoutMs: number,     // 默认 900000
   maxInlineSamples: number,     // 默认 4096
-  hashStrategy: 'mtime-size' | 'sha256',   // 默认 'mtime-size'
+  hashStrategy: 'sha256' | 'mtime-size',   // 默认 'sha256'（内容哈希；mtime-size 为超大文件的显式选项）
   mirrorPlots: boolean,         // 默认 true
   mirrorDir: string,            // 空串 = <workspace>/.dsh-hydrosystem
   retentionPlotDays: number,    // 默认 30；0 表示永不删除
@@ -656,7 +656,7 @@ listDatasets(filter)     // 供 hydro_workspace 使用
 | 首次 `ensure` 耗时（约 300–500 MB） | 用户等待 | 日志进度 + 15 分钟超时 + hints |
 | 网络受限 / 镜像不可达 | 安装失败 | `pipIndexUrl` 可配；错误分类 |
 | 产物库无限增长 | 占用磁盘 | 按类 TTL 自动清理；`null` 类除外 |
-| `sha256` 哈希大文件慢 | 调用变慢 | 默认 `mtime-size`，严格模式可选 |
+| `sha256` 哈希大文件慢 | 调用变慢 | 默认 `sha256`（正确性优先）；超大文件可显式改 `mtime-size` |
 | 上游 API 与文档不一致 | 行为错误 | bridge 形状统一 + 脚本可独立调试 |
 | DSH 升级导致路径助手或 patch 方言变化 | 环境定位失败 | `dataRoot/stateRoot/cacheRoot` 均可被 config 显式覆盖 |
 

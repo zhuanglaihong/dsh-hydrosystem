@@ -27,6 +27,7 @@ import {
   DEFAULT_ALLOW_DATA_OUTSIDE_WORKSPACE,
   DEFAULT_MAX_INLINE_SAMPLES,
   DEFAULT_MAX_INPUT_BYTES,
+  DEFAULT_MAX_INSPECT_COLUMNS,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
 
@@ -52,12 +53,14 @@ export const SUPPORTED_EXTENSIONS = Object.freeze(/** @type {const} */ (['.csv',
  */
 export const ANOMALY_CODES = Object.freeze([
   'EMPTY_TIMESTAMP',
+  'UNPARSEABLE_TIME_COLUMN',
   'NON_MONOTONIC_TIME',
   'DUPLICATE_TIMESTAMPS',
   'IRREGULAR_INTERVAL',
   'CONSTANT_COLUMN',
   'ALL_MISSING_COLUMN',
   'UNPARSEABLE_CELLS',
+  'SUSPECT_SENTINEL',
   'NEGATIVE_VALUES',
   'EXTREME_VALUES',
   'RAGGED_ROWS',
@@ -73,7 +76,11 @@ export const ANOMALY_CODES = Object.freeze([
 export const INSPECT_DESCRIPTION = [
   '体检一份水文数据的可用性，只读：不算指标、不画图、不落产物、不改写输入。',
   '',
-  '输入：input 给一个 DataSpec（path 与 inline 二选一）。',
+  '输入：input 给一个 DataSpec 对象（path 与 inline 二选一）。',
+  '照抄下面两种写法即可 —— DataSpec 就是个对象，里面放 inline 数组或文件路径：',
+  '  内联：{ "inline": [1,2,3], "unit": "mm/d", "basinId": "demo" }',
+  '  文件：{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }',
+  '',
   '- path：.csv / .json / .npz；相对路径按**会话工作目录**解析，解析后必须落在工作区内（越界拒绝）；',
   '- inline：直接给数字数组（长度 2..maxInlineSamples，默认 4096），此时只有一列、没有时间轴；',
   '- format 默认 auto（按扩展名推断），显式给 csv/json/npz 时忽略扩展名（例如 .txt 当 csv 读）；',
@@ -83,15 +90,19 @@ export const INSPECT_DESCRIPTION = [
   '- unit 只回显到数值列，不参与任何计算。',
   '',
   '返回：rows（数据行数）、timeRange（原文本首尾）、interval（最常见步长，如 1d / 3h / 30m）、',
-  'columns（每列 name/type/unit/missingPct/min/max）、anomalies（结构化异常：空时间、时间倒退、',
-  '重复时间戳、间隔不齐、常量列、全缺测列、不可解析单元格、负值、极端值、字段数不齐、列长不一致）、warnings。',
+  'columns（每列 name/type/unit/missingPct；只有数值列另有 min/max）与 columnsTotal/columnsTruncated',
+  '（超过 maxInspectColumns 时只返回前 N 列）、anomalies（空时间、整列不可解析时间、时间倒退、重复时间戳、',
+  '间隔不齐、常量列、全缺测列、不可解析单元格、疑似缺测哨兵、负值、极端值、字段数不齐、列长不一致）、warnings。',
   '',
   '边界：重复列名会直接 INVALID_INPUT（同名两列无法按名字稳定取列）；valueColumns 只接受数值列；',
-  '数值列里偶发的 n/a/--- 不会让整列降级为 string，而是报 UNPARSEABLE_CELLS。宽表没有列数上限。',
+  '数值列里偶发的 n/a/--- 不会让整列降级为 string，而是报 UNPARSEABLE_CELLS。',
   '',
-  '缺测定义与 hydro_diagnose 一致：空值、NaN、inf 都算缺测（计入 missingPct，不参与 min/max）。',
+  '缺测定义与 hydro_diagnose 一致：空值、NaN、inf，以及 n/a、NA、null、—、- 这类无法解析的值都算缺测',
+  '（计入 missingPct，不参与 min/max）。因此同一份脏数据在体检与指标里结论一致。',
   'CSV 数据行字段数**多于**表头会直接失败（常见原因：千分位逗号没加引号）；少于表头记为 RAGGED_ROWS。',
-  '极端值需要至少 1000 个有限值才判（否则 p99.9 没有实际意义），跳过时写 warning。',
+  '极端值需要至少 1000 个有限值才判（否则 p99.9 没有实际意义），跳过时写 warning；'
+    + '同类 warning 会按 code 聚合（带数量与示例），不会每列刷一条。',
+  '超过 maxInspectColumns（默认 500）的宽表只返回前 N 列，并给 columnsTruncated/columnsTotal。',
   '环境未准备时会报 ENV_NOT_READY，先调用 hydro_workspace({action:"ensure"}) 再重试。',
 ].join('\n')
 
@@ -137,7 +148,7 @@ function provisioningHint(provisioning) {
  * 注意：本工具**不使用** `artifacts`（只读、不落产物，specs/06 R16）。
  *
  * @typedef {object} InspectDeps
- * @property {{ maxInlineSamples?: number, allowDataOutsideWorkspace?: boolean, maxInputBytes?: number }} [config]
+ * @property {{ maxInlineSamples?: number, maxInspectColumns?: number, allowDataOutsideWorkspace?: boolean, maxInputBytes?: number }} [config]
  * @property {{ status?: () => Promise<{ ready: boolean, hints?: string[], provisioning?: unknown }> }} [env]
  * @property {{ ensure?: (agent: unknown, signal?: unknown) => Promise<string|undefined> }} [workingDirectory]
  * @property {unknown} [agent]
@@ -165,6 +176,8 @@ function provisioningHint(provisioning) {
  *   rows: number,
  *   timeRange: { start: string, end: string } | null,
  *   interval: string | null,
+ *   columnsTotal: number,
+ *   columnsTruncated: boolean,
  *   columns: Array<Record<string, any>>,
  *   anomalies: Array<Record<string, any>>,
  *   warnings: string[],
@@ -219,6 +232,8 @@ export async function handleInspect(args, deps) {
     params.allowDataOutsideWorkspace = allowOutside
     params.maxInputBytes = maxInputBytes
   }
+  // 列数上限：JS 侧只负责下发（D4）。放在 workspaceRoot 之外，因为 inline 也要生效。
+  params.maxColumns = normalizeMaxInspectColumns(safeDeps.config?.maxInspectColumns)
 
   /** @type {Record<string, unknown>} */
   let response
@@ -512,7 +527,8 @@ function assertExtensionSupported(path, format) {
   throw new HydroToolError(
     ERROR_CODES.INVALID_INPUT,
     `input.path 的文件类型 ${extension === '' ? '（无扩展名）' : JSON.stringify(extension)} 不受支持；`
-      + `只支持 ${supported}，或显式传 format（csv/json/npz）指定真实格式。`,
+      + `只支持 ${supported}，或显式传 format（csv/json/npz）指定真实格式。`
+      + '如果 path 指向的是目录，请给出目录里的具体数据文件。',
     {
       details: {
         field: 'input.path',
@@ -796,7 +812,13 @@ function shapeResult(response) {
     warnings.push('Python 未返回 columns 数组，已按空列表处理。')
   }
 
-  return { rows, timeRange, interval, columns, anomalies, warnings }
+  // D4：列数上限必须**显式声明**，绝不允许悄悄少列。
+  // columnsTotal 取 Python 给的真实列数；缺省时退化为本次 columns.length。
+  const reportedTotal = toCount(data?.columnsTotal)
+  const columnsTotal = data !== null && reportedTotal > 0 ? reportedTotal : columns.length
+  const columnsTruncated = data?.columnsTruncated === true || columnsTotal > columns.length
+
+  return { rows, timeRange, interval, columnsTotal, columnsTruncated, columns, anomalies, warnings }
 }
 
 /**
@@ -835,8 +857,12 @@ function shapeColumns(raw, warnings) {
       name,
       type,
       missingPct: clampPercent(item.missingPct),
-      min: toFiniteOrNull(item.min),
-      max: toFiniteOrNull(item.max),
+    }
+    // 只有数值列才下发 min/max（specs/06 §2.2）：time/string 列给 null 会被读成
+    // "最小值是 0"，缺键才明确表示"不是数值列"。
+    if (type === 'number') {
+      column.min = toFiniteOrNull(item.min)
+      column.max = toFiniteOrNull(item.max)
     }
     const unit = pickString(item.unit)
     if (unit !== undefined) column.unit = unit
@@ -881,8 +907,7 @@ function shapeAnomalies(raw, warnings) {
   }
   if (unknown.size > 0) {
     warnings.push(
-      `Python 返回了未在 specs/06 §2.3 登记的 anomaly code：${[...unknown].join('、')}；`
-        + '已原样保留，请检查两侧词表是否漂移。',
+      `Python 返回了未知的 anomaly code：${[...unknown].join('、')}；已原样保留并写进 warnings。`,
     )
   }
   return anomalies
@@ -926,6 +951,9 @@ function clampPercent(raw) {
  * @returns {number|null}
  */
 function toFiniteOrNull(raw) {
+  // Number(null) === 0：min/max 的 null 必须原样保留，否则"没有有限值"
+  // 会变成 "最小值是 0"（用户实测 P1-b 的直接原因）。
+  if (raw === null || raw === undefined) return null
   const value = Number(raw)
   return Number.isFinite(value) ? value : null
 }
@@ -948,6 +976,20 @@ function normalizeMaxInlineSamples(raw) {
  */
 function normalizeAllowDataOutsideWorkspace(raw) {
   return raw === true ? true : DEFAULT_ALLOW_DATA_OUTSIDE_WORKSPACE
+}
+
+/**
+ * `maxInspectColumns` 归一：正整数才采用，其余回落 500。
+ *
+ * 0/负数不能采用——那会截断成"零列"，返回一个看起来成功、其实什么都没说的结果。
+ *
+ * @param {unknown} raw
+ * @returns {number}
+ */
+function normalizeMaxInspectColumns(raw) {
+  const value = Math.trunc(Number(raw))
+  if (!Number.isFinite(value) || value < 1) return DEFAULT_MAX_INSPECT_COLUMNS
+  return value
 }
 
 /**
@@ -1006,7 +1048,7 @@ function normalizeStringArray(value) {
  */
 function invalidField(field, reason) {
   return new HydroToolError(ERROR_CODES.INVALID_INPUT, `${field} ${reason}`, {
-    details: { field, hint: '按 specs/06 §2.1 的参数表修正后重试。' },
+    details: { field, hint: '按参数说明修正后重试。' },
   })
 }
 

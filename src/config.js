@@ -74,6 +74,13 @@ export const Config = z.object({
   /** 允许内联数组的最大样本数；超出时要求使用文件路径。 */
   maxInlineSamples: z.natural().default(4096),
   /**
+   * `hydro_inspect` 返回的最大列数（默认 500）。
+   *
+   * 10 万列宽表的体检信封曾达 23 MB、并产生近 10 万条重复 warning；截断后用
+   * `columnsTruncated`/`columnsTotal` 显式声明，响应体积才可控。
+   */
+  maxInspectColumns: z.natural().default(500),
+  /**
    * 是否允许输入数据文件落在会话工作区之外。
    *
    * 默认 `false`（specs/07 R15）：`path` 解析后必须落在会话工作目录内，
@@ -82,8 +89,13 @@ export const Config = z.object({
   allowDataOutsideWorkspace: z.boolean().default(false),
   /** 单个输入文件的大小上限（字节，默认 256 MiB）；超限要求先切片/降采样。 */
   maxInputBytes: z.natural().default(268_435_456),
-  /** 输入文件指纹策略：mtime-size 更快，sha256 更严格。 */
-  hashStrategy: z.string().default('mtime-size'),
+  /**
+   * 输入文件指纹策略：默认 `sha256`（内容哈希，正确性优先）。
+   *
+   * `mtime-size` 只适合超大文件的显式选择：它不读内容，内容变了而大小与 mtime
+   * 没变时会误判为同一输入（用户实测的 P0）。
+   */
+  hashStrategy: z.string().default('sha256'),
 
   /** 是否把图类产物镜像到会话工作区，方便用户直接查看。 */
   mirrorPlots: z.boolean().default(true),

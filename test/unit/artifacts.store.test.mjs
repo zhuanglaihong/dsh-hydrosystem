@@ -622,6 +622,30 @@ test('TC-03-17b writeMeta 原子写入（tmp + rename）且补齐 schemaVersion'
  * TC-03-18：list
  * ------------------------------------------------------------------ */
 
+test('TC-03-18b listArtifacts 不静默漏报损坏产物：计入 skippedCorrupt（D6）', async () => {
+  const io = createMemoryIo()
+  const healthy = await seedSlot(io, { contentKey: `sha256:${'f'.repeat(64)}` })
+  // 造一个 meta.json 损坏的槽位（用户手工改坏 / 写入中断）。
+  const broken = resolveArtifactDir({
+    config: CONFIG,
+    dataset: 'demo',
+    basin: '001',
+    className: 'plot',
+    kind: 'timeseries',
+    contentKey: `sha256:${'9'.repeat(64)}`,
+    scope: 'single-basin',
+  })
+  await io.fs.mkdir(broken.dir)
+  await io.fs.writeFile(join(broken.dir, 'figure.png'), 'PAYLOAD')
+  await io.fs.writeFile(join(broken.dir, 'meta.json'), '{broken')
+
+  const result = await listArtifacts({ config: CONFIG, io })
+  assert.equal(result.items.length, 1, '正常产物照常返回')
+  assert.equal(result.items[0].artifactId, healthy.location.artifactId)
+  assert.equal(result.total, 1)
+  assert.equal(result.skippedCorrupt, 1, '损坏产物必须计入 skippedCorrupt，不能静默消失')
+})
+
 test('TC-03-18 listArtifacts 按 createdAt 倒序、支持过滤与 olderThanDays', async () => {
   const io = createMemoryIo()
   const older = await seedSlot(io, {
@@ -645,7 +669,9 @@ test('TC-03-18 listArtifacts 按 createdAt 倒序、支持过滤与 olderThanDay
     basin: '001',
   })
 
-  const all = await listArtifacts({ config: CONFIG, io })
+  /** @param {{items: any[], skippedCorrupt: number}} result */
+  const itemsOf = (result) => result.items
+  const all = itemsOf(await listArtifacts({ config: CONFIG, io }))
   assert.equal(all.length, 3)
   assert.deepEqual(
     all.map((item) => item.artifactId),
@@ -654,27 +680,27 @@ test('TC-03-18 listArtifacts 按 createdAt 倒序、支持过滤与 olderThanDay
   assert.equal(all[0].class, 'diagnose')
   assert.ok(all[0].bytes > 0)
 
-  const byDataset = await listArtifacts({ config: CONFIG, io, dataset: 'demo' })
+  const byDataset = itemsOf(await listArtifacts({ config: CONFIG, io, dataset: 'demo' }))
   assert.equal(byDataset.length, 2)
 
-  const byBasin = await listArtifacts({ config: CONFIG, io, basin: '001' })
+  const byBasin = itemsOf(await listArtifacts({ config: CONFIG, io, basin: '001' }))
   assert.equal(byBasin.length, 2)
   assert.ok(byBasin.every((item) => item.basins.includes('001')))
 
-  const byClass = await listArtifacts({ config: CONFIG, io, className: 'diagnose' })
+  const byClass = itemsOf(await listArtifacts({ config: CONFIG, io, className: 'diagnose' }))
   assert.deepEqual(byClass.map((item) => item.artifactId), [otherClass.location.artifactId])
 
-  const byKind = await listArtifacts({ config: CONFIG, io, kind: 'metrics' })
+  const byKind = itemsOf(await listArtifacts({ config: CONFIG, io, kind: 'metrics' }))
   assert.equal(byKind.length, 1)
 
-  const olderThan = await listArtifacts({
+  const olderThan = itemsOf(await listArtifacts({
     config: CONFIG,
     io,
     olderThanDays: 400,
     now: '2026-06-01T00:00:00.000Z',
-  })
+  }))
   assert.deepEqual(olderThan.map((item) => item.artifactId), [older.location.artifactId])
 
-  const limited = await listArtifacts({ config: CONFIG, io, limit: 1 })
+  const limited = itemsOf(await listArtifacts({ config: CONFIG, io, limit: 1 }))
   assert.equal(limited.length, 1)
 })

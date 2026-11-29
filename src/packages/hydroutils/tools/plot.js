@@ -94,11 +94,11 @@ function seriesItemParameters() {
     ...dataSpecParameters(),
     label: {
       type: 'string',
-      description: '图例名（缺省用 basinId 或 series-N）；纯表现字段，不参与复用键。',
+      description: '图例名（缺省用 basinId 或 series-N）。会改变图上文字，因此参与复用键：改了就会重新出图。',
     },
     style: {
       type: 'string',
-      description: '线段样式（"-" 实线 / "--" 虚线 / ":" 点线 / "-." 点划线）；纯表现字段。',
+      description: '线段样式（"-" 实线 / "--" 虚线 / ":" 点线 / "-." 点划线）。会改变像素，参与复用键：改了就会重新出图。',
     },
     latColumn: {
       type: 'string',
@@ -167,7 +167,7 @@ export function createPlotToolDefinition(deps) {
         default: false,
         description: 'true 时每个流域单独出图（每图一个文件、独立 artifactId）。',
       },
-      title: { type: 'string', description: '图标题（纯表现字段，不参与复用键）。' },
+      title: { type: 'string', description: '图标题。参与复用键：只改标题也会重新出图（不会命中旧图）。' },
       xlabel: { type: 'string', description: 'x 轴标签。' },
       ylabel: { type: 'string', description: 'y 轴标签。' },
       legend: { type: 'boolean', default: true, description: '是否画图例。' },
@@ -234,6 +234,10 @@ export function createPlotToolDefinition(deps) {
             },
           },
           dataset: { type: 'string', required: true, description: '产物所属数据集 id（跨多个时为最后一个可用值，见 datasets）。' },
+          datasetInput: {
+            type: 'string',
+            description: '调用方传的 dataset 原值（被规范化/哈希时靠它认出自己的项目）。',
+          },
           datasets: {
             type: 'array',
             items: { type: 'string' },

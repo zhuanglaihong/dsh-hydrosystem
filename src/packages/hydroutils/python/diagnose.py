@@ -142,7 +142,7 @@ def _diag(text):
 # ----------------------------------------------------------------------
 
 
-def load_series(spec, root=None, allow_outside=False, max_bytes=None):
+def load_series(spec, root=None, allow_outside=False, max_bytes=None, problems=None):
     """读取一份序列，返回 ``(times, values)``。
 
     Args:
@@ -153,10 +153,15 @@ def load_series(spec, root=None, allow_outside=False, max_bytes=None):
             （见 :func:`_execute`），因此这条降级不会出现在工具调用里。
         allow_outside: 是否允许绝对路径落在 ``root`` 之外（R15）。
         max_bytes: 输入文件大小上限；``None`` 用 :data:`DEFAULT_MAX_INPUT_BYTES`。
+        problems: 可选列表；非空但**无法解析成数字**的数值单元格（``n/a`` / ``NA``
+            / ``null`` / ``—`` / ``-`` 等）会被追加为
+            ``{'column', 'label', 'value'}``，同时该位置按缺测（NaN）返回。
+            调用方（:func:`_execute`）据此决定 missingPolicy 与 warnings。
 
     Returns:
         tuple: ``(times, values)``。``times`` 为字符串列表或 ``None``（没有时间列）；
-        ``values`` 为浮点列表，缺测（NaN / inf / 空值）以 ``float('nan')`` 表示。
+        ``values`` 为浮点列表，缺测（NaN / inf / 空值 / 无法解析的 token）以
+        ``float('nan')`` 表示。
 
     Raises:
         HydroError: 形状不合法（INVALID_INPUT）、路径越界（INVALID_INPUT）或
@@ -172,7 +177,7 @@ def load_series(spec, root=None, allow_outside=False, max_bytes=None):
     if inline is not None:
         return _load_inline(inline)
     if path is not None:
-        return _load_file(spec, root, allow_outside, max_bytes)
+        return _load_file(spec, root, allow_outside, max_bytes, problems)
     raise HydroError('INVALID_INPUT', 'DataSpec 需要 path 或 inline 之一。')
 
 
@@ -191,12 +196,23 @@ def _load_inline(raw):
     return None, values
 
 
-def _load_file(spec, root, allow_outside=False, max_bytes=None):
+def _load_file(spec, root, allow_outside=False, max_bytes=None, problems=None):
     """按扩展名分派到 csv / json / npz 读取器（R3 / R15）。"""
     raw_path = spec.get('path')
     if not isinstance(raw_path, str) or raw_path.strip() == '':
         raise HydroError('INVALID_INPUT', 'path 必须是非空字符串。')
     path = _resolve_path(raw_path.strip(), root, allow_outside)
+    # W10：目录当文件时给出"指向的是目录"的明确提示，而不是误导性的"扩展名不受支持"。
+    if os.path.isdir(path):
+        raise HydroError(
+            'INVALID_INPUT',
+            'path 指向的是目录：%s。请给出目录里的具体数据文件（.csv / .json / .npz）。' % raw_path,
+            {
+                'path': raw_path,
+                'resolvedPath': path,
+                'hint': '把 path 改成目录里的某个文件，而不是目录本身。',
+            },
+        )
     extension = os.path.splitext(path)[1].lower()
     if extension not in SUPPORTED_EXTENSIONS:
         raise HydroError(
@@ -206,10 +222,10 @@ def _load_file(spec, root, allow_outside=False, max_bytes=None):
         )
     _assert_file_size(path, max_bytes)
     if extension == '.csv':
-        return _load_csv(path, spec)
+        return _load_csv(path, spec, problems)
     if extension == '.json':
-        return _load_json(path, spec)
-    return _load_npz(path, spec)
+        return _load_json(path, spec, problems)
+    return _load_npz(path, spec, problems)
 
 
 def _resolve_path(path, root, allow_outside=False):
@@ -306,7 +322,7 @@ def _normalize_max_bytes(raw):
     return value if value > 0 else DEFAULT_MAX_INPUT_BYTES
 
 
-def _load_csv(path, spec):
+def _load_csv(path, spec, problems=None):
     """CSV 读取（specs/07 R4）：``column`` 指定数值列，或两列（时间+数值）自动识别。"""
     rows = _read_csv_rows(path)
     names = [_text(cell) for cell in rows[0]]
@@ -321,7 +337,7 @@ def _load_csv(path, spec):
             time_index = _index_of(names, _require_string(time_column, 'timeColumn'), 'CSV 表头')
         else:
             time_index = _detect_time_column(names, exclude=value_index)
-        return _read_rows_by_index(rows[1:], value_index, time_index, column, len(names))
+        return _read_rows_by_index(rows[1:], value_index, time_index, column, len(names), problems)
 
     # 未指定 column：只允许两列，且要能识别出时间列
     if len(names) != 2:
@@ -335,11 +351,11 @@ def _load_csv(path, spec):
     detected = _detect_time_column(names)
     if detected is not None:
         value_index = 1 - detected
-        return _read_rows_by_index(rows[1:], value_index, detected, names[value_index], len(names))
+        return _read_rows_by_index(rows[1:], value_index, detected, names[value_index], len(names), problems)
 
     # 无表头但第一行形如「时间, 数值」：第一行也是数据
     if _looks_numeric_row(rows[0]) or (_looks_like_time(rows[0][0]) and _is_number(rows[0][1])):
-        return _read_rows_by_index(rows, 1, 0, '第 2 列', len(rows[0]))
+        return _read_rows_by_index(rows, 1, 0, '第 2 列', len(rows[0]), problems)
 
     raise HydroError(
         'INVALID_INPUT',
@@ -380,11 +396,14 @@ def _read_csv_rows(path):
     return rows
 
 
-def _read_rows_by_index(data_rows, value_index, time_index, value_label, header_len=None):
+def _read_rows_by_index(data_rows, value_index, time_index, value_label,
+                        header_len=None, problems=None):
     """按列下标把数据行转成 ``(times, values)``；缺单元格视为缺测。
 
     R17：数据行分隔出的字段数**多于**表头列数时视为解析异常（典型原因：未加引号
-    的千分位逗号 ``1,234`` 被拆成两格），直接报错而不是静默截断。
+    的千分位逗号 ``1,234`` 被拆成两格），直接报错而不是静默截断；**少于**表头
+    视为缺测（空值）。单元格非空但无法解析成数字时同样按缺测处理并记录到
+    ``problems``（R7）。
     """
     values = []
     times = [] if time_index is not None else None
@@ -405,13 +424,18 @@ def _read_rows_by_index(data_rows, value_index, time_index, value_label, header_
         if value_index >= len(row):
             values.append(float('nan'))
         else:
-            values.append(_cell_to_value(row[value_index], '%s 第 %d 行' % (value_label, offset + 1)))
+            values.append(_cell_to_value(
+                row[value_index],
+                '%s 第 %d 行' % (value_label, offset + 1),
+                problems,
+                value_label,
+            ))
         if times is not None:
             times.append(_text(row[time_index]) if time_index < len(row) else '')
     return times, values
 
 
-def _load_json(path, spec):
+def _load_json(path, spec, problems=None):
     """JSON 读取（specs/07 R4 / R16）：数组，或 ``{列名: 数组}``；统一 utf-8-sig。"""
     try:
         with open(path, 'r', encoding='utf-8-sig') as handle:
@@ -467,7 +491,7 @@ def _load_json(path, spec):
                 {'key': value_label},
             )
         values = [
-            _cell_to_value(item, 'JSON %s 第 %d 项' % (value_label, index + 1))
+            _cell_to_value(item, 'JSON %s 第 %d 项' % (value_label, index + 1), problems, value_label)
             for index, item in enumerate(series)
         ]
         times = _json_times(data, time_column, column if column is not None else value_label, values)
@@ -475,7 +499,7 @@ def _load_json(path, spec):
 
     if isinstance(data, list):
         if column is not None:
-            return _load_records(data, column, time_column)
+            return _load_records(data, column, time_column, problems)
         if any(isinstance(item, dict) for item in data):
             raise HydroError(
                 'INVALID_INPUT',
@@ -483,7 +507,7 @@ def _load_json(path, spec):
                 {'hint': '把序列存成纯数字数组，或用 {列名: 数组} 形式。'},
             )
         values = [
-            _cell_to_value(item, 'JSON 第 %d 项' % (index + 1))
+            _cell_to_value(item, 'JSON 第 %d 项' % (index + 1), problems)
             for index, item in enumerate(data)
         ]
         return None, values
@@ -494,7 +518,7 @@ def _load_json(path, spec):
     )
 
 
-def _load_records(records, column, time_column):
+def _load_records(records, column, time_column, problems=None):
     """``[{列名: 值}, …]`` 形式的 JSON 数组。"""
     values = []
     times = [] if time_column is not None else None
@@ -510,7 +534,7 @@ def _load_records(records, column, time_column):
                 'JSON 数组第 %d 项缺少键 %r。' % (index + 1, column),
                 {'column': column},
             )
-        values.append(_cell_to_value(record[column], 'JSON 第 %d 项' % (index + 1)))
+        values.append(_cell_to_value(record[column], 'JSON 第 %d 项' % (index + 1), problems, column))
         if times is not None:
             if time_column not in record:
                 raise HydroError(
@@ -546,7 +570,7 @@ def _json_times(data, time_column, value_key, values):
     return [_text(item) for item in series]
 
 
-def _load_npz(path, spec):
+def _load_npz(path, spec, problems=None):
     """``.npz`` 读取：numpy **只在这里惰性 import**（specs/07 §6 B）。"""
     try:
         import numpy
@@ -602,7 +626,7 @@ def _load_npz(path, spec):
         )
 
     values = [
-        _cell_to_value(item, 'npz 第 %d 项' % (index + 1))
+        _cell_to_value(item, 'npz 第 %d 项' % (index + 1), problems, column or '')
         for index, item in enumerate(array.ravel().tolist())
     ]
     if times is not None and len(times) != len(values):
@@ -648,8 +672,10 @@ def align_detail(obs, sim, missing_policy='error'):
     禁止把另一侧同一时间的值复用给多条观测（旧实现的静默错配）。
 
     Returns:
-        tuple: ``(pairs, warnings, n_dropped)``。``n_dropped`` 是**两侧**因重复
-        时间戳与无交集而未能参与配对的行数之和；``timeRange`` 的丢弃由调用方另计。
+        tuple: ``(pairs, warnings, n_dropped)``。``n_dropped`` 只统计**时间对齐**
+        造成的丢弃：两侧因重复时间戳与无交集而未能参与配对的行数之和；
+        ``timeRange`` 的丢弃由调用方另计。**按位置对齐不产生 n_dropped**——
+        长度不等直接报 ``INVALID_INPUT``（R5），不会发生截断。
 
     Raises:
         HydroError: 两侧都有时间但交集为空（DATA_PARSING_FAILED）；error 策略下
@@ -698,14 +724,26 @@ def align_detail(obs, sim, missing_policy='error'):
 
     if (obs_times is None) != (sim_times is None):
         warnings.append('仅一侧提供时间列，已按位置对齐；两侧都提供 timeColumn 可避免错位。')
-    n_dropped = abs(len(obs_values) - len(sim_values))
-    if n_dropped > 0:
-        warnings.append(
-            '两侧样本数不同（%d vs %d），已按位置对齐并截断到较短一侧（丢弃 %d 行）。'
-            % (len(obs_values), len(sim_values), n_dropped)
+
+    # P0-b（specs/07 R5）：按位置对齐时长度不等是**错误**，绝不截断。
+    # 截断会悄悄丢掉多出来的样本，却仍然给出一个看起来正常的 NSE —— 这正是
+    # 用户说的"算指标时静默丢数据很危险"。
+    if len(obs_values) != len(sim_values):
+        raise HydroError(
+            'INVALID_INPUT',
+            '按位置对齐要求两侧长度相等，实际观测 %d 个样本、模拟 %d 个样本。'
+            '请补 timeColumn 按时间对齐，或先把数据裁到等长后重试。'
+            % (len(obs_values), len(sim_values)),
+            {
+                'observedSamples': len(obs_values),
+                'simulatedSamples': len(sim_values),
+                'hint': '给两份数据都指定 timeColumn 可按时间取交集；'
+                        '若确实没有时间列，请先把两侧裁到同样的行数。',
+            },
         )
+
     pairs = [(None, left, right) for left, right in zip(obs_values, sim_values)]
-    return pairs, warnings, n_dropped
+    return pairs, warnings, 0
 
 
 def _dedupe_side(times, values, side, missing_policy):
@@ -1052,8 +1090,18 @@ def _execute(argv, stat_fn):
         )
     root = workspace_root if workspace_root != '' else None
 
-    observed = load_series(observed_spec, root, allow_outside, max_bytes)
-    simulated = load_series(simulated_spec, root, allow_outside, max_bytes)
+    # 无法解析的数值 token（n/a / NA / null / — / - …）按缺测处理（R7）：
+    # 先收集，再按 missingPolicy 决定「报错并给出可执行建议」还是「剔除 + warning」。
+    observed_problems = []
+    simulated_problems = []
+    observed = load_series(observed_spec, root, allow_outside, max_bytes, observed_problems)
+    simulated = load_series(simulated_spec, root, allow_outside, max_bytes, simulated_problems)
+    unparseable = (
+        summarize_unparseable('观测', observed_problems)
+        + summarize_unparseable('模拟', simulated_problems)
+    )
+    if unparseable and missing_policy == 'error':
+        raise _unparseable_error(unparseable)
 
     pairs, warnings, n_dropped = align_detail(observed, simulated, missing_policy)
     if time_range is not None:
@@ -1068,6 +1116,8 @@ def _execute(argv, stat_fn):
         pairs = kept
 
     valid_pairs, n_missing = split_missing(pairs)
+    if unparseable:
+        warnings.extend(_unparseable_warnings(unparseable))
 
     if missing_policy == 'error' and n_missing > 0:
         raise HydroError(
@@ -1091,7 +1141,7 @@ def _execute(argv, stat_fn):
         value = metrics_result[name]
         if math.isnan(value) or math.isinf(value):
             sanitized[name] = None
-            warnings.append('指标 %s 不是有限数值，已置为 null。' % name)
+            warnings.append(_null_metric_reason(name, valid_pairs))
         else:
             sanitized[name] = value
 
@@ -1110,6 +1160,42 @@ def _execute(argv, stat_fn):
         data['dataset'] = dataset
 
     return {'data': data, 'warnings': warnings}
+
+
+def _null_metric_reason(name, valid_pairs):
+    """指标为 null 的原因（D7）：必须具体到"为什么算不出来"，不能只说不是有限数值。
+
+    Args:
+        name: 指标名（NSE/KGE/FHV…）。
+        valid_pairs: 参与计算的 ``(time, obs, sim)`` 列表。
+
+    Returns:
+        str: 面向用户的 warning。
+    """
+    n_valid = len(valid_pairs)
+    observed = [pair[1] for pair in valid_pairs]
+    simulated = [pair[2] for pair in valid_pairs]
+    observed_constant = len(set(observed)) <= 1
+    simulated_constant = len(set(simulated)) <= 1
+    degenerate = observed_constant or simulated_constant
+
+    if name in ('FHV', 'FLV'):
+        # 上游 stat_error_i 用 round(0.98*n) 切分位：n 太小时切片为空 → NaN。
+        return (
+            '指标 %s 为 null：样本太少（nValid=%d），取不到 2%% 分位'
+            '（上游按 round(0.98*n) 切片，小样本时切片为空）。' % (name, n_valid)
+        )
+    if name == 'NSE':
+        if observed_constant:
+            return '指标 NSE 为 null：观测为常量序列（方差为 0），NSE 的分母为 0。'
+    elif name == 'KGE':
+        if degenerate:
+            side = '观测' if observed_constant else '模拟'
+            return '指标 KGE 为 null：%s为常量序列（方差为 0），KGE 的分母无意义。' % side
+    elif name in ('Corr', 'R2'):
+        if degenerate:
+            return '指标 %s 为 null：任一侧方差为 0，相关系数无定义。' % name
+    return '指标 %s 为 null：上游返回非有限值（样本不足或序列退化），无法计算。' % name
 
 
 def _side_block(spec, samples):
@@ -1208,8 +1294,17 @@ def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _cell_to_value(cell, label):
-    """把单元格转浮点数：空值 → NaN（缺测），非数字文本 → DATA_PARSING_FAILED。"""
+def _cell_to_value(cell, label, problems=None, column=None):
+    """把单元格转浮点数：空值与**无法解析的非空 token** 一律视为缺测（R7）。
+
+    统一规则（与 ``inspector`` 的 ``missingPct`` 口径一致）：``n/a`` / ``NA`` /
+    ``null`` / ``—`` / ``-`` 等非空但不能解析成数字的 token 记作 ``NaN``，并把
+    ``{'column', 'label', 'value'}`` 追加到 ``problems``，由调用方按 missingPolicy
+    决定「报错并给出可执行建议」还是「剔除并计入 nMissing + warning」。
+
+    不再直接抛 ``DATA_PARSING_FAILED``：同一份脏数据在 inspect 里是缺测、在
+    diagnose 里却报错，是用户实测发现的 P0 矛盾。
+    """
     if cell is None:
         return float('nan')
     if _is_number(cell):
@@ -1220,11 +1315,82 @@ def _cell_to_value(cell, label):
     try:
         return float(text)
     except ValueError:
-        raise HydroError(
-            'DATA_PARSING_FAILED',
-            '%s 不是数字：%r。' % (label, cell),
-            {'value': str(cell), 'hint': '数值列里出现文本；检查列名是否指错，或先用 hydro_convert 清洗。'},
+        if problems is not None:
+            problems.append({
+                'column': _text(column),
+                'label': label,
+                'value': text,
+            })
+        return float('nan')
+
+
+# 每条 warnings/错误文案里最多展示几个示例值（避免长消息刷屏）。
+UNPARSEABLE_EXAMPLE_LIMIT = 3
+
+
+def summarize_unparseable(side, problems):
+    """按列聚合一侧的「无法解析」记录（保持首次出现的顺序）。
+
+    Args:
+        side: ``'观测'`` 或 ``'模拟'``，用于文案。
+        problems: :func:`load_series` 收集到的记录列表。
+
+    Returns:
+        list: ``[{'side', 'column', 'count', 'examples'}]``；没有记录时为空列表。
+    """
+    grouped = {}
+    order = []
+    for item in problems or []:
+        column = _text(item.get('column'))
+        if column not in grouped:
+            grouped[column] = {'side': side, 'column': column, 'count': 0, 'examples': []}
+            order.append(column)
+        entry = grouped[column]
+        entry['count'] += 1
+        value = _text(item.get('value'))
+        if value not in entry['examples'] and len(entry['examples']) < UNPARSEABLE_EXAMPLE_LIMIT:
+            entry['examples'].append(value)
+    return [grouped[column] for column in order]
+
+
+def _unparseable_label(entry):
+    """一条聚合记录的「哪里」文案：``观测侧数值列 q`` / ``观测侧数值列``。"""
+    column = entry.get('column') or ''
+    side = entry.get('side') or '输入数据'
+    if column == '':
+        return '%s侧数值列' % side
+    return '%s侧数值列 %s' % (side, column)
+
+
+def _unparseable_warnings(entries):
+    """drop 策略下披露无法解析的 token（列名 + 示例值 + 已计入 nMissing）。"""
+    warnings = []
+    for entry in entries:
+        examples = '、'.join(str(value) for value in entry['examples'])
+        warnings.append(
+            '%s 有 %d 个无法解析的值（示例：%s），已按缺测处理并计入 nMissing。'
+            % (_unparseable_label(entry), entry['count'], examples)
         )
+    return warnings
+
+
+def _unparseable_error(entries):
+    """error 策略下的可执行错误：总数 + 示例 + 两条出路。"""
+    total = sum(entry['count'] for entry in entries)
+    first = entries[0]
+    examples = '、'.join(str(value) for value in first['examples'])
+    return HydroError(
+        'DATA_PARSING_FAILED',
+        '%s 存在 %d 个无法解析的数值（示例：%s）。可以改成空值，'
+        '或用 missingPolicy:\'drop\' 跳过。'
+        % (_unparseable_label(first), total, examples),
+        {
+            'nUnparseable': total,
+            'unparseable': entries,
+            'hint': '把 n/a、—、- 这类占位符改成空单元格；确认可以丢弃时改传 '
+                    'missingPolicy:"drop"（会剔除并计入 nMissing）。',
+        },
+    )
 
 
 def _is_missing(value):

@@ -381,6 +381,17 @@ def load_series(spec, root=None, allow_outside=False, max_bytes=None):
         raise HydroError('INVALID_INPUT', 'DataSpec 需要 path 或 inline 之一。')
 
     resolved = _resolve_path(_require_string(path, 'path'), root, allow_outside)
+    # W10：目录当文件时给出明确提示，而不是误导性的"扩展名不受支持"。
+    if os.path.isdir(resolved):
+        raise HydroError(
+            'INVALID_INPUT',
+            'path 指向的是目录：%s。请给出目录里的具体数据文件（.csv / .json / .npz）。' % path,
+            {
+                'path': path,
+                'resolvedPath': resolved,
+                'hint': '把 path 改成目录里的某个文件，而不是目录本身。',
+            },
+        )
     extension = os.path.splitext(resolved)[1].lower()
     if extension not in SUPPORTED_EXTENSIONS:
         raise HydroError(
@@ -407,6 +418,16 @@ def load_column(spec, column, root=None, allow_outside=False, max_bytes=None):
         )
     path = _require_string(spec.get('path'), 'path')
     resolved = _resolve_path(path, root, allow_outside)
+    if os.path.isdir(resolved):
+        raise HydroError(
+            'INVALID_INPUT',
+            'path 指向的是目录：%s。请给出目录里的具体数据文件（.csv / .json / .npz）。' % path,
+            {
+                'path': path,
+                'resolvedPath': resolved,
+                'hint': '把 path 改成目录里的某个文件，而不是目录本身。',
+            },
+        )
     extension = os.path.splitext(resolved)[1].lower()
     if extension == '.csv':
         rows = _read_csv_rows(resolved)

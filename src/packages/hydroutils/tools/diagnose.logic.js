@@ -72,19 +72,26 @@ export const DIAGNOSE_DESCRIPTION = [
   '',
   '指标（metrics 可给子集，默认 NSE/KGE/RMSE）：NSE、KGE、RMSE、Bias、ubRMSE、Corr、R2、FHV、FLV。',
   '',
-  '输入：observed 与 simulated 各给一个 DataSpec，path 与 inline 二选一。',
+  '输入：observed 与 simulated 各给一个 DataSpec 对象（path 与 inline 二选一）。',
+  '照抄下面两种写法即可 —— DataSpec 就是个对象，里面放 inline 数组或文件路径：',
+  '  内联：{ "inline": [1,2,3], "unit": "mm/d", "basinId": "demo" }',
+  '  文件：{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }',
+  '（observed 与 simulated 各一个这样的对象；不能直接传数字数组。）',
+  '',
   '- path：.csv / .json / .npz 文件；相对路径按**会话工作目录**解析，解析后必须落在工作区内（越界会被拒绝）；',
   '- inline：直接给数字数组，长度 2..maxInlineSamples（默认 4096）；',
   '- CSV 用 column 指定数值列（文件恰有两列时自动识别），JSON 用键名，.npz 用数组名；',
   '- 可选 timeColumn 指定时间列；两侧都有时间时按时间取交集对齐。',
+  '  没有时间列时按位置对齐，两侧**长度必须相等**，否则报 INVALID_INPUT（不会静默截断）。',
   '',
   '缺测策略：missingPolicy 默认 "error"，任一序列含 NaN/inf/空值即失败；改成 "drop" 则剔除缺测并在 nMissing 汇报。',
+  '数值列里 n/a、NA、null、—、- 这类无法解析的值与空值同等对待（算缺测，不是格式错误）。',
   '同一侧出现重复时间戳时：error 直接失败（点名日期），drop 保留首条并在 nDropped 汇报丢弃数。',
   '',
   '可选参数：timeRange 为 ["YYYY-MM-DD","YYYY-MM-DD"]（两端含，对齐后过滤）；dataset/basinId 仅作标签回显。',
   '',
-  '返回 metrics（仅请求的键，无法计算时为 null）、nValid、nMissing、nDropped（因无交集/重复时间/timeRange 未参与的行数），',
-  '以及 observed/simulated 各侧文件真实行数。',
+  '返回 metrics（仅请求的键，无法计算时为 null）、nValid、nMissing、nDropped',
+  '（因时间无交集/重复时间/timeRange 未参与的行数），以及 observed/simulated 各侧文件真实行数。',
   '环境未准备时会报 ENV_NOT_READY，先调用 hydro_workspace({action:"ensure"}) 再重试。',
 ].join('\n')
 
@@ -424,7 +431,8 @@ function assertSupportedExtension(path, side) {
   const supported = supportedExtensionList().join(' / ')
   throw new HydroToolError(
     ERROR_CODES.INVALID_INPUT,
-    `${side}.path 的文件类型 ${raw === '' ? '（无扩展名）' : JSON.stringify(raw)} 不受支持；` +
+    `${side}.path 的文件类型 ${raw === '' ? '（无扩展名）' : JSON.stringify(raw)} 不受支持；`
+      + '如果 path 指向的是目录，请给出目录里的具体数据文件；' +
       `只支持 ${supported}。`,
     {
       details: {
@@ -1037,7 +1045,7 @@ function normalizeStringArray(value) {
  */
 function invalidField(field, reason) {
   return new HydroToolError(ERROR_CODES.INVALID_INPUT, `${field} ${reason}`, {
-    details: { field, hint: '按 spec §2.1 的参数表修正后重试。' },
+    details: { field, hint: '按参数说明修正后重试。' },
   })
 }
 

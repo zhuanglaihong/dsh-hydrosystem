@@ -65,13 +65,15 @@
     artifactId: string, dataset: string, basins: string[], class: string, kind: string,
     createdAt: string, path: string, bytes: number,
   }>,
-  total: number, offset: number, limit: number, hints: string[],
+  total: number, offset: number, limit: number,
+  skippedCorrupt?: number,   // 有 N 个产物元数据损坏、已跳过（0/无损坏时省略）
+  hints: string[],
 }
 
 // prune
 { action: 'prune', dryRun: boolean, removed: string[], kept: number, bytesFreed: number, hints: string[] }
 
-// datasets（P8 前返回空列表 + 说明）
+// datasets（当前版本没有数据集注册表：返回空列表 + 说明）
 { action: 'datasets', items: Array<{ id, type, basins, timeRange, artifactCount }>, total: number, hints: string[] }
 ```
 
@@ -81,6 +83,11 @@
 2. 五个 action 各自何时用（**一句一个**）。
 3. 明确：`ensure` 首次约需数分钟且需网络；`status` 不会修改任何东西。
 4. 明确：产物按数据集/流域组织在 `$DSH_HOME`，不在工作区；工作区只有图的镜像。
+5. 面向模型的文案（description 与 hints）**不得出现内部代号**（里程碑编号、规格章节号、
+   实现术语如"槽位"）；用户看不懂的缩写一律换成可执行的说法。
+6. **`datasets` 的描述必须与实现一致**：当前版本没有数据集注册表，该 action 恒返回
+   空列表；描述要写明这一点并建议用 `{action:'list'}` 查看实际产物，
+   **不得**承诺"已登记数据集"（用户实测的 W7）。
 
 ## 3. 行为规则
 
@@ -93,9 +100,10 @@
 | R5 | `list` 按 `createdAt` 倒序；过滤条件全部为 AND |
 | R6 | `prune` 默认 `dryRun:false`；必须先算清单再删，删除失败的单条记 warning 不中断 |
 | R7 | `prune` 对 `ttlDays===null` **或 `0`** 的类一律跳过（`0` 与 `null` 同义：永不自动删除）。判据来自 `config.retention`；`deps.artifacts.prune` 收到的 `retention` 必须是**已过滤**后的值 |
-| R8 | `datasets` 在注册表为空时返回 `items: []` + `hints:['尚无已注册数据集']`，不报错 |
+| R8 | `datasets` 在注册表为空时返回 `items: []` + hints，不报错。hint 必须是用户能懂的话（如"当前版本还没有数据集注册表；产物按数据集目录存放，可用 `{action:'list'}` 查看"），**不得出现内部里程碑代号或规格编号** |
 | R9 | 任何 action 都不得修改用户原始数据文件 |
 | R10 | `concurrencySafe`：`status`/`list`/`datasets` 为 true；`ensure`/`prune` 为 false |
+| R11 | **`list` 不得静默漏报**：meta 不可读的产物跳过不报错，但必须计入 `skippedCorrupt`，并在 hints 说明「有 N 个产物元数据损坏，已跳过；可用 prune 隔离」。**不得**在这种情况下给"先运行 diagnose 或 plot"之类的误导性提示（用户实测的 D6） |
 
 ## 4. 错误与 hints
 
@@ -105,7 +113,8 @@
 | 环境未准备（其他工具） | `ENV_NOT_READY` | 同上，附 `python --version` 缺失说明 |
 | **环境正在准备中**（`provisioning.active===true`） | 不抛错（status）/ `ENV_NOT_READY`（其他工具） | 「环境正在准备（约剩 N 秒），无需操作，稍后重试」——**不得**再要求用户发起 prepare/ensure |
 | ensure 失败 | 透传 04 的分类 | 网络→镜像建议；编译→指向 logs |
-| list 无结果 | 成功返回空 + hint | 「当前过滤条件下没有产物；先运行 diagnose 或 plot」 |
+| list 无结果 | 成功返回空 + hint | 「当前过滤条件下没有产物；产物目前来自 plot 与 convert（指标结果不落产物，只返回数值）」——**不得**写"先运行 diagnose"，diagnose 不落产物 |
+| list 有损坏产物 | 成功 + `skippedCorrupt` | 「有 N 个产物元数据损坏，已跳过；可用 prune 隔离（或加 force:true 重建）」——**不得**给"先运行 diagnose 或 plot" |
 | prune 无可删 | 成功 + hint | 「没有超期产物（保留策略：plot 30 天 / diagnose 90 天 / convert 7 天）」 |
 
 ## 5. 配置项
@@ -133,6 +142,8 @@
 | TC-05-13 | 注册表为空 | `datasets` | `items:[]` + 提示，不报错 |
 | TC-05-14 | 并发安全标记 | 检查工具定义 | `status/list/datasets` 为 true，`ensure/prune` 为 false |
 | TC-05-15 | 描述质量 | 读 description | 含全部五个 action 名，且每人一句用途 |
+| TC-05-16 | 产物库有 2 个 meta.json 损坏、1 个正常 | `list` | 正常项照常返回；`skippedCorrupt===2`；hints 含"损坏"与 `prune`；**不含**"运行 diagnose"（D6） |
+| TC-05-17 | 读 `WORKSPACE_DESCRIPTION` | 静态断言 | `datasets` 一行写明"当前版本没有注册表"并建议用 `list`；**不出现**"已登记数据集"（W7） |
 
 ## 7. 未决问题
 

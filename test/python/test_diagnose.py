@@ -280,6 +280,116 @@ class AlignTest(DiagnoseTestBase):
         self.assertIn('按位置对齐', warnings[0])
 
 
+class UnparseableTokenTest(DiagnoseTestBase):
+    """P0-a：数值列里非空但无法解析的 token 一律视为缺测（specs/07 R7）。"""
+
+    def test_tc_07_31_unparseable_token_with_error_policy_fails_actionably(self):
+        obs_csv = self.write_text(
+            'obs_dirty.csv',
+            'date,q\n2020-01-01,1.0\n2020-01-02,n/a\n2020-01-03,3.0\n',
+        )
+        code, envelope = self.run_main({
+            'observed': {'path': obs_csv, 'column': 'q'},
+            'simulated': {'inline': [1.1, 2.1, 3.1]},
+            'missingPolicy': 'error',
+        })
+        self.assertEqual(code, 2, envelope)
+        self.assertFalse(envelope['ok'])
+        self.assertEqual(envelope['error']['code'], 'DATA_PARSING_FAILED')
+        message = envelope['error']['message']
+        self.assertIn('无法解析', message)
+        self.assertIn('n/a', message, 'message 必须给出示例值')
+        self.assertIn("missingPolicy:'drop'", message, 'message 必须给出可执行出路')
+        self.assertIn('空值', message, 'message 必须说明可以改成空值')
+        self.assertEqual(envelope['error']['retryable'], False)
+
+    def test_tc_07_32_unparseable_token_with_drop_policy_succeeds(self):
+        obs_csv = self.write_text(
+            'obs_drop_dirty.csv',
+            'date,q\n2020-01-01,1.0\n2020-01-02,n/a\n2020-01-03,3.0\n',
+        )
+        code, envelope = self.run_main({
+            'observed': {'path': obs_csv, 'column': 'q'},
+            'simulated': {'inline': [1.1, 2.1, 3.1]},
+            'missingPolicy': 'drop',
+        })
+        self.assertEqual(code, 0, envelope)
+        self.assertEqual(envelope['data']['nMissing'], 1, 'n/a 必须计入 nMissing')
+        self.assertEqual(envelope['data']['nValid'], 2)
+        self.assertEqual(envelope['data']['observed']['samples'], 3, 'samples 仍是文件真实行数')
+        joined = '\n'.join(envelope['warnings'])
+        self.assertIn('q', joined, 'warnings 必须点名列名')
+        self.assertIn('n/a', joined, 'warnings 必须给出示例值')
+
+    def test_tc_07_32b_dash_and_null_tokens_are_missing_too(self):
+        """`-` / `null` / `—` 与 `n/a` 同等对待：drop 下都必须成功。"""
+        obs_csv = self.write_text(
+            'obs_tokens.csv',
+            'q\n1.0\n-\n3.0\nnull\n5.0\n—\n',
+        )
+        code, envelope = self.run_main({
+            'observed': {'path': obs_csv, 'column': 'q'},
+            'simulated': {'inline': [1.1, 2.1, 3.1, 4.1, 5.1, 6.1]},
+            'missingPolicy': 'drop',
+        })
+        self.assertEqual(code, 0, envelope)
+        self.assertEqual(envelope['data']['nMissing'], 3)
+        self.assertEqual(envelope['data']['nValid'], 3)
+
+    def test_tc_07_32c_json_string_null_is_missing(self):
+        obs_json = self.write_json('obs_null.json', {'q': [1.0, 'null', 3.0]})
+        code, envelope = self.run_main({
+            'observed': {'path': obs_json, 'column': 'q'},
+            'simulated': {'inline': [1.1, 2.1, 3.1]},
+            'missingPolicy': 'drop',
+        })
+        self.assertEqual(code, 0, envelope)
+        self.assertEqual(envelope['data']['nMissing'], 1)
+
+
+class PositionalAlignmentTest(DiagnoseTestBase):
+    """P0-b：按位置对齐时长度不等必须报错，绝不静默截断（specs/07 R5）。"""
+
+    def test_tc_07_33_positional_length_mismatch_fails(self):
+        obs = [float(index) for index in range(12)]
+        sim = [float(index) + 0.5 for index in range(13)]
+        code, envelope = self.run_main({
+            'observed': {'inline': obs},
+            'simulated': {'inline': sim},
+        })
+        self.assertEqual(code, 2, envelope)
+        self.assertFalse(envelope['ok'])
+        self.assertEqual(envelope['error']['code'], 'INVALID_INPUT')
+        message = envelope['error']['message']
+        self.assertIn('12', message, 'message 必须给出观测侧长度')
+        self.assertIn('13', message, 'message 必须给出模拟侧长度')
+        self.assertIn('timeColumn', message, '必须提示补 timeColumn 按时间对齐')
+        self.assertIn('等长', message, '必须提示先把数据裁到等长')
+
+    def test_tc_07_34_one_side_has_time_and_lengths_differ_fails(self):
+        obs_csv = self.write_text(
+            'obs_t.csv',
+            'date,q\n2020-01-01,1.0\n2020-01-02,2.0\n2020-01-03,3.0\n',
+        )
+        code, envelope = self.run_main({
+            'observed': {'path': obs_csv, 'column': 'q'},
+            'simulated': {'inline': [1.1, 2.1]},
+        })
+        self.assertEqual(code, 2, envelope)
+        self.assertEqual(envelope['error']['code'], 'INVALID_INPUT')
+        self.assertIn('3', envelope['error']['message'])
+        self.assertIn('2', envelope['error']['message'])
+
+    def test_tc_07_34b_equal_length_positional_alignment_still_works(self):
+        code, envelope = self.run_main({
+            'observed': {'inline': [1.0, 2.0, 3.0]},
+            'simulated': {'inline': [1.1, 2.1, 3.1]},
+        })
+        self.assertEqual(code, 0, envelope)
+        self.assertEqual(envelope['data']['nValid'], 3)
+        self.assertEqual(envelope['data']['nDropped'], 0)
+
+
 class MissingTest(DiagnoseTestBase):
     def test_tc_07_16_nan_with_error_policy_fails_with_count(self):
         """TC-07-16：存在 NaN 且 error 策略 → 失败，message 含缺测数。"""
@@ -364,17 +474,20 @@ class LoaderTest(DiagnoseTestBase):
         self.assertEqual(times, ['2018-01-01', '2018-01-02'])
         self.assertEqual(values, [1.5, 2.5])
 
-    def test_tc_07_19c_csv_missing_cell_becomes_nan_and_bad_text_fails(self):
-        """空单元格 → NaN（交由缺测策略处理）；非数字文本 → DATA_PARSING_FAILED。"""
+    def test_tc_07_19c_csv_missing_cell_becomes_nan_and_bad_text_is_missing(self):
+        """空单元格与非空但无法解析的 token 都是缺测（R7，与 inspect 统一）。"""
         csv_path = self.write_text('nan.csv', 'q\n1\n\n3\n')
         _times, values = diagnose.load_series({'path': csv_path, 'column': 'q'})
         self.assertEqual(len(values), 3)
         self.assertTrue(math.isnan(values[1]))
 
         bad_path = self.write_text('bad.csv', 'q\n1\nabc\n3\n')
-        with self.assertRaises(diagnose.HydroError) as ctx:
-            diagnose.load_series({'path': bad_path, 'column': 'q'})
-        self.assertEqual(ctx.exception.code, 'DATA_PARSING_FAILED')
+        problems = []
+        _times, values = diagnose.load_series({'path': bad_path, 'column': 'q'}, problems=problems)
+        self.assertEqual(len(values), 3)
+        self.assertTrue(math.isnan(values[1]), '无法解析的 token 必须变成缺测')
+        self.assertEqual(len(problems), 1, '无法解析的 token 必须被记录，供 warnings/错误文案使用')
+        self.assertEqual(problems[0]['value'], 'abc')
 
     def test_tc_07_19d_csv_missing_column_fails(self):
         csv_path = self.write_text('nocol.csv', 'date,q\n2018-01-01,1.5\n')
@@ -903,6 +1016,71 @@ class DegenerateDataTest(DiagnoseTestBase):
         warnings = envelope['warnings']
         self.assertTrue(any('NSE' in line for line in warnings))
         self.assertTrue(any('FHV' in line for line in warnings))
+
+
+class NullReasonWarningsTest(DiagnoseTestBase):
+    """D7：指标为 null 时 warning 必须说清原因，而不是只说“不是有限数值”。"""
+
+    def test_tc_07_36_constant_series_null_explains_zero_variance(self):
+        def nan_stat(obs, sim):
+            return {
+                'NSE': float('nan'),
+                'KGE': float('nan'),
+                'RMSE': 1.0,
+                'Bias': 0.0,
+                'ubRMSE': 1.0,
+                'Corr': float('nan'),
+                'R2': float('nan'),
+                'FHV': 0.1,
+                'FLV': 0.05,
+            }
+
+        code, envelope = self.run_main({
+            'observed': {'inline': [0, 0, 0, 0]},
+            'simulated': {'inline': [1, 2, 3, 4]},
+            'metrics': ['NSE', 'KGE'],
+        }, stat_fn=nan_stat)
+        self.assertEqual(code, 0, envelope)
+        self.assertIsNone(envelope['data']['metrics']['NSE'])
+        self.assertIsNone(envelope['data']['metrics']['KGE'])
+        joined = '\n'.join(envelope['warnings'])
+        self.assertIn('NSE', joined)
+        self.assertIn('KGE', joined)
+        self.assertIn('方差', joined, '必须说明方差为 0：%r' % (envelope['warnings'],))
+        self.assertIn('常量', joined, '必须说明是常量序列：%r' % (envelope['warnings'],))
+        self.assertNotIn('不是有限数值，已置为 null', joined, '不得只给泛泛的“不是有限数值”')
+
+    def test_tc_07_37_small_sample_null_explains_percentile(self):
+        def nan_stat(obs, sim):
+            return {
+                'NSE': 0.5, 'KGE': 0.5, 'RMSE': 1.0, 'Bias': 0.0,
+                'ubRMSE': 1.0, 'Corr': 0.5, 'R2': 0.25,
+                'FHV': float('nan'), 'FLV': float('nan'),
+            }
+
+        observed = [1, 2, 3, 4, 5, 6, 7, 8]
+        code, envelope = self.run_main({
+            'observed': {'inline': observed},
+            'simulated': {'inline': [1.1, 2.1, 3.1, 4.1, 5.1, 6.1, 7.1, 8.1]},
+            'metrics': ['FHV', 'FLV'],
+        }, stat_fn=nan_stat)
+        self.assertEqual(code, 0, envelope)
+        joined = '\n'.join(envelope['warnings'])
+        self.assertIn('FHV', joined)
+        self.assertIn('2%', joined, '必须说明取不到 2%% 分位：%r' % (envelope['warnings'],))
+        self.assertIn('样本', joined, '必须说明样本太少：%r' % (envelope['warnings'],))
+
+    def test_tc_07_38_directory_path_is_rejected_explicitly(self):
+        directory = os.path.join(self.tmpdir, 'a-directory.csv')
+        os.makedirs(directory, exist_ok=True)
+        code, envelope = self.run_main({
+            'observed': {'path': directory},
+            'simulated': {'inline': [1, 2]},
+        })
+        self.assertEqual(code, 2, envelope)
+        self.assertEqual(envelope['error']['code'], 'INVALID_INPUT')
+        self.assertIn('目录', envelope['error']['message'])
+        self.assertNotIn('不受支持', envelope['error']['message'])
 
 
 class StatInputContractTest(DiagnoseTestBase):

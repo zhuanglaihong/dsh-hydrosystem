@@ -26,6 +26,26 @@ export const HASH_STRATEGIES = Object.freeze(
   /** @type {['mtime-size', 'sha256']} */ (['mtime-size', 'sha256']),
 )
 
+/**
+ * 默认的输入指纹策略。
+ *
+ * **内容哈希**（正确性优先）：`mtime-size` 会把"内容改了、大小与 mtime 没变"误判为
+ * 同一输入，从而返回旧产物（用户实测的 P0：新统计配旧文件）。数据工具里正确性
+ * 比毫秒级开销重要；超大文件可显式改 `'mtime-size'`。
+ *
+ * @type {'sha256'}
+ */
+export const DEFAULT_HASH_STRATEGY = 'sha256'
+
+/**
+ * 默认的 `hydro_inspect` 列数上限。
+ *
+ * 10 万列宽表曾返回 23 MB + 近 10 万条重复 warning（用户实测的 P1）；
+ * 截断并用 `columnsTruncated`/`columnsTotal` 显式声明，体积才可控。
+ * @type {number}
+ */
+export const DEFAULT_MAX_INSPECT_COLUMNS = 500
+
 /** 默认的 hydroutils 版本。 */
 const DEFAULT_HYDROUTILS_VERSION = '0.2.0'
 /** 默认的单次环境安装超时（毫秒）。 */
@@ -76,6 +96,7 @@ const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils'])
  * @property {string} hydroutilsVersion - 固定的 hydroutils 版本。
  * @property {number} installTimeoutMs - 单次环境安装超时（毫秒）。
  * @property {number} maxInlineSamples - 允许内联的最大样本数。
+ * @property {number} maxInspectColumns - hydro_inspect 返回的最大列数（正整数）。
  * @property {boolean} allowDataOutsideWorkspace - 是否允许输入数据落在会话工作区之外（默认 false）。
  * @property {number} maxInputBytes - 单个输入文件的大小上限（字节，默认 256 MiB）。
  * @property {'mtime-size'|'sha256'} hashStrategy - 输入指纹策略。
@@ -149,6 +170,7 @@ export function normalizeConfig(raw, env = process.env) {
     hydroutilsVersion: nonEmptyString(config.hydroutilsVersion, DEFAULT_HYDROUTILS_VERSION),
     installTimeoutMs: toCount(config.installTimeoutMs, DEFAULT_INSTALL_TIMEOUT_MS),
     maxInlineSamples: toCount(config.maxInlineSamples, DEFAULT_MAX_INLINE_SAMPLES),
+    maxInspectColumns: toPositiveCount(config.maxInspectColumns, DEFAULT_MAX_INSPECT_COLUMNS),
     // 只有显式 true 才放宽：'true' / 1 之类的「真值」不静默放宽路径边界（R15）
     allowDataOutsideWorkspace: config.allowDataOutsideWorkspace === true,
     maxInputBytes: toCount(config.maxInputBytes, DEFAULT_MAX_INPUT_BYTES),
@@ -176,7 +198,7 @@ export function normalizeConfig(raw, env = process.env) {
  * @throws {Error} 值不在枚举内时抛出，message 列出全部合法值。
  */
 function resolveHashStrategy(value) {
-  if (value === undefined || value === null) return HASH_STRATEGIES[0]
+  if (value === undefined || value === null) return DEFAULT_HASH_STRATEGY
   const strategy = typeof value === 'string' ? value : String(value)
   if (!HASH_STRATEGIES.includes(/** @type {any} */ (strategy))) {
     throw new Error(
@@ -207,6 +229,23 @@ function emptyToNull(value) {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   return trimmed === '' ? null : trimmed
+}
+
+/**
+ * 取正整数，否则回退默认值。
+ *
+ * `maxInspectColumns` 用：0/负数/非数字一律回退（否则会"截断到 0 列"，返回一个
+ * 看起来成功但没有任何列信息的空结果）。
+ *
+ * @param {unknown} value - 原始值。
+ * @param {number} fallback - 默认值（必须是正整数）。
+ * @returns {number} 正整数。
+ */
+function toPositiveCount(value, fallback) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return fallback
+  const truncated = Math.trunc(number)
+  return truncated >= 1 ? truncated : fallback
 }
 
 /**

@@ -23,12 +23,17 @@
 | 不猜单位 | `sourceUnit` 与 `input.unit` 都没有 → `INVALID_INPUT`，绝不"按量级猜一个" |
 | 不静默降级 | 面积对不齐、单位不支持 → 报错并给出可执行建议，不用均值/近似顶上 |
 
-> **设计决定（P4 收敛）：命中复用只省"落盘"，不省"计算"。**
+> **设计决定（P4 收敛，D2 修订）：命中复用必须保证"返回的统计 == path 指向的内容"。**
 > 本工具是逐元素线性变换（几千行 O(n)），而产物类 `convert` 在
 > `artifacts/classes.js` 里的定位就是"纯中间产物，重算便宜，保留期最短（7 天）"。
-> 因此 `reuse:true` 命中时仍重新算一遍（保证小数据的 `inline` 与统计永远与当前输入
-> 一致），只是**不重复提交产物**、`artifactId` 保持稳定。若哪天换算是昂贵操作
-> （如跨数据集重采样），再改成"命中即返回、不重算"。
+> 因此 `reuse:true` 命中时**仍然重新计算，并把结果重写进同一个槽位（`commit` 带 `force`）**：
+> 小数据的 `inline`、统计与落盘文件三者永远一致，`artifactId` 保持稳定。
+>
+> **禁止**"重算一遍、却把 `path` 指向旧文件"：一旦输入指纹误判（典型：`mtime-size`
+> 策略下内容变了而大小与 mtime 没变），用户会同时看到新 `inline` 与旧 CSV 内容，
+> 同一响应自相矛盾（用户实测的 P0）。重写槽位是保证一致性的最简实现，也自动修复
+> 被误判的旧槽位。若哪天换算是昂贵操作（如跨数据集重采样），再改成"命中即从产物
+> 读回统计"的方案——但**绝不允许**混用。
 
 ## 2. 接口契约
 
@@ -42,8 +47,8 @@
 | `area` | number \| DataSpec | 跨量纲时必填 | — | 流域面积：常数或逐时步序列 |
 | `areaUnit` | string | — | `'km^2'` | 面积单位，必须是**面积量纲**（§2.4） |
 | `dataset` | string | — | — | 产物标签（仅用于产物库组织与回显） |
-| `reuse` | boolean | — | `true` | 命中同 key 产物时复用其 `artifactId`（见 §1 设计决定） |
-| `force` | boolean | — | `false` | 为 `true` 时跳过复用、重新提交产物 |
+| `reuse` | boolean | — | `true` | 命中同 key 产物时复用其 `artifactId`，并**重算后覆盖同一槽位**（保证 path 与统计一致，见 §1 设计决定） |
+| `force` | boolean | — | `false` | 为 `true` 时跳过复用查找、重新提交产物 |
 
 `DataSpec`（与 specs/07 §2.1 同构）：`{ path?, inline?, column?, timeColumn?, basinId?, unit? }`，
 `path` 与 `inline` 二选一。
@@ -66,6 +71,7 @@
   sourceUnit: 'm^3/s',      // 归一后的源单位（多输入必须一致，见 R6）
   targetUnit: 'mm/d',
   factor: 0.0864,           // 换算后 = 换算前 × factor；逐时步面积可变时 null
+  datasetInput: 'Demo Selfmade', // 调用方传的 dataset 原值（被哈希时靠它认人；未给则省略）
   warnings: [],
 }
 ```
@@ -142,6 +148,18 @@ message 明确"面积必须是面积量纲"。
 
 **不静默降级**：面积对不齐时**不**用均值顶上（那会把水量算错一个量级），明确报错。
 
+### 2.7 工具描述必含「输入怎么填」
+
+`CONVERT_DESCRIPTION` 必须给出可直接照抄的 DataSpec 示例（内联与文件各一条），
+理由同 specs/07 §2.4：只说"给 DataSpec"会让模型卡在对象里放什么。
+
+```json
+{ "inline": [1,2,3], "unit": "mm/d", "basinId": "demo" }
+```
+```json
+{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }
+```
+
 ## 3. 行为规则
 
 | 规则 | 说明 |
@@ -156,12 +174,15 @@ message 明确"面积必须是面积量纲"。
 | R8 | **换算一致性自检（防"单位搞反"）**：把结果用相反方向再换算回来，逐元素相对误差必须 `≤ 1e-9`（分母 `max(\|orig\|,\|back\|,1e-30)`）；超过 → `INTERNAL`，details 带 `factor`、`maxRelError`、`index`、`sourceUnit`/`targetUnit`。这是本工具的核心校验，**不得**用"只查 factor 是否有限"之类弱检查替代 |
 | R9 | 缺测（NaN/空值/`inf`，定义同 specs/07 R7/R18）**原样保留**：不参与统计，写 warning 披露个数；**不得**把缺测悄悄丢掉（位置对齐会错行） |
 | R10 | 全部值都缺测 → `DATA_PARSING_FAILED`（没有可换算的内容），message 含缺测数与建议 |
-| R11 | 产物：`artifacts.newStaging()` → Python 写入 `series.csv` → `artifacts.commit({class:'convert', kind:'series', force, …})` → `artifacts.mirror(meta)`（`convert` 类不镜像，`mirror` 返回空即可）。`reuse && !force` 且 `artifacts.find` 命中 → 不重新提交，`artifactId` 复用命中的 meta；`force:true` 跳过 `find` 并把 `force` 传给 `commit`。**`path` 的补全**：`commit` 返回的 meta 不含目录，因此用 `find` 返回的 `location.dir`（未命中时也有）拼 `series.csv`；两者都没有才退化为只给 `artifactId` + warning |
+| R11 | 产物：`artifacts.newStaging()` → Python 写入 `series.csv` → `artifacts.commit({class:'convert', kind:'series', force, …})` → `artifacts.mirror(meta)`（`convert` 类不镜像，`mirror` 返回空即可）。`reuse && !force` 且 `artifacts.find` 命中 → **不采信旧 `path`**：仍然 staging → 计算 → `commit({force:true})` 覆盖同一槽位，`artifactId` 保持稳定，warning 必须点明「使用了已有产物（输入指纹相同），已重算并覆盖，path 与统计一致」。`force:true` 跳过 `find` 并把 `force` 传给 `commit`。**`path` 的补全**：`commit` 返回的 meta 不含目录，因此用 `find` 返回的 `location.dir`（未命中时也有）拼 `series.csv`；两者都没有才退化为只给 `artifactId` + warning |
+| R11b | **dataset 原值回显**：`dataset` 会被规范化（非法字符/超长 → `ds-<hash8>`），顶层返回值额外给 `datasetInput`（调用方原值，未给则省略），便于在 `hydro_workspace list` 里认出自己的项目（W8） |
 | R12 | **产物层未接线时降级**：`deps.artifacts` 缺失或不完整 → 不落盘、`path`/`artifactId` 缺省、写 warning（"产物库未接线，本次仅返回统计与 inline"）；若此时数据又超过 `maxInlineSamples`（既落不了盘也带不回）→ `INTERNAL` 并说明原因 |
 | R13 | 路径边界（R15 of specs/07）与编码（R16）、字段数超表头（R17）完全沿用：相对路径以会话工作目录为基准，`realpath` 后必须落在工作区内；CSV 按 `utf-8-sig`；字段数超表头 → `DATA_PARSING_FAILED` |
 | R14 | `maxInputBytes` 闸对输入与面积文件都生效 |
 | R15 | 环境未就绪 → `ENV_NOT_READY` + hints 指向 `hydro_workspace({action:'ensure'})` |
 | R16 | 计算与文件写入都在 Python 侧；JS 只做参数/单位校验、路径解析、编排（staging/commit/mirror）与结果整形 |
+| R17 | **同一语义只出一条 warning**：逐时步面积导致 `factor` 为 `null` 时，JS 侧不得再补一条"factor 为 null"的重复文案（Python 已给出精确说明）。规则：`pickFactor` 发现已有 warning 提及 `factor` 时不再追加（用户实测的 W9） |
+| R18 | **`path` 指向目录** → `INVALID_INPUT`，message 明确"path 指向的是目录"，提示给出目录里的具体文件（与 specs/06 R20 一致，用户实测的 W10） |
 
 ### 3.1 Python 侧依赖分层（specs/README 环境分层 + PLAN §14.2）
 
@@ -217,8 +238,11 @@ message 明确"面积必须是面积量纲"。
 | TC-09-12 | 环境未就绪 / 正在准备 | 调用 | `ENV_NOT_READY` + hints（准备中说明无需操作） |
 | TC-09-13 | 相对路径 / 越界路径 / 无工作目录服务 | 调用 | 相对路径解析成绝对并下发 `workspaceRoot`；越界 `INVALID_INPUT`；服务缺失 `INTERNAL` |
 | TC-09-14 | 假 artifacts：`newStaging`→invoke（带 `artifactDir`）→`commit`→`mirror` | 调用 | 调用顺序与参数正确（`class:'convert'`、`kind:'series'`、`payloads` 含 `series.csv`）；`commit` 的 meta 决定输出的 `path`/`artifactId` |
-| TC-09-15 | `reuse` 命中 / `force:true` / `artifacts` 未接线 / `commit` 抛错 | 调用 | 命中不重复 commit 但复用 `artifactId`；`force` 跳过 find；未接线 → warning + 无 `path`；`commit` 抛错 → `INTERNAL` |
+| TC-09-15 | `reuse` 命中 / `force:true` / `artifacts` 未接线 / `commit` 抛错 | 调用 | **命中也要重算并 `commit({force:true})` 覆盖同一槽位**（D2：禁止新统计配旧 path），warning 点明"输入指纹相同 + 已覆盖"；`force` 跳过 find；未接线 → warning + 无 `path`；`commit` 抛错 → `INTERNAL` |
+| TC-09-15e | 逐时步面积（Python 已写"逐时步变化"warning） | 调用 | 语义重叠的 warning **只出现一条**（不得既有"逐时步变化"又有"factor 为 null"） |
 | TC-09-16 | Python 抛 `UNIT_MISMATCH`/`INTERNAL`；缺 `invokePython`/`paths`；读 `CONVERT_DESCRIPTION` | 调用 + 静态断言 | 错误原样透传、非 HydroToolError → `INTERNAL`、接线缺失 → `INTERNAL`；description 含边界、必需参数、`area` 说明与 `ensure` |
+| TC-09-16c | 读 `CONVERT_DESCRIPTION` | 静态断言 | 同时含 `inline` 与 `path` 两种 DataSpec 示例；不含内部代号 |
+| TC-09-16d | `dataset:'Demo Selfmade'`（非法 id） | 调用 | 返回值含 `datasetInput==='Demo Selfmade'`；未传 dataset 时**没有**该键（W8） |
 
 ### B. Python 侧（`test/python/test_convert.py`，注入假换算函数，不依赖 hydroutils）
 
@@ -233,6 +257,7 @@ message 明确"面积必须是面积量纲"。
 | TC-09-23 | 面积 `DataSpec`：1 个值 / 等长 / 长度不匹配 | 调用 | 常数/逐时步/`INVALID_INPUT`（不静默降级） |
 | TC-09-24 | 路径越界 / 无 `workspaceRoot` / GBK / 字段数超表头 / `maxInputBytes` | 调用 | 与 specs/07 同规则：`INVALID_INPUT`（越界/缺 root）、`DATA_PARSING_FAILED`（编码/字段数/超限） |
 | TC-09-25 | 静态比对 | 读两侧源码 | JS 与 Python 的规范单位表、别名表、面积单位表**逐项一致**（防双写漂移） |
+| TC-09-27 | `path` 指向目录 | 调用 | `INVALID_INPUT`，message 含"目录"，不出现"（无扩展名）不受支持"（W10） |
 
 ## 7. 未决问题
 

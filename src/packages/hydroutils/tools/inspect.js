@@ -94,8 +94,8 @@ function columnSchema() {
       type: { type: 'string', required: true, description: '列类型：number / time / string。' },
       unit: { type: 'string', description: '计量单位（仅当调用方给了 unit 且该列是数值列）。' },
       missingPct: { type: 'number', required: true, description: '缺测比例（百分数，0–100，保留 2 位小数）。' },
-      min: { ...ONE_OF_NUMBER, required: true, description: '有限值最小值；无有限值或非数值列为 null。' },
-      max: { ...ONE_OF_NUMBER, required: true, description: '有限值最大值；无有限值或非数值列为 null。' },
+      min: { ...ONE_OF_NUMBER, description: '有限值最小值；仅数值列下发。没有任何有限值时为 null 或缺键，绝不为 0。' },
+      max: { ...ONE_OF_NUMBER, description: '有限值最大值；仅数值列下发。没有任何有限值时为 null 或缺键，绝不为 0。' },
     },
   }
 }
@@ -189,10 +189,20 @@ export function createInspectToolDefinition(deps) {
             required: true,
             description: '最常见时间步长（如 1d / 3h / 30m）；没有时间列或只有 1 行时为 null。',
           },
+          columnsTotal: {
+            type: 'number',
+            required: true,
+            description: '真实列数（截断前）；等于 columns.length 表示没截断。',
+          },
+          columnsTruncated: {
+            type: 'boolean',
+            required: true,
+            description: 'columns 是否被 maxInspectColumns 截断；true 时只返回前 N 列。',
+          },
           columns: {
             type: 'array',
             required: true,
-            description: '每列的画像（顺序同文件中的列顺序）。',
+            description: '每列的画像（顺序同文件中的列顺序；超过 maxInspectColumns 时只含前 N 列）。',
             items: columnSchema(),
           },
           anomalies: {

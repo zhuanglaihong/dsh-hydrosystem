@@ -235,6 +235,21 @@ test('TC-07-04b inline 超过 maxInlineSamples：INVALID_INPUT 并提示改用�
   assert.match(error.details.hint, /path/)
 })
 
+test('TC-07-39 inline 4096 / 4097 边界（JS 侧闸门，不依赖 Python）', async () => {
+  const { deps, calls } = makeDeps()
+  const values = Array.from({ length: 4096 }, (_, index) => index)
+  await handleDiagnose(validArgs({ observed: { inline: [...values] }, simulated: { inline: [...values] } }), deps)
+  assert.equal(calls.invoke.length, 1, '4096 恰好在上限内')
+
+  const tooLong = Array.from({ length: 4097 }, (_, index) => index)
+  const error = await expectHydroError(
+    () => handleDiagnose(validArgs({ observed: { inline: tooLong }, simulated: { inline: tooLong } }), deps),
+    'INVALID_INPUT',
+  )
+  assert.match(error.message, /4096/)
+  assert.equal(calls.invoke.length, 1, '4097 必须在 JS 侧被拦住')
+})
+
 test('TC-07-05 inline 含字符串：INVALID_INPUT', async () => {
   const { deps, calls } = makeDeps()
   const error = await expectHydroError(
@@ -595,6 +610,14 @@ test('TC-07-12i description：说明指标、不画图/不落产物、缺测策�
   assert.match(DIAGNOSE_DESCRIPTION, /observed/)
   assert.match(DIAGNOSE_DESCRIPTION, /simulated/)
   assert.match(DIAGNOSE_DESCRIPTION, /ensure/)
+})
+
+test('TC-07-35 description 给出可照抄的 DataSpec 示例（inline 与 path）', () => {
+  assert.match(DIAGNOSE_DESCRIPTION, /"inline"/, '必须给 inline 写法')
+  assert.match(DIAGNOSE_DESCRIPTION, /"path"/, '必须给 path 写法')
+  assert.match(DIAGNOSE_DESCRIPTION, /"column"/, '文件示例应带 column')
+  assert.match(DIAGNOSE_DESCRIPTION, /"unit"/, '内联示例应带 unit')
+  assert.match(DIAGNOSE_DESCRIPTION, /"basinId"/, '内联示例应带 basinId')
 })
 /* ------------------------------------------------------------------ *
  * R15：路径解析与工作区边界（新增，真实缺陷 P0-B）

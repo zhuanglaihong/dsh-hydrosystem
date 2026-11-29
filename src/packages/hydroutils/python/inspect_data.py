@@ -54,7 +54,7 @@ import math
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 # 支持的格式（specs/06 §2.1）；与 JS 侧 `inspect.logic.js` 的 SUPPORTED_FORMATS 一致。
 SUPPORTED_FORMATS = ['auto', 'csv', 'json', 'npz']
@@ -65,12 +65,14 @@ SUPPORTED_EXTENSIONS = ('.csv', '.json', '.npz')
 # anomaly 词表（specs/06 §2.3），顺序即输出顺序；必须与 JS 侧 ANOMALY_CODES 完全相同。
 ANOMALY_ORDER = [
     'EMPTY_TIMESTAMP',
+    'UNPARSEABLE_TIME_COLUMN',
     'NON_MONOTONIC_TIME',
     'DUPLICATE_TIMESTAMPS',
     'IRREGULAR_INTERVAL',
     'CONSTANT_COLUMN',
     'ALL_MISSING_COLUMN',
     'UNPARSEABLE_CELLS',
+    'SUSPECT_SENTINEL',
     'NEGATIVE_VALUES',
     'EXTREME_VALUES',
     'RAGGED_ROWS',
@@ -82,7 +84,8 @@ COLUMN_TYPES = ('number', 'time', 'string')
 
 # 时间列名的自动识别提示词。
 TIME_COLUMN_HINTS = (
-    'time', 'date', 'datetime', 'date_time', 'timestamp', 'day',
+    'time', 'date', 'datetime', 'date_time', 'timestamp', 'day', 'ts',
+    'unix_time', 'epoch',
     '日期', '时间', '时间戳', '观测时间',
 )
 
@@ -95,6 +98,19 @@ EXTREME_LOWER_QUANTILE = 0.001
 
 # 每个 anomaly 最多带几个示例（避免把输出撑爆）。
 MAX_EXAMPLES = 5
+
+# `columns` 默认最多返回多少列（specs/02 maxInspectColumns；D4）。
+DEFAULT_MAX_INSPECT_COLUMNS = 500
+
+# 常见 nodata 哨兵值（W5）：只提示，绝不改统计——真实值也可能是这些数。
+SENTINEL_VALUES = (-9999.0, 9999.0, -999.0, -32768.0, 32768.0)
+
+# 日/月都可解释的非 ISO 日期（如 03/01/2020）：只告警，不按某种顺序猜。
+_AMBIGUOUS_DATE_RE = re.compile(r'^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$')
+
+# Unix 时间戳：10 位秒 / 13 位毫秒（W2）。
+_EPOCH_SECONDS_RE = re.compile(r'^\d{10}$')
+_EPOCH_MILLIS_RE = re.compile(r'^\d{13}$')
 
 # 输入文件大小上限（默认 256 MiB，specs/06 §5）。
 DEFAULT_MAX_INPUT_BYTES = 268435456
@@ -181,6 +197,15 @@ def parse_timestamp(text):
     value = str(text).strip()
     if value == '':
         return None
+    # W2：Unix 时间戳（10 位秒 / 13 位毫秒）是现实里最常见的"时间列"，
+    # 直接支持比让用户先转字符串更有用。统一按 UTC 解析，避免依赖本机时区。
+    if _EPOCH_SECONDS_RE.match(value) or _EPOCH_MILLIS_RE.match(value):
+        seconds = float(value) if _EPOCH_SECONDS_RE.match(value) else float(value) / 1000.0
+        try:
+            return datetime.fromtimestamp(seconds, timezone.utc).replace(tzinfo=None)
+        except (OverflowError, OSError, ValueError):
+            return None
+
     match = _TIMESTAMP_RE.match(value)
     if match is None:
         return None
@@ -360,6 +385,18 @@ def load_table(spec, fmt, delimiter=None, root=None, allow_outside=False, max_by
         raise HydroError('INVALID_INPUT', 'path 必须是非空字符串。')
 
     resolved = _resolve_path(path.strip(), root, allow_outside)
+    # W10：目录当文件时，报"指向的是目录"而不是"（无扩展名）不受支持"——
+    # 后者会让用户以为是自己文件格式的问题，完全看不出真实原因。
+    if os.path.isdir(resolved):
+        raise HydroError(
+            'INVALID_INPUT',
+            'path 指向的是目录：%s。请给出目录里的具体数据文件（.csv / .json / .npz）。' % path,
+            {
+                'path': path,
+                'resolvedPath': resolved,
+                'hint': '把 path 改成目录里的某个文件，而不是目录本身。',
+            },
+        )
     extension = os.path.splitext(resolved)[1].lower()
     if fmt in (None, '', 'auto'):
         if extension not in SUPPORTED_EXTENSIONS:
@@ -738,11 +775,22 @@ def _read_npz_table(path, spec):
 
 
 def inspect_table(table, params, interval_fn=None):
-    """对列式表做体检，返回 ``{'data', 'warnings'}``（specs/06 §2.2）。"""
+    """对列式表做体检，返回 ``{'data', 'warnings'}``（specs/06 §2.2）。
+
+    本轮（D3/D4/W5）的三条硬约束：
+
+    1. **没有有限值的数值列不得伪造 0**：``min``/``max`` 给 ``None``（或缺键），
+       并报 ``ALL_MISSING_COLUMN`` + warning；
+    2. **列数上限**：``columns`` 只返回前 ``maxColumns``（默认 500）列，并用
+       ``columnsTotal``/``columnsTruncated`` 显式声明；
+    3. **warnings 按 code 聚合**：逐列一条 warning 在 10 万列宽表上会刷屏。
+    """
     names = table['names']
     columns = table['columns']
     rows = table['rows']
     warnings = []
+    # code -> {'columns': [...], 'total': int, 'examples': [...]}
+    groups = {}
 
     _assert_unique_names(names)
     time_index = _resolve_time_index(names, params)
@@ -769,15 +817,31 @@ def inspect_table(table, params, interval_fn=None):
             'name': name,
             'type': types[index],
             'missingPct': missing_pct,
-            'min': min(finite) if finite else None,
-            'max': max(finite) if finite else None,
         }
+        # min/max 只对数值列下发；没有有限值时**只能是 None**（绝不能是 0——
+        # 0 会被读成"零流量站点"，用户实测的 P1）。time/string 列干脆不带这两个键。
+        if types[index] == 'number':
+            profile['min'] = min(finite) if finite else None
+            profile['max'] = max(finite) if finite else None
         if unit != '' and types[index] == 'number' and index in value_indices:
             profile['unit'] = unit
         profile_columns.append(profile)
 
         if index in value_indices and types[index] == 'number':
-            column_anomalies.extend(_column_anomalies(name, finite, rows, cells, warnings))
+            column_anomalies.extend(_column_anomalies(name, finite, rows, cells, groups))
+
+    # rows=0（只有表头）：任何列都没有可解析数值，必须显式说明，否则用户只看到
+    # rows:0 与 min:null 会读成"零流量站点"（用户实测的 D3）。
+    if rows == 0:
+        warnings.append(
+            '文件只有表头、没有数据行（rows=0）：所有列都没有可解析数值，min/max 已省略；'
+            '请确认数据是否被截断。'
+        )
+        column_anomalies.append({
+            'code': 'ALL_MISSING_COLUMN',
+            'count': 0,
+            'message': '文件只有表头（rows=0）：没有任何数据行，所有列都没有可解析数值。',
+        })
 
     time_anomalies, time_range, interval_info = _time_report(
         columns[time_index] if time_index is not None else None,
@@ -788,6 +852,20 @@ def inspect_table(table, params, interval_fn=None):
     if time_index is None:
         warnings.append('未识别到时间列：已跳过时间轴体检（步长/单调性/重复时间戳）。'
                         '可以用 timeColumn 指定时间列。')
+
+    warnings.extend(_render_warning_groups(groups))
+
+    # D4：只返回前 maxColumns 列，并显式声明；列级 anomaly 同样只保留这些列。
+    max_columns = _normalize_max_columns(params.get('maxColumns'))
+    columns_total = len(profile_columns)
+    columns_truncated = columns_total > max_columns
+    if columns_truncated:
+        profile_columns = profile_columns[:max_columns]
+        kept = set(item['name'] for item in profile_columns)
+        column_anomalies = [
+            anomaly for anomaly in column_anomalies
+            if 'column' not in anomaly or anomaly.get('column') in kept
+        ]
 
     anomalies = _assemble_anomalies(
         time_anomalies,
@@ -801,10 +879,103 @@ def inspect_table(table, params, interval_fn=None):
         'rows': int(rows),
         'timeRange': time_range,
         'interval': interval_info['interval'] if interval_info is not None else None,
+        'columnsTotal': int(columns_total),
+        'columnsTruncated': bool(columns_truncated),
         'columns': profile_columns,
         'anomalies': anomalies,
     }
     return {'data': data, 'warnings': warnings}
+
+
+def _normalize_max_columns(raw):
+    """``maxColumns`` 归一：正整数才采用，否则回落 500（0 会截成"零列"）。"""
+    if raw is None or isinstance(raw, bool):
+        return DEFAULT_MAX_INSPECT_COLUMNS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_INSPECT_COLUMNS
+    return value if value >= 1 else DEFAULT_MAX_INSPECT_COLUMNS
+
+
+def _group_record(groups, code, column=None, total=1, examples=None):
+    """把一条"同类问题"记进聚合桶（D4：同类 warning 只出一条）。"""
+    entry = groups.setdefault(code, {'columns': [], 'total': 0, 'examples': []})
+    if column is not None and column not in entry['columns']:
+        entry['columns'].append(column)
+    entry['total'] += int(total)
+    for value in examples or []:
+        text = str(value)
+        if text not in entry['examples'] and len(entry['examples']) < MAX_EXAMPLES:
+            entry['examples'].append(text)
+    return entry
+
+
+def _render_warning_groups(groups):
+    """把聚合桶渲染成"一条一条"的用户可读 warning。
+
+    单列时保留精确文案（列名 + 示例）；多列时给"共 N 列 + 前几个列名"，
+    既不刷屏也不丢信息。
+    """
+    rendered = []
+    for code in ('UNPARSEABLE_CELLS', 'ALL_MISSING_COLUMN', 'SUSPECT_SENTINEL',
+                 'EXTREME_VALUES', 'EXTREME_VALUES_DEGENERATE'):
+        entry = groups.get(code)
+        if not entry or entry['total'] <= 0:
+            continue
+        columns = entry['columns']
+        examples = entry['examples']
+        if len(columns) == 1:
+            name = repr(columns[0])
+            if code == 'UNPARSEABLE_CELLS':
+                rendered.append(
+                    '列 %s 有 %d 个无法解析的值（示例：%s），已按缺测处理并计入 missingPct。'
+                    % (name, entry['total'], '、'.join(examples))
+                )
+            elif code == 'ALL_MISSING_COLUMN':
+                rendered.append('列 %s 没有任何可解析数值（全部缺测），min/max 已省略。' % name)
+            elif code == 'SUSPECT_SENTINEL':
+                rendered.append(
+                    '列 %s 命中疑似缺测哨兵值 %s（共 %d 个），未从统计中剔除，请确认是否应视为缺测。'
+                    % (name, '、'.join(examples), entry['total'])
+                )
+            elif code == 'EXTREME_VALUES':
+                rendered.append(
+                    '列 %s 只有 %d 个有限值（< %d），p99.9/p0.1 没有实际意义，已跳过极端值检测。'
+                    % (name, entry['total'], EXTREME_MIN_SAMPLES)
+                )
+            else:
+                rendered.append(
+                    '列 %s 的 p99.9/p0.1 与极值重合（不是真正的分位点），已跳过极端值检测。'
+                    % name
+                )
+            continue
+
+        shown = '、'.join(repr(item) for item in columns[:MAX_EXAMPLES])
+        scope = '共 %d 列' % len(columns)
+        if code == 'UNPARSEABLE_CELLS':
+            rendered.append(
+                '%s（%s）存在无法解析的值，共 %d 个（示例：%s），已按缺测处理并计入 missingPct。'
+                % (scope, shown, entry['total'], '、'.join(examples))
+            )
+        elif code == 'ALL_MISSING_COLUMN':
+            rendered.append('%s（%s）没有任何可解析数值，min/max 已省略。' % (scope, shown))
+        elif code == 'SUSPECT_SENTINEL':
+            rendered.append(
+                '%s（%s）命中疑似缺测哨兵值（示例：%s），共 %d 个；未从统计中剔除，请确认。'
+                % (scope, shown, '、'.join(examples), entry['total'])
+            )
+        elif code == 'EXTREME_VALUES':
+            rendered.append(
+                '%s（%s）的有限值都少于 %d，p99.9/p0.1 没有实际意义，已跳过极端值检测。'
+                % (scope, shown, EXTREME_MIN_SAMPLES)
+            )
+        else:
+            rendered.append(
+                '%s（%s）的 p99.9/p0.1 与极值重合（不是真正的分位点），已跳过极端值检测。'
+                % (scope, shown)
+            )
+    return rendered
 
 
 def _assert_unique_names(names):
@@ -968,8 +1139,12 @@ def _missing_count(cells):
     return sum(1 for cell in cells if _is_missing_cell(cell))
 
 
-def _column_anomalies(name, finite, rows, cells, warnings):
-    """单列的异常：全缺测 / 常量 / 负值 / 极端值（specs/06 §2.3 列类）。"""
+def _column_anomalies(name, finite, rows, cells, groups):
+    """单列的异常：全缺测 / 常量 / 脏 token / 哨兵 / 负值 / 极端值（specs/06 §2.3）。
+
+    warning 不在这里直接写：按 code 记进 ``groups``，由
+    :func:`_render_warning_groups` 统一渲染（D4：同类只出一条）。
+    """
     anomalies = []
     if rows > 0 and not finite:
         anomalies.append({
@@ -978,19 +1153,23 @@ def _column_anomalies(name, finite, rows, cells, warnings):
             'count': int(rows),
             'message': '列 %r 全部缺测（%d 行）。' % (name, rows),
         })
+        _group_record(groups, 'ALL_MISSING_COLUMN', column=name, total=rows)
         return anomalies
 
     dirty = [_cell_text(cell) for cell in cells
              if not _is_missing_cell(cell) and _to_float(cell) is None]
     if dirty:
+        examples = [text for text in dirty[:MAX_EXAMPLES]]
         anomalies.append({
             'code': 'UNPARSEABLE_CELLS',
             'column': name,
             'count': len(dirty),
             'message': '列 %r 有 %d 个非空单元格无法解析成数字（已从 min/max 统计中排除，仍按缺测计入 missingPct）。'
                        % (name, len(dirty)),
-            'examples': [text for text in dirty[:MAX_EXAMPLES]],
+            'examples': examples,
         })
+        # 与 specs/07 R7 统一：无法解析即缺测。
+        _group_record(groups, 'UNPARSEABLE_CELLS', column=name, total=len(dirty), examples=examples)
 
     if len(finite) >= 2 and min(finite) == max(finite):
         anomalies.append({
@@ -999,6 +1178,24 @@ def _column_anomalies(name, finite, rows, cells, warnings):
             'count': int(rows),
             'message': '列 %r 的有限值全部等于 %r（常数列）。' % (name, finite[0]),
         })
+
+    # W5：常见 nodata 哨兵只提示、不改统计（真实值也可能恰好是这些数）。
+    sentinel_hits = [value for value in finite if value in SENTINEL_VALUES]
+    if sentinel_hits:
+        unique = []
+        for value in sentinel_hits:
+            text = _format_value(value)
+            if text not in unique:
+                unique.append(text)
+        anomalies.append({
+            'code': 'SUSPECT_SENTINEL',
+            'column': name,
+            'count': len(sentinel_hits),
+            'message': '列 %r 有 %d 个疑似缺测哨兵值（%s）：统计未改动，请确认这些值是否应视为缺测。'
+                       % (name, len(sentinel_hits), '、'.join(unique[:MAX_EXAMPLES])),
+            'examples': unique[:MAX_EXAMPLES],
+        })
+        _group_record(groups, 'SUSPECT_SENTINEL', column=name, total=len(sentinel_hits), examples=unique)
 
     negatives = [value for value in finite if value < 0]
     if negatives:
@@ -1011,22 +1208,19 @@ def _column_anomalies(name, finite, rows, cells, warnings):
             'examples': [_format_value(value) for value in negatives[:MAX_EXAMPLES]],
         })
 
-    extreme = _extreme_anomaly(name, finite, warnings)
+    extreme = _extreme_anomaly(name, finite, groups)
     if extreme is not None:
         anomalies.append(extreme)
     return anomalies
 
 
-def _extreme_anomaly(name, finite, warnings):
+def _extreme_anomaly(name, finite, groups):
     """极端值判定（specs/06 R11）：nearest-rank 分位数 + 最小样本数闸。"""
     count = len(finite)
     if count == 0:
         return None
     if count < EXTREME_MIN_SAMPLES:
-        warnings.append(
-            '列 %r 只有 %d 个有限值（< %d），p99.9/p0.1 没有实际意义，已跳过极端值检测。'
-            % (name, count, EXTREME_MIN_SAMPLES)
-        )
+        _group_record(groups, 'EXTREME_VALUES', column=name, total=count)
         return None
 
     ordered = sorted(finite)
@@ -1037,9 +1231,8 @@ def _extreme_anomaly(name, finite, warnings):
     upper_meaningful = high < ordered[-1]
     lower_meaningful = low > ordered[0]
     if not upper_meaningful and not lower_meaningful:
-        warnings.append(
-            '列 %r 的 p99.9/p0.1 与极值重合（不是真正的分位点），已跳过极端值检测。' % name
-        )
+        # 与"样本太少"分开记：常量/大量同值时样本可能很多，报"少于 1000"是假话。
+        _group_record(groups, 'EXTREME_VALUES_DEGENERATE', column=name, total=count)
         return None
     extreme_values = [value for value in finite
                       if (upper_meaningful and value > high) or (lower_meaningful and value < low)]
@@ -1061,28 +1254,48 @@ def _quantile(ordered, quantile):
 
 
 def _time_report(cells, rows, warnings, interval_fn):
-    """时间轴体检（specs/06 R10）：空时间 / 倒退 / 重复 / 步长 / 不规则。"""
+    """时间轴体检（specs/06 R10 / W1 / W2 / W4）。
+
+    - Unix 秒/毫秒由 :func:`parse_timestamp` 直接支持；
+    - 整列都不可解析 → ``UNPARSEABLE_TIME_COLUMN``（并提示 epoch 可能）；
+    - 日/月都可解释的非 ISO 日期（``03/01/2020``）→ 要求改用 ISO，**不猜**顺序；
+    - 上游步长探测器不可用 → 只写"已降级为内置实现"，内部细节进 stderr。
+    """
     if cells is None:
         return [], None, None
 
     padded = _pad_cells(cells, rows)
     empty_rows = []
-    unparsable = 0
+    unparsable_values = []
+    ambiguous = []
     valid = []
     for index, cell in enumerate(padded):
         text = _cell_text(cell)
         if text == '':
             empty_rows.append(index + 1)
             continue
+        ambiguous_match = _AMBIGUOUS_DATE_RE.match(text)
+        if ambiguous_match is not None:
+            first, second = int(ambiguous_match.group(1)), int(ambiguous_match.group(2))
+            if 1 <= first <= 12 and 1 <= second <= 12:
+                ambiguous.append(text)
         stamp = parse_timestamp(text)
         if stamp is None:
-            unparsable += 1
+            unparsable_values.append(text)
             continue
         valid.append((index, stamp, text))
 
-    if unparsable > 0:
-        warnings.append('时间列有 %d 个值无法解析（例如非 ISO 日期），已从步长与 timeRange 中排除。'
-                        % unparsable)
+    if unparsable_values:
+        warnings.append(
+            '时间列有 %d 个值无法解析（例如非 ISO 日期），已从步长与 timeRange 中排除。'
+            % len(unparsable_values)
+        )
+    if ambiguous:
+        warnings.append(
+            '时间列有 %d 个日/月都可解释的日期（示例：%s），当前不解析；'
+            '请改用 ISO 格式 YYYY-MM-DD，避免日/月顺序歧义。'
+            % (len(ambiguous), '、'.join(ambiguous[:MAX_EXAMPLES]))
+        )
 
     anomalies = []
     if empty_rows:
@@ -1091,6 +1304,17 @@ def _time_report(cells, rows, warnings, interval_fn):
             'count': len(empty_rows),
             'message': '时间列有 %d 个空值（行号见 examples）。' % len(empty_rows),
             'examples': [str(value) for value in empty_rows[:MAX_EXAMPLES]],
+        })
+
+    # 整列非空值都解析不了：只给"无法解析"的个数太容易被忽略，必须是一条 anomaly。
+    if not valid and unparsable_values:
+        anomalies.append({
+            'code': 'UNPARSEABLE_TIME_COLUMN',
+            'count': len(unparsable_values),
+            'message': '时间列的非空值整列都无法解析（示例：%s）。若是 Unix 时间戳'
+                       '（10 位秒 / 13 位毫秒）请先转成日期字符串，或确认 timeColumn 是否指错列。'
+                       % '、'.join(unparsable_values[:MAX_EXAMPLES]),
+            'examples': unparsable_values[:MAX_EXAMPLES],
         })
 
     backwards = 0
@@ -1122,8 +1346,11 @@ def _time_report(cells, rows, warnings, interval_fn):
         })
 
     interval_info = detect_interval([text for _index, _stamp, text in valid], interval_fn)
+    # W4：面向用户的文案只说"降级为内置实现"；上游函数名/非法返回值 '0h'/堆栈只进 stderr。
     for line in (interval_info or {}).get('fallback', []):
-        warnings.append('%s；步长探测已降级为内置实现。' % line)
+        _diag('步长探测降级详情：%s' % line)
+    if (interval_info or {}).get('fallback'):
+        warnings.append('步长探测已降级为内置实现（上游探测器不可用或返回值不合法）。')
     if interval_info is not None and interval_info['irregular'] > 0:
         anomalies.append({
             'code': 'IRREGULAR_INTERVAL',
