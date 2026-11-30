@@ -15,7 +15,13 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { handleInspect } from '../../src/packages/hydroutils/tools/inspect.logic.js'
-import { isSpecPathAllowed, materializedRoot, materializedRoots } from '../../src/packages/hydroutils/tools/dataspec-roots.js'
+import {
+  artifactsRootOf,
+  isSpecPathAllowed,
+  materializedRoot,
+  materializedRoots,
+  readableRoots,
+} from '../../src/packages/hydroutils/tools/dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
  * 1. 行为层：inspect 端到端
@@ -202,11 +208,38 @@ test('TC-12-42 四个工具的 logic 都必须把 allowedRoots 真正放进 Pyth
   // 忘了写进 params，于是 dataset 形态照样「path 越界」。
   for (const [name, relative] of Object.entries(LOGIC_FILES)) {
     const source = readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8')
-    assert.match(source, /materializedRoots\(/, `${name} 没有调用 materializedRoots`)
+    assert.match(source, /readableRoots\(/, `${name} 没有调用 readableRoots`)
     assert.match(
       source,
       /params\.allowedRoots = allowedRoots/,
       `${name} 计算了 allowedRoots 却没放进 params——Python 侧照样拒收`,
     )
   }
+})
+
+test('TC-12-43 产物库根目录也算可信来源（series 产物要能读回来喂 diagnose/plot）', () => {
+  const config = { cacheRoot: '/cache/hydrosystem', artifactsDir: '/store/artifacts' }
+
+  assert.equal(artifactsRootOf(config), '/store/artifacts')
+  assert.equal(artifactsRootOf({}), null)
+  assert.equal(artifactsRootOf({ artifactsDir: 'relative/artifacts' }), null)
+
+  assert.deepEqual(readableRoots(config), ['/cache/hydrosystem/series', '/store/artifacts'])
+  assert.deepEqual(readableRoots({ cacheRoot: '/c' }), ['/c/series'])
+  assert.deepEqual(readableRoots({}), [])
+  // 两者相同时不重复下发
+  assert.deepEqual(
+    readableRoots({ cacheRoot: '/x', artifactsDir: '/x/artifacts' }),
+    ['/x/series', '/x/artifacts'],
+  )
+
+  const context = { workspaceRoot: '/ws', allowOutside: false, config }
+  assert.equal(
+    isSpecPathAllowed('/store/artifacts/live-basin/_multi/series/read-ts-3a2a89e7/data.csv', context),
+    true,
+    'hydro_series 的产物在产物库里，必须能读回来',
+  )
+  // 只豁免到 artifactsDir 这一层，不是整个 $DSH_HOME
+  assert.equal(isSpecPathAllowed('/store/venv/bin/python', context), false)
+  assert.equal(isSpecPathAllowed('/store/artifacts-evil/q.csv', context), false)
 })

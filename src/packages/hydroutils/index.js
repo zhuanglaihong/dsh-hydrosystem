@@ -129,17 +129,10 @@ export function registerHydroutils(ctx, deps) {
   }
   // 顺序在 workspace 之后：环境不可用时先让模型有 ensure 入口（specs/07 R11）
   if (isToolEnabled('hydro_diagnose')) {
-    disposers.push(registerDiagnoseTool(ctx, createDiagnoseDeps({
-      config,
-      io,
-      env,
-      runtime: toolRuntime,
-      // 必须复用同一个视图实例：它负责把解析到的会话目录写回 workspaceRef，
-      // 产物层镜像依赖该值。另建一个不传 ref 的实例会直接抛 TypeError。
-      workingDirectory,
-      // DataSpec 第三形态要物化成 CSV 再读；不传就会报「dataset 形态没有接线」。
-      resolveDataset,
-    })))
+    // 走同一条 toolDeps：历史上 diagnose 有一套自己的 deps 构造器，config 只挑
+    // 四个字段往下传，于是新增的 artifactsDir 没跟上，dataset 形态的产物路径
+    // 被判越界（真机事故）。两套构造器必然漂移，所以合成一套。
+    disposers.push(registerDiagnoseTool(ctx, toolDeps('./python/diagnose.py')))
   }
 
   // P3-d / P4：数据体检、画图、单位换算
@@ -236,72 +229,6 @@ function makeInvoker({ config, io, runtime, script }) {
 }
 
 /**
- * 构造 `hydro_diagnose` 的 deps：环境层 + 收窄过的 `invokePython` + 路径。
- *
- * 两处接线细节：
- *   1. `paths.python` 是 getter，指向 `runtime.python`。注册时 venv 往往还不存在，
- *      因此不能在注册时就固化路径；`handleDiagnose` 会先 await `env.status()`
- *      （由上面的适配器写回解释器），再读取 `paths.python`。
- *   2. `invokePython` 每次调用前再读一次 runtime.json：注册后环境才 ensure 好的
- *      常见路径下，这次读到的就是刚装好的 venv 解释器（find 不到时退回缓存值）。
- *
- * @param {{config: any, io: any, env: any, runtime: {python: string}, workingDirectory?: {ensure: Function}}} input
- * @returns {import('./tools/diagnose.logic.js').DiagnoseDeps} 工具层可直接消费的 deps。
- */
-function createDiagnoseDeps({ config, io, env, runtime, workingDirectory, resolveDataset }) {
-  const script = fileURLToPath(new URL('./python/diagnose.py', import.meta.url))
-  // diagnose 不落产物（specs/07 §1），但信封协议要求 artifactDir 是绝对路径；
-  // 给 stateRoot 下一个固定槽位，Python 侧不会写入任何文件。
-  const artifactDir = join(config.stateRoot, 'tmp', 'diagnose')
-  return {
-    config: {
-      maxInlineSamples: config.maxInlineSamples,
-      allowDataOutsideWorkspace: config.allowDataOutsideWorkspace === true,
-      maxInputBytes: config.maxInputBytes,
-      // 物化 CSV 落在 <cacheRoot>/series 下，边界检查要认这个可信根（specs/12 §2.4）。
-      cacheRoot: config.cacheRoot,
-    },
-    ...(resolveDataset === undefined ? {} : { resolveDataset }),
-    env,
-    // R15：path 相对会话工作目录解析；服务缺失时工具层报错（不猜 cwd）。
-    ...(workingDirectory === undefined ? {} : { workingDirectory }),
-    paths: {
-      /** @returns {string} 最近一次 status() 解析到的 venv 解释器（未就绪时为 ''）。 */
-      get python() {
-        return runtime.python
-      },
-      script,
-    },
-    async invokePython(options) {
-      const state = await readRuntimeState(config.stateRoot, io)
-      const resolved = typeof state?.venv?.python === 'string' ? state.venv.python : ''
-      const python = resolved !== '' ? resolved : runtime.python
-      if (python === '') {
-        throw new HydroToolError(
-          ERROR_CODES.ENV_NOT_READY,
-          'Python 环境尚未就绪：找不到 venv 解释器（本工具不会自行安装环境）。',
-          {
-            details: {
-              hints: ['调用 hydro_workspace({action:\'ensure\'}) 准备 Python 环境（约 3–8 分钟，需网络）。'],
-              hint: '先 ensure 再重试 hydro_diagnose。',
-            },
-          },
-        )
-      }
-      runtime.python = python
-      return invokePython({
-        python,
-        script,
-        operation: options.operation,
-        params: options.params,
-        artifactDir,
-        io,
-      })
-    },
-  }
-}
-
-/**
  * 环境层适配器：把 `env/*` 的底层 API 收成工具层需要的 `{ status, ensure }`。
  *
  * `status` 必须是**只读**的：只读 `runtime.json`（未就绪时再读一次进度文件）
@@ -369,29 +296,6 @@ function createEnvAdapter({ config, io, onInterpreter }) {
           : { version: result.packages.hydroutils },
         capabilities: result.capabilities ?? { plotKinds: [], missing: [], chineseFont: false },
       }
-    },
-  }
-}
-
-/**
- * 产物层适配器（P3 前的最小实现）。
- *
- * 当前没有任何工具会产出产物，因此"空列表 / 无可删"是**事实**而非占位。
- * P3 实现 artifact store 后，把这两个方法替换为真实读写即可，工具层无需改动。
- *
- * @returns {{list: Function, prune: Function}}
- */
-function createArtifactAdapter() {
-  return {
-    /** @param {Record<string, unknown>} _filter */
-    async list(_filter) {
-      // TODO(P3): 替换为 artifacts/store.js 的目录扫描 + meta 读取
-      return { items: [], total: 0 }
-    },
-    /** @param {Record<string, unknown>} _filter */
-    async prune(_filter) {
-      // TODO(P3): 替换为 artifacts/prune.js
-      return { deleted: [], skipped: 0, bytesFreed: 0 }
     },
   }
 }

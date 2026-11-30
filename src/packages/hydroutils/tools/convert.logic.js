@@ -32,7 +32,7 @@ import {
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
 import { prepareDataSpecList, sharedDatasetName } from '../../../data/series-resolver.js'
-import { isSpecPathAllowed, materializedRoots } from './dataspec-roots.js'
+import { isSpecPathAllowed, readableRoots } from './dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
  * 单位表（单一事实来源；Python 侧有一份逐项相同的表，由 TC-09-25 静态比对）
@@ -489,7 +489,7 @@ export async function handleConvert(args, deps) {
       allowOutside,
       maxInputBytes,
       maxInlineSamples,
-      allowedRoots: materializedRoots(safeDeps.config),
+      allowedRoots: readableRoots(safeDeps.config),
       warnings,
     })
     converted.push(item.item)

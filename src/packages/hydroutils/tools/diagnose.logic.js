@@ -29,7 +29,7 @@ import {
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
 import { prepareDataSpec } from '../../../data/series-resolver.js'
-import { isSpecPathAllowed, materializedRoots } from './dataspec-roots.js'
+import { isSpecPathAllowed, readableRoots } from './dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
  * 常量（单一事实来源：diagnose.js 从这里取值）
@@ -237,7 +237,7 @@ export async function handleDiagnose(args, deps) {
     params.allowDataOutsideWorkspace = allowOutside
     // 物化缓存（<cacheRoot>/series）必须在 Python 侧也得到豁免，否则
     // 数据集形态一旦真跑就报「path 越界」（真机事故）。
-    const allowedRoots = materializedRoots(safeDeps.config)
+    const allowedRoots = readableRoots(safeDeps.config)
     if (allowedRoots.length > 0) params.allowedRoots = allowedRoots
     params.maxInputBytes = maxInputBytes
   }

@@ -14,6 +14,10 @@
  * 也就是"参数校验通过、真跑必失败"。所以这里显式承认插件缓存是可信来源，
  * 并且**只**承认 `<cacheRoot>/series/` 这一个子目录，不放宽到整个 cacheRoot。
  *
+ * 同理，`hydro_series` 的产物（`<artifactsDir>/<dataset>/…/series/<kind>-<key>/data.csv`）
+ * 也是插件自己写出来的文件，用户读回来喂 diagnose/plot 是正常用法。所以产物库
+ * 根目录也进白名单——但只到 `<artifactsDir>` 这一层，不是整个 `$DSH_HOME`。
+ *
  * @module dsh-hydrosystem/packages/hydroutils/tools/dataspec-roots
  */
 
@@ -57,9 +61,44 @@ export function materializedRoot(config) {
 export function isSpecPathAllowed(absolute, { workspaceRoot, allowOutside, config }) {
   if (allowOutside) return true
   if (isWithin(workspaceRoot, absolute)) return true
-  const cache = materializedRoot(config)
-  if (cache !== null && isWithin(cache, absolute)) return true
+  for (const root of readableRoots(config)) {
+    if (isWithin(root, absolute)) return true
+  }
   return false
+}
+
+/**
+ * 产物库根目录（`<artifactsDir>`）；未配置或非绝对路径返回 null。
+ *
+ * 用途：`hydro_series` 落盘的宽表在产物库里，用户会直接把
+ * `artifacts[0].path` 喂回 `hydro_diagnose` / `hydro_plot`。那不是"用户机器上的
+ * 任意文件"，而是插件自己刚写出来的产物，拒之门外只会逼用户手动复制。
+ *
+ * @param {{artifactsDir?: string}} [config]
+ * @returns {string|null}
+ */
+export function artifactsRootOf(config) {
+  const dir = typeof config?.artifactsDir === 'string' ? config.artifactsDir : ''
+  if (dir === '' || !isAbsolute(dir)) return null
+  return resolve(dir)
+}
+
+/**
+ * 可以读回的全部插件自有目录（物化缓存 + 产物库），去重后返回。
+ *
+ * 这是四个消费工具传入 Python `allowedRoots` 的唯一来源：目录名不再各写一份，
+ * 否则改了豁免范围必然有一处漏掉（真机事故：plot 只在 JS 侧豁免）。
+ *
+ * @param {{cacheRoot?: string, artifactsDir?: string}} [config]
+ * @returns {string[]}
+ */
+export function readableRoots(config) {
+  const roots = []
+  const cache = materializedRoot(config)
+  if (cache !== null) roots.push(cache)
+  const artifacts = artifactsRootOf(config)
+  if (artifacts !== null && !roots.includes(artifacts)) roots.push(artifacts)
+  return roots
 }
 
 /**

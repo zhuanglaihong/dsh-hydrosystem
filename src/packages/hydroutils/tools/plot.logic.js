@@ -29,7 +29,7 @@ import {
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
 import { prepareDataSpec, prepareDataSpecList, sharedDatasetName } from '../../../data/series-resolver.js'
-import { isSpecPathAllowed, materializedRoots } from './dataspec-roots.js'
+import { isSpecPathAllowed, readableRoots } from './dataspec-roots.js'
 import { artifactRoot } from '../../../artifacts/layout.js'
 // 单位表以 convert 为**单一事实来源**（specs/08 §2.4 / 边界条款 B9）：
 // plot 不再维护自己的别名表，避免"convert 认得 mm/h、plot 不认得"这类漂移。
@@ -423,7 +423,7 @@ export async function handlePlot(args, deps) {
       chineseFont: capabilities.chineseFont,
       group,
       // 物化缓存要在 Python 侧也豁免，否则数据集形态一跑就报「path 越界」。
-      allowedRoots: materializedRoots(config),
+      allowedRoots: readableRoots(config),
     })
 
     /** @type {Record<string, any>} */
