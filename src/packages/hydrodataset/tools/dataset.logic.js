@@ -345,12 +345,17 @@ async function registerLocalAction(params, deps) {
           { op: 'catalog_object_ids', datasetId: id, reader, uri: path },
           { operation: 'probe-basins', timeoutMs: budgetMs },
         )
-        const total = typeof listed?.total === 'number'
-          ? listed.total
-          : Array.isArray(listed?.ids) ? listed.ids.length : null
+        // 调用器返回的是**信封**（{ok,data}），数据在 `data` 里；直接读 `listed.total`
+        // 会永远是 undefined，然后静默跳过枚举（这个坑真机撞过）。
+        const payload = isPlainObject(listed?.data) ? listed.data : listed
+        const total = typeof payload?.total === 'number'
+          ? payload.total
+          : Array.isArray(payload?.ids) ? payload.ids.length : null
         if (total !== null) {
           scannedBasinCount = total
           hints.push(`已枚举 ${total} 个流域（${Math.round(budgetMs / 1000)} 秒预算内完成）。`)
+        } else {
+          hints.push('枚举返回里没有流域清单（basinCount 记为 null）：可先用 hydro_catalog status 之外的 action 试探。')
         }
       } catch (error) {
         hints.push(

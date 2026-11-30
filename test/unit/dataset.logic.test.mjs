@@ -778,6 +778,27 @@ describe('公开数据集：布局探测 + 有界枚举（TC-11-38 / TC-11-39）
     assert.match(result.hints.join(' '), /671/)
   })
 
+  it('TC-11-42 调用器返回的是信封（{ok,data}），必须从 data 里取流域数', async () => {
+    // 真机撞过：直接读 result.total 永远是 undefined，于是"枚举成功但没人知道"，
+    // basinCount 一直是 null 且没有任何提示。
+    const io = createFakeIo({
+      dirs: [
+        DATA_ROOT,
+        join(DATA_ROOT, 'CAMELS_US'),
+        join(DATA_ROOT, 'CAMELS_US', 'basin_timeseries_v1p2_metForcing_obsFlow'),
+        join(DATA_ROOT, 'CAMELS_US', 'basin_timeseries_v1p2_metForcing_obsFlow', 'basin_dataset_public_v1p2'),
+        CAMELS_USGS,
+      ],
+    })
+    const result = await run(
+      io,
+      { action: 'register_local', id: 'camels_us', path: join(DATA_ROOT, 'CAMELS_US') },
+      { invoke: async () => ({ ok: true, data: { ids: ['a'], total: 671, idKind: 'basin' }, warnings: [] }) },
+    )
+    assert.equal(result.registered.basinCount, 671)
+    assert.match(result.hints.join(' '), /已枚举 671 个流域/)
+  })
+
   it('TC-11-41 枚举超时 → 登记照常成功，basinCount 为 null 且 hint 说明', async () => {
     const io = camelsIo()
     const result = await run(
