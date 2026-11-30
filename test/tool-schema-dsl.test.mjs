@@ -17,9 +17,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
-const TOOLS_DIR = new URL('../src/packages/hydroutils/tools/', import.meta.url).pathname
+/**
+ * 参与检查的包目录（rev3：新包不纳入扫描等于没有守卫，而 DSL 违例会让**整个包**
+ * 被 DSH 拒收——历史上 `hydro_convert` 一处 `required: true` 就让 5 个工具一起消失）。
+ *
+ * 用 `readdirSync` 动态发现 `src/packages/<pkg>/tools/`，避免每加一个能力域都要
+ * 记得来这里补一行。
+ */
+const PACKAGES_DIR = new URL('../src/packages/', import.meta.url).pathname
+const TOOLS_DIRS = readdirSync(PACKAGES_DIR, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => join(PACKAGES_DIR, entry.name, 'tools'))
+  .filter((dir) => {
+    try {
+      return readdirSync(dir).length > 0
+    } catch {
+      return false
+    }
+  })
 
 /**
  * 取出 `oneOf:` 后面方括号内的文本（按括号配对，忽略字符串）。
@@ -71,16 +88,20 @@ function parametersSection(text) {
   return end === -1 ? text.slice(start) : text.slice(start, end)
 }
 
-/** 参与检查的工具文件。 */
-const files = readdirSync(TOOLS_DIR).filter((name) => name.endsWith('.js'))
+/** 参与检查的工具文件（带包前缀，避免两个包同名文件互相掩盖）。 */
+const files = TOOLS_DIRS.flatMap((dir) =>
+  readdirSync(dir)
+    .filter((name) => name.endsWith('.js') && !name.endsWith('.logic.js'))
+    .map((name) => ({ label: `${basename(dirname(dir))}/${name}`, path: join(dir, name) })),
+)
 
 test('工具文件存在（扫描逻辑未失效）', () => {
   assert.ok(files.length >= 5, `应至少 5 个工具文件，实际 ${files.length}`)
 })
 
-for (const file of files) {
+for (const { label: file, path: filePath } of files) {
   test(`${file}：oneOf 变体内不得出现 required（DSH DSL 会整体拒收该工具）`, () => {
-    const text = parametersSection(readFileSync(join(TOOLS_DIR, file), 'utf8'))
+    const text = parametersSection(readFileSync(filePath, 'utf8'))
     const offenders = oneOfBlocks(text)
       .filter((block) => /\brequired\s*:/.test(block))
       .map((block) => block.trim().slice(0, 120))
@@ -92,7 +113,7 @@ for (const file of files) {
   })
 
   test(`${file}：属性级 required 必须是布尔，不得写成数组`, () => {
-    const text = parametersSection(readFileSync(join(TOOLS_DIR, file), 'utf8'))
+    const text = parametersSection(readFileSync(filePath, 'utf8'))
     // JSON-Schema 风格 `required: ['a','b']` 在参数 DSL 里不合法
     assert.doesNotMatch(text, /required\s*:\s*\[/, 'required 不能是数组（应写成属性上的 required: true）')
   })

@@ -66,7 +66,7 @@
 ### 2.1 目录布局
 
 ```
-<dataRoot>/artifacts/
+<artifactsDir>/
 └── <dataset>/                        数据集段（1 或 2 级）
     ├── <basin>/                      流域段；跨流域聚合固定为 _multi
     │   └── <class>/                  产物类（plot / diagnose / convert / series）
@@ -326,7 +326,7 @@ staging/<payload files>            ← 由工具层 + Python 写好
     参数、同样的输入指纹，各自的项目目录不同）。只按 contentKey 分组会把别的项目的
     产物当"冗余副本"删掉——用户实测的 P1 事故。
   - 同一 (dataset, basin, contentKey) 内才是真正的历史版本，才允许 keepPerKey 收敛。
-- 安全：只处理 `<dataRoot>/artifacts/` 下、`parseArtifactId` 能解析的 4~5 段目录。
+- 安全：只处理 `<artifactsDir>/` 下、`parseArtifactId` 能解析的 4~5 段目录。
 - **meta 不可读分两种**（边界条款 B4）：
   - `meta.json` 存在但损坏 → 计入 `skipped` + warning，**原地保留**（用户可能手工修）；
   - `meta.json` 缺失但目录里有载荷（半成品）→ **隔离**到
@@ -398,7 +398,7 @@ staging/<payload files>            ← 由工具层 + Python 写好
 |---|---|---|---|
 | TC-03-08 | 各种脏输入 | `sanitizeSegment` | 小写化、非法字符→`-`、折叠、首尾修剪、空→`_`、超长截断带 hash8 |
 | TC-03-09 | 段含 `/`、`\`、`..`、控制字符 | `sanitizeSegment` / `resolveArtifactDir` | `INVALID_INPUT`（拒绝而非净化） |
-| TC-03-10 | 单流域 | `resolveArtifactDir` | `dir = <dataRoot>/artifacts/demo/001/plot/timeseries-<key8>`；artifactId 正确 |
+| TC-03-10 | 单流域 | `resolveArtifactDir` | `dir = <artifactsDir>/demo/001/plot/timeseries-<key8>`；artifactId 正确 |
 | TC-03-11 | 多流域 + scope 不一致 | `resolveArtifactDir` | `_multi` 正常；`scope` 不符 → `INVALID_INPUT` |
 | TC-03-12 | 正常 id / 非法 id / `_adhoc` 两段 | `parseArtifactId` | 往返一致；非法返回 `null`；`_adhoc` 解析为两段 dataset |
 

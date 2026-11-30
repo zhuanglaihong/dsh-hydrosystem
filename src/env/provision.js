@@ -12,7 +12,7 @@
  *      └─ 锁 stale → 删锁重试一次
  * 3. locateBasePython（显式 pythonPath 失败即报错，绝不降级）
  * 4. <base> -m venv <dataRoot>/venv.tmp-<8hex>      ← 先写临时目录
- * 5. <tmp>/bin/python -m pip install --disable-pip-version-check hydroutils==<ver>
+ * 5. <tmp>/bin/python -m pip install --no-deps <packaging/requirements.lock.txt 的 104 个包>
  * 6. probeCapabilities(<tmp>/bin/python)             ← 一次子进程拿全部能力
  * 7. 硬否决：missing 含 hydroutils → ENV_NOT_READY（即使 unknown）
  * 8. 校验 → 删除不可用的旧 venv → rename(tmp → venv)   ← 原子就位
@@ -50,6 +50,7 @@ import {
   readRuntimeState,
   writeRuntimeState,
 } from './runtime-state.js'
+import { LOCK_PACKAGES } from './lock.js'
 
 /**
  * 全部 plot kind（specs/08 与 PLAN §7.4）。
@@ -92,33 +93,36 @@ export const FAILURE_FILE = 'last-failure.json'
 export const PROGRESS_FILE = 'provision-progress.json'
 
 /**
- * 最小依赖清单（specs/04 §3.2 步骤 5b）。
+ * 运行期依赖清单（specs/04 §3.2 步骤 5b / specs/10 §2.4）。
  *
- * 为什么需要它：上游 `hydroutils` 把**文档工具声明成了运行时依赖**
- * （`mkdocs-*`、`mkdocstrings-python`、`gitpython`、`numba`、`rich`、`tqdm`），
- * 直接 `pip install hydroutils` 实测多占约 190 MB，而运行时完全用不到。
- * 因此改为 `--no-deps` 装本体 + 这份显式清单。
+ * rev3 起不再手写这个数组：清单来自 `src/env/lock.js`（由
+ * `packaging/requirements.lock.txt` 编译），它已经是**逐个 import 验证过的闭包**，
+ * 覆盖 A 域（hydroutils）与 B 域（hydrodataset / hydrodatasource / aqua_fetch）。
  *
- * 顺序按「基础数值栈 → 绘图 → 水文/时间 → 网络」排列，仅影响可读性。
- *
- * @type {readonly string[]}
+ * 为什么不用 `pip install hydroutils hydrodataset` 让 pip 自己解析：
+ * 1. hydroutils 把 mkdocs/mkdocstrings/gitpython/numba/rich/tqdm 声明成运行时依赖；
+ * 2. hydrodataset 声明 `aqua-fetch[all]`、`dask[complete]`、`bokeh`、`s3fs`，
+ *    hydrodatasource 声明 `eccodes`、`psycopg2-binary`、`geopandas`、`polars`、`pygeohydro`。
+ * 全闭包实测装出 1.3 GB，其中约 870 MB 运行期永不 import。因此固定 `--no-deps`。
  */
-export const SLIM_DEPENDENCIES = Object.freeze([
-  'numpy',
-  'pandas',
-  'scipy',
-  'matplotlib',
-  'seaborn',
-  'cartopy',
-  'xarray',
-  'pint',
-  'pint-xarray',
-  'hydroerr',
-  'tzfpy',
-  'pytz',
-  'requests',
-  'async-retriever',
-])
+export const SLIM_DEPENDENCIES = LOCK_PACKAGES
+
+/**
+ * 本次安装要用的包清单：锁文件为准，只允许 `config.hydroutilsVersion` 覆盖 hydroutils 一项。
+ *
+ * 覆盖的理由：`hydroutilsVersion` 是用户可见配置（配置面板里能改），改了必须生效；
+ * 其余 103 项**不允许**被任何配置覆盖——否则"锁文件是唯一权威"就破了。
+ *
+ * @param {{hydroutilsVersion?: string}} [config]
+ * @returns {string[]} `name==version` 列表。
+ */
+export function lockSpecsFor(config) {
+  const version = typeof config?.hydroutilsVersion === 'string' && config.hydroutilsVersion.trim() !== ''
+    ? config.hydroutilsVersion.trim()
+    : null
+  if (version === null) return [...LOCK_PACKAGES]
+  return LOCK_PACKAGES.map((spec) => (spec.toLowerCase().startsWith('hydroutils==') ? `hydroutils==${version}` : spec))
+}
 
 /**
  * 进度阶段 → 百分比（specs/04 §3.5 A3）。
@@ -141,12 +145,36 @@ export const PROVISION_STAGES = Object.freeze({
 const NETWORK_MARKERS = ['could not find a version', 'connection', 'temporary failure', 'timed out', 'ssl']
 
 /**
+ * 装完之后必须能 import 的模块（specs/10 §2.4 验收 import）。
+ *
+ * 每一项都对应一个能力域，缺一项就说明锁文件与代码不同步：
+ * - `hydroutils`  → A 域（inspect/diagnose/plot/convert）
+ * - `hydrodataset` → B 域公开数据集 + 27 个 reader 的别名表
+ * - `hydrodatasource.reader.data_source` → B 域自制/长序列/洪场次 reader
+ * - `aqua_fetch`  → 公开数据集下载（CAMELS 系列）
+ *
+ * 用**点号模块路径**而不是发行包名：`import hydrodatasource` 只执行空的 `__init__`，
+ * 真正的 reader 在子模块里，历史上就出过"顶层 import 通过、用起来才炸"的假绿。
+ *
+ * @type {readonly string[]}
+ */
+export const REQUIRED_IMPORTS = Object.freeze([
+  'hydroutils',
+  'hydrodataset',
+  'hydrodatasource.reader.data_source',
+  'aqua_fetch',
+])
+
+/**
  * 快速路径可用性验证的模块与超时（specs/04 §3.2 步骤 1）。
  *
  * 只 import 一个包，约 1–2 秒；`hydroutils` 自带二进制扩展，
  * 能同时覆盖「包缺失」与「dlopen 签名不匹配」两类失败。
  */
 const IMPORT_CHECK_MODULE = 'hydroutils'
+// 快速路径（激活时）只查这一项：`import hydrodataset` 会连带 polars/geopandas，
+// 冷启动要多花几秒，而"hydroutils 能 import"已经足以区分「环境被删/固件冲突」。
+// 全量四项检查只在真正安装之后跑一次（见 verifyImports 的调用点）。
 // 首次 `import hydroutils` 会连带 import matplotlib，可能触发**字体缓存构建**
 // （实测冷启动可达十几秒）。10s 会把正常环境误判为失败并触发无谓重建，
 // 因此放宽到 60s：校验只在激活后与 ensure 时各跑一次，放宽不会拖慢工具调用。
@@ -1115,6 +1143,7 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
     // 实测多占约 190 MB，而运行时完全用不到。
     const slim = config.slimEnvironment !== false
     const spec = `hydroutils==${config.hydroutilsVersion}`
+    const lockSpecs = lockSpecsFor(config)
     /** @type {string[]} */
     const indexArgs = typeof config.pipIndexUrl === 'string' && config.pipIndexUrl !== ''
       ? ['--index-url', config.pipIndexUrl]
@@ -1124,16 +1153,20 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
       tmpPython, '-m', 'pip', 'install', '--disable-pip-version-check', ...packages, ...indexArgs,
     ]
     /** @type {string[][]} */
+    // slim（默认，唯一推荐）：一条命令装齐锁文件，`--no-deps` 保证不会把上游声明的
+    // 那一堆永远用不到的东西拖进来（全闭包 1.3 GB vs 锁文件 433 MB）。
+    // 非 slim 只作为排障后路：先让 pip 按上游声明装 hydroutils（含文档工具），
+    // 再用锁文件把版本钉回来，避免 pip 顺手把 pandas 升级出 aqua-fetch 的上限。
     const pipArgvList = slim
-      ? [buildPipArgv(['--no-deps', spec]), buildPipArgv([...SLIM_DEPENDENCIES])]
-      : [buildPipArgv([spec])]
+      ? [buildPipArgv(['--no-deps', ...lockSpecs])]
+      : [buildPipArgv([spec]), buildPipArgv(['--no-deps', ...lockSpecs])]
 
     await writeProgress({
       io,
       stateRoot,
       startedAt,
       stage: 'install',
-      message: slim ? '正在安装 hydroutils 与最小运行时依赖' : '正在安装 hydroutils 及其全部依赖',
+      message: slim ? `正在安装 ${lockSpecs.length} 个运行时依赖（A 域 + B 域）` : '正在安装 hydroutils 及其全部依赖（排障模式）',
     })
 
     /** @type {{argv: string[], result: {code: number, stdout: string, stderr: string}}|null} */
@@ -1179,7 +1212,14 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
 
     /* ── 6. 探测能力（清理之后再探测：确保削掉的不是运行必需）────── */
     await writeProgress({ io, stateRoot, startedAt, stage: 'probe', message: '正在探测环境能力' })
-    const capabilities = await probeCapabilities({ python: tmpPython, io, signal: controller.signal })
+    // 探测模块 = 绘图能力 + 四个必需能力域（数据层装没装对，只有真 import 能证明；
+    // 复用同一个探测子进程，不额外起进程，也不依赖第二个脚本）
+    const capabilities = await probeCapabilities({
+      python: tmpPython,
+      io,
+      signal: controller.signal,
+      modules: [...PROBE_MODULES, ...REQUIRED_IMPORTS],
+    })
     throwIfAborted(controller.signal)
     for (const warning of capabilities.warnings ?? []) warnings.push(warning)
 
@@ -1187,7 +1227,7 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
     // 只要探测结果把 hydroutils 列进 missing，就必须失败——**即使**
     // capabilities.unknown 为 true。这正是「venv 建好、pip 报告成功，但二进制
     // 扩展 dlopen 失败」的假绿形态；unknown 不能掩盖它。
-    const hydroutilsMissing = capabilities.missing.includes(IMPORT_CHECK_MODULE)
+    const hydroutilsMissing = capabilities.missing.includes(IMPORT_CHECK_MODULE) || REQUIRED_IMPORTS.some((name) => capabilities.missing.includes(name))
     const hydroutilsVersion = capabilities.packages?.[IMPORT_CHECK_MODULE]
     const hydroutilsVersionKnown = typeof hydroutilsVersion === 'string' && hydroutilsVersion !== ''
     if (hydroutilsMissing || (capabilities.unknown !== true && hydroutilsVersionKnown === false)) {
@@ -1220,7 +1260,7 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
     await io.fs.rename(tmpDir, venvDir)
     tmpDir = null
     changed.venvCreated = true
-    changed.packagesInstalled = slim ? [spec, ...SLIM_DEPENDENCIES] : [spec]
+    changed.packagesInstalled = slim ? [...lockSpecs] : [spec, ...lockSpecs]
     hints.push('环境已就绪：hydroutils 及其依赖已装入插件自有 venv。')
 
     /* ── 9. 写 runtime.json（含指纹）────────────────────────────── */
@@ -1228,6 +1268,12 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
     const packages = { ...(capabilities.packages ?? {}) }
     if (typeof packages.hydroutils !== 'string' || packages.hydroutils === '') {
       packages.hydroutils = config.hydroutilsVersion
+    }
+    // B 域三个包的版本直接取锁文件里的值：它们就是刚装上的版本，
+    // 且 probeCapabilities 只探测绘图相关模块，不会回报它们。
+    for (const name of ['hydrodataset', 'hydrodatasource', 'aqua-fetch']) {
+      const hit = LOCK_PACKAGES.find((item) => item.toLowerCase().startsWith(`${name}==`))
+      if (hit !== undefined) packages[name] = hit.split('==')[1]
     }
 
     /** @type {any} */

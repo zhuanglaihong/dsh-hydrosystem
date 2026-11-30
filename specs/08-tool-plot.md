@@ -57,7 +57,7 @@
 | `reuse` | boolean | `true` | 命中即返回，不重画 |
 | `force` | boolean | `false` | 忽略已有产物，强制重建 |
 
-`DataSpec`：同 [07](07-tool-diagnose.md) §2.1（`path`/`inline` 二选一 + `column`/`timeColumn`/
+`DataSpec`：同 [07](07-tool-diagnose.md) §2.1（`path`/`inline`/`dataset` 三选一 + `column`/`timeColumn`/
 `basinId`/`unit`）。`series` 的每一项在 DataSpec 之上**额外允许**：
 
 ```js
@@ -197,7 +197,7 @@ deps = {
 |---|---|
 | R1 | `kind` 必填，必须在 8 种之内；未知 → `INVALID_INPUT` 并列出全部 kind |
 | R2 | `kind !== 'rainfall_runoff'` 需要 `series`（1..12 条）；`rainfall_runoff` 需要 `rainfall` + `flows`，给 `series` 只 warning（忽略） |
-| R3 | DataSpec 校验同 [07](07-tool-diagnose.md) R2/R3/R13（`path`/`inline` 二选一、长度上限、扩展名、重复时间戳由 Python 处理） |
+| R3 | DataSpec 校验同 [07](07-tool-diagnose.md) R2/R3/R13（`path`/`inline`/`dataset` 三选一、长度上限、扩展名、重复时间戳由 Python 处理） |
 | R4 | `path` 相对路径以 `deps.workspaceRoot` 解析；`workspaceRoot === null` 且用了 path → `INTERNAL`（接线缺失，不猜 cwd） |
 | R5 | `layout` 必须在 `auto/overlay/facet`；`format` 必须在 `png/svg`；`dpi` ∈ [50,600]（默认 150） |
 | R6 | 单位一致性见 §2.4；`rainfall_runoff` 的 flows 之间必须同单位，rainfall 单独（长度单位缺失 → warning） |

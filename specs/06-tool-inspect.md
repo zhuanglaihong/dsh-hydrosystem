@@ -34,7 +34,7 @@
 
 | 参数 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
-| `input` | DataSpec | ✅ | — | 要体检的数据（`path` 与 `inline` 二选一） |
+| `input` | DataSpec | ✅ | — | 要体检的数据（`path` / `inline` / `dataset` 三选一） |
 | `format` | `'auto'\|'csv'\|'json'\|'npz'` | — | `'auto'` | `auto` 按扩展名推断；显式给出时**无视扩展名** |
 | `timeColumn` | string | — | 自动识别 | 时间列列名 |
 | `valueColumns` | string[] | — | 自动 | 指定"数值列"；见 §2.4 |
@@ -180,7 +180,7 @@
 
 | 规则 | 说明 |
 |---|---|
-| R1 | `input` 必填；必须是对象；`path`/`inline` **二选一**（都给或都不给 → `INVALID_INPUT`） |
+| R1 | `input` 必填；必须是对象；`path`/`inline`/`dataset` **三选一**（≥2 个或 0 个 → `INVALID_INPUT`）。`dataset` 分支由 `src/data/series-resolver.js` 物化成 CSV 后转成 `path` 通路，见 [12](12-catalog-series.md) §2.3 |
 | R2 | 列/单位参数的优先级见 §2.1：顶层 > `input` 内兼容字段 |
 | R3 | `format` 必须 ∈ `auto/csv/json/npz`；`inline` 与显式 `format` 同时给 → `INVALID_INPUT`（内联数组没有"格式"概念，静默忽略会让用户以为格式生效了） |
 | R4 | `delimiter` 必须是单字符（`"\\t"` 先解成 tab）；给了 `delimiter` 但格式不是 CSV → `INVALID_INPUT` |
@@ -254,7 +254,8 @@
 |---|---|---|---|
 | TC-06-01 | 合法 path + format/valueColumns/delimiter/unit | 调用 | 结果严格是 §2.2 六个键；`interval`/`rows`/`columns` 原样整形；请求体 `operation:'inspect'` 且只带已知字段 |
 | TC-06-02 | `input` 缺失 / 非对象 / 空对象 | 调用 | `INVALID_INPUT`；不调用 Python、不读环境 |
-| TC-06-03 | `path` 与 `inline` 同时给 / 都不给 | 调用 | `INVALID_INPUT`，message 含"二选一"或"需要 path" |
+| TC-06-03 | `path`/`inline`/`dataset` 任意两个同时给 / 都不给 | 调用 | `INVALID_INPUT`，message 含"三选一"或"需要 path" |
+| TC-06-03b | 只给 `dataset` + `basinId` + `variable` | 调用 | 成功；内部先物化 CSV 再体检；`input.path` 指向 `<cacheRoot>/series/<key>.csv`，`warning` 说明已物化 |
 | TC-06-04 | `inline` 长度 1 / 超 `maxInlineSamples` | 调用 | `INVALID_INPUT`，提示长度范围与改用 `path` |
 | TC-06-05 | `inline` 含字符串 / `NaN` / `Infinity` | 调用 | `INVALID_INPUT`（不得悄悄替换成缺测） |
 | TC-06-06 | `format:'xlsx'` / `inline` + `format:'csv'` | 调用 | `INVALID_INPUT`，列出 `auto/csv/json/npz` |

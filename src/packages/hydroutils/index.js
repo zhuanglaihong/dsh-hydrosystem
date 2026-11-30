@@ -87,6 +87,11 @@ export function registerHydroutils(ctx, deps) {
     env,
     artifacts,
     datasets: createDatasetAdapter(),
+    // 数据层体检（specs/10 §2.5）。解释器必须**调用时**取，否则首次 status 时
+    // 环境还没就绪，imports 会被写死成 null 并一直这样报下去。
+    data: {
+      collect: () => deps.data.collect({ interpreter: toolRuntime.python }),
+    },
   }
 
   /**

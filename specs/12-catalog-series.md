@@ -1,9 +1,9 @@
 # 12 — 工具 `hydro_catalog` + `hydro_series` + DataSpec 第三形态
 
-> 状态：draft（rev2，已按 SDD 审阅意见 + 0.3.0 wheel 源码核对修订）
+> 状态：draft（rev3，已按两路 SDD 审阅的 P0/P1 修订；上游事实分层到 reader 家族）
 > 阶段：P8-3
 > 依赖：10-env-data · 11-tool-dataset
-> 对应实现：`src/packages/hydrodataset/tools/{catalog,series}.{js,logic.js}` · `python/hydrodataset_ops.py`
+> 对应实现：`src/packages/hydrodataset/tools/{catalog,series}.{js,logic.js}` · `src/packages/hydrodataset/python/hydrodataset_ops.py`
 
 ## 1. 背景与范围
 
@@ -18,12 +18,12 @@
 
 | 事实 | 影响 |
 |---|---|
-| `read_ts_xrdataset(gage_id_lst, t_range, var_lst)`：`var_lst=None` → **返回 None**；`gage_id_lst=None`/`t_range=None` → **TypeError**（`for gid in None` / `slice(None,None)` 的下标） | 三个参数在插件层**全部必填且非空**，绝不透传 None/[] |
-| `gage_id_lst=[]` → 返回**空 Dataset**，不是"全部" | 插件**没有**"空=全部"的语义；要全部必须显式调 `read_object_ids()` 物化 |
-| `read_ts_xrdataset` 返回 `dict[time_unit, xr.Dataset]` | 多时间步长时不能默默取第一个，必须让调用方指定 |
-| `read_attr_xrdataset(gage_id_lst, var_lst)`：`var_lst` 为 None/空 → **返回 None** | `attributes` action 必须校验 `variables` 非空 |
+| **`read_ts_xrdataset` 的返回形态按 reader 家族分两种**（rev3 修正，rev2 曾错写成全称）:① `hydrodatasource` 的 reader（selfmade / longterm / floodevent / forecast / station / rsvrinflow）返回 `dict[time_unit, xr.Dataset]`（`hydrodatasource/reader/data_source.py:751-821`）；② `hydrodataset` 的 27 个公开 reader（camels_us / caravan / camelsh / estreams / grdc_caravan / hysets …）返回**单个 `xr.Dataset`**（`hydrodataset/camels.py:1242`、`caravan.py:1252-1297`、`camelsh.py:523`、`estreams.py:404`、`grdc_caravan.py:741`、`hysets.py:474`，均委托 `hydro_dataset.py:727-731`） | 实现层必须有归一函数 `toUnitMap(result, unitHint)`：`dict` 原样、`Dataset` → `{unitHint 或 'native': ds}`。**绝不允许** 直接 `result[timeUnit]`——对公开数据集会 `TypeError: Dataset indices must be integers` |
+| `read_ts_xrdataset` 的参数默认值也分家族：`hydrodatasource` 侧 `var_lst=None` → **返回 None**、`gage_id_lst=None`/`t_range=None` → **TypeError**；`hydrodataset` 基类侧 `var_lst=None` → **取全部变量**、`t_range=None` → **用 `default_t_range`（默认全时段）**、`gage_id_lst=None` → 走 `.sel(basin=None)` 或"返回全部 basin"（各 reader 不同） | 插件层**仍然三个参数全部必填且非空**——但理由是"不能依赖家族差异极大的默认值"，不是"上游一定抛错"。这条收敛由插件保证，故 R1/R3 的校验必须写在 JS 侧 |
+| `gage_id_lst=[]` → 返回**空 Dataset**（selfmade 是真空 `xr.Dataset()`；camels 是 `.sel(basin=[])` 出的 0 长度但带 data_vars 的 Dataset），不是"全部" | 插件**没有**"空=全部"的语义；要全部必须显式调 `read_object_ids()` 物化 |
+| `read_attr_xrdataset(gage_id_lst, var_lst)`：`var_lst` 为 None/空 → **返回 None**（三个实现完全一致） | `attributes` action 必须校验 `variables` 非空 |
 | `read_area(gage_id_lst)` = `read_attr_xrdataset(gage_id_lst, ["area"])` | 依赖 `attributes.csv` 有 `area` 列 |
-| `read_mean_prcp(gage_id_lst, unit='mm/d')` 硬读属性列 `pre_mm_syr`，且**按除以 365/8760 等做单位换算**并写 `attrs['units']` | 自制数据（只有 `basin_id`+`area`）必 `KeyError`；单位换算必须显式声明而非静默 |
+| **`read_mean_prcp` 的两套实现完全不同**（rev3 修正，rev2 把 hds 的实现当成了通用事实）:① `hydrodatasource`（`data_source.py:860-895`）硬读 `pre_mm_syr`，按 `/365`(mm/d)、`/8760`(mm/h)、`/(8760/3)`、`/(365/8)`、`/12` 换算，并写 `attrs['units']`；② `hydrodataset` 基类（`hydro_dataset.py:803-839`）读 **`p_mean`**，mm/h 是 **`/24`**，且**从不写 attrs**；`camels.py:867` 读 `p_mean`；`caravan.py:1305-1310` 直接 `return read_attr_xrdataset(gage_id_lst, ["p_mean"])`，**`unit` 参数被完全忽略、零换算** | `mean_prcp` action **按 reader 家族分派列名与换算表**（见 §2.1a）；取不到列 → `INVALID_INPUT` 并说明该数据集该用哪个 action。`converted` 字段必须如实报告（caravan 恒 `false`） |
 | `SelfMadeHydroDataset(uri, time_unit)` 的 `time_unit` 是 **list** | 插件侧一律传 `[unit]` |
 | `Grdc.read_streamflow_xrdataset(station_id_lst, time_range)`：任一为 None → **返回 None** | 必填校验 + 空结果判定 |
 | `StationHydroDataset.read_station_ts_xrdataset(station_id_lst, t_range, var_lst)`：维度名是 **`station`**（不是 `basin`）；`var_lst is None` 的检查**被注释掉** | 插件必须显式传 `var_lst`；取维度用 `station` |
@@ -91,17 +91,17 @@
 
 > `object_ids` 一定要带 `idKind`：`station` 类 reader 的 `read_object_ids()` 返回的是 **basin id**，站点 id 要走 `read_station_object_ids()`。不声明 `idKind`，用户会拿 basin id 去调 `read_station_ts` 然后取不到数据。
 
-### 2.2 hydro_series（5 action，落产物）
+### 2.2 hydro_series（6 action，落产物）
 
 | 参数 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
 | `action` | `'read_ts' \| 'read_multi' \| 'read_forecast' \| 'read_station_ts' \| `read_grdc` \| `read_rsvr_inflow`` | ✅ | — | 操作 |
 | `dataset` | string | read_ts / read_forecast / read_station_ts / read_grdc / read_rsvr_inflow 必填 | — | 数据集 id |
 | `datasets` | string[] | read_multi 必填 | — | 多个数据集 id |
-| `gage_ids` | string[] | read_ts / read_multi **必填非空** | — | 流域 ID |
+| `gage_ids` | string[] | read_ts / read_multi **必填非空**；read_rsvr_inflow 忽略 | — | 流域 ID |
 | `station_ids` | string[] | read_station_ts / read_grdc **必填非空** | — | 站点 ID（内部映射为 `station_id_lst`） |
-| `timeRange` | `[string,string]` | **全部 action 必填** | — | `[YYYY-MM-DD, YYYY-MM-DD]` |
-| `variables` | string[] | **必填非空**（read_rsvr_inflow 除外） | — | 变量名 |
+| `timeRange` | `[string,string]` | **除 `read_rsvr_inflow` 外全部 action 必填** | — | `[YYYY-MM-DD, YYYY-MM-DD]` |
+| `variables` | string[] | **除 read_rsvr_inflow 外必填非空** | — | 变量名 |
 | `timeUnit` | string | 数据集有多个时间步长时必填 | 单步长时自动取 | `1h/3h/1D/8D/1M` |
 | `basins` | string[] | read_rsvr_inflow 可选 | — | 事后过滤的水库 id（上游无此参数） |
 
@@ -110,6 +110,8 @@
 - **`timeRange` 必填、`gage_ids`/`station_ids` 必填非空。** 没有"省略=全部"的语义——那会让一次调用对 CAMELS 671×35 年做全量拉取，而上游 cache 稀疏时是"整段切片 + 逐 batch 建缓存"的密集 IO，会 OOM 或跑几十分钟。
 - **规模守卫**：`basins × 时间步数 × 变量数 > 1e8` → `INVALID_INPUT`，message 给出实际乘积并建议缩小。阀值来自配置 `maxSeriesCells`（默认 1e8）。
 - **多时间步长**：`read_ts` 返回的是 `dict[time_unit, Dataset]`。若数据集只有 1 个 unit → 自动取；>1 个且没给 `timeUnit` → `INVALID_INPUT` 列出可用 units。
+
+> **为什么 `read_rsvr_inflow` 豁免 `timeRange`**：上游 `RsvrInflowReader.read_rsvr_inflow(self)`（`hydrodatasource/reader/rsvr_inflow_reader.py:38`）**没有任何参数**，它内部取 `rsvr_info["STCD"]` 全集、并用全局最早 `start_date` 出全时段（早于 1980 就整体改到 `1980-01-01`）。要求调用方给 `timeRange` 是假装能过滤，实际只会误导。返回体里用 `summary.timeRange` 如实报告真实覆盖段，并用 `truncatedBefore1980` 声明截断。`basins` 参数的事后过滤走内存 `sel`，不是上游能力。
 
 **返回**：
 
@@ -151,7 +153,20 @@
 }
 ```
 
-**产物**：`artifacts/<dataset>/<basin|_multi>/series/<key8>/data.nc` + `meta.json`（meta 必含每个变量的原始单位，从 `attrs['units']` 读）。
+**产物槽位**：`artifacts/<dataset>/<basin|_multi>/series/<action>-<key8>/`，载荷 **`data.csv`** + `meta.json`。
+
+> **为什么是 CSV 而不是 `.nc`（rev3 裁决，reviewer-A P0-3）**：4 个消费工具（inspect/diagnose/plot/convert）的 Python 侧只认 `.csv/.json/.npz`（`inspect.logic.js:45` 的 `SUPPORTED_EXTENSIONS`）。落 `.nc` 就必须同时改 4 个 Python 脚本的读取层，还额外引入「维度名 basin/station 在不同 reader 下不同」的分支——那是把复杂度摊到 4 个地方。改落 CSV 只需在**一个**地方（series 写产物时）把 Dataset 摊平成 `time,<basin>,<var>` 长/宽表，下游全部代码零改动，用户还能直接用 Excel 打开。
+> `meta.json` 必须记录：每个变量的原始单位（从 `attrs['units']` 读，读不到记 `null` 并 hint）、`dim`（`basin`/`station`/`STCD`）、`timeUnit`、行数、真实覆盖时间段、以及 `upstreamReturnShape`（`dict`/`dataset`，便于排障）。
+
+**载荷列布局**（宽表，一行一个时刻）：
+
+| 列 | 说明 |
+|---|---|
+| `time` | ISO 8601 时间戳（与 `hydro_inspect` 的时间列识别规则一致） |
+| `basin` 或 `station` 或 `STCD` | 对象 id，列名跟随上游 `dim` |
+| 每个变量一列 | 多变量时并列；forecast 的 `lead_step` 摊平成 `<var>_lead<N>` 列 |
+
+多时间步长时**每个 unit 一个文件**：`data-<unit>.csv`（例如 `data-1D.csv`、`data-3h.csv`），避免不同步长混在一张表里。
 
 ### 2.3 DataSpec 第三形态（数据集引用）
 
@@ -163,27 +178,51 @@
   "basinId": "b1",               // 必填：流域/站点 id（沿用既有字段名 basinId，与 plot/convert 一致）
   "variable": "streamflow",      // 必填：变量名
   "timeRange": ["2020-01-01","2020-12-31"],  // 可选；省略则用登记表 timeRange
-  "unit": "mm/d"                 // 只给 hydro_convert / diagnose 用；省略则从登记表 variables 取
+  "unit": "mm/d"                 // 可选：只给 hydro_convert / hydro_diagnose 用；省略则从登记表 variables 取
 }
 ```
 
 **字段命名**：用 `basinId`（不是 `basin`）——与既有 `hydro_plot`/`hydro_convert`/`hydro_inspect` 的 DataSpec 字段完全一致，避免同一个概念两个名字。
 
-**解析规则**：
-1. `hydro_series.read_ts` 同进程调用（不走子进程、不走 HTTP），范围 = `timeRange` 或登记表 `timeRange`。
-2. **登记表 `timeRange` 为 null 时不允许静默全量** → `INVALID_INPUT`，message 要求「先跑 `hydro_dataset status` 填充时间范围，或显式给 timeRange」。
-3. 解析结果写入会话缓存（`<cacheRoot>/series/<key>.nc`，按 dataset+basinId+variable+timeRange 的 content-key），供同一次会话内多次消费复用。
-4. 复用键（`fingerprintInputs` 第三分支）：`{dataset, basinId, variable, timeRange, unit}` + 底层 `data.nc` 的长度与 mtime。**不复用**当源数据文件变化（避免"新统计配旧文件"的老问题）。
+**解析机制（rev3 定稿：物化成 CSV，再当普通 path 处理）**
 
-**对现有工具的连带改动**（必须做，否则 schema 校验直接拒收）：
+```
+DataSpec{dataset,basinId,variable} 
+  → resolver 读登记表 + 调 series 层取该 (dataset,basinId,variable,timeRange) 的时序
+  → 写 <cacheRoot>/series/<sha256 前 16 位>.csv   （两列：time,value；value 已按 unit 标注）
+  → DataSpec 就地改写为 {path, column:'value', timeColumn:'time', unit}
+  → 交给既有的 inspect/diagnose/plot/convert 逻辑，后续代码完全不知道 dataset 的存在
+```
+
+四条硬性理由：
+
+1. **下游零改动**：4 个工具的所有校验、fingerprint、产物 key、Python 侧读取都是围绕 `{path}` 写的。改写后它们走的就是最熟的那条路。
+2. **不需要给 `fingerprintInputs` 加第三分支**（rev2 提的方案）：改写发生在 `execute` 里、`commit` 之前，`fingerprintInputs` 永远只看到 `path`。
+3. **`.nc` 不进 `SUPPORTED_EXTENSIONS`**：工具契约保持「只吃 CSV/JSON/NPZ」，不因为内部有个新功能就扩大用户可见的文件类型面。
+4. **可复现**：CSV 文件用内容哈希命名并原子写入，同一个 `(dataset,basinId,variable,timeRange,unit)` 在同一次会话内重复消费命中同一文件，不重复扫源数据。
+
+**解析规则**：
+
+| 规则 | 说明 |
+|---|---|
+| P1 | `dataset` 未登记 → `INVALID_INPUT`，message 提示先 `hydro_dataset register_local` / `list` |
+| P2 | `basinId` 不在该数据集 → `INVALID_INPUT` 并给前 5 个可用 id（`catalog object_ids` 的截断预览）+ 总数 |
+| P3 | `variable` 不存在于该数据集 → `INVALID_INPUT` 并列出 `timeseries/*_units_info.json` 里声明的变量 |
+| P4 | `timeRange` 缺失且登记表 `timeRange` 为 null → `INVALID_INPUT`（**绝不静默全量**：CAMELS 全时段会 OOM） |
+| P5 | `timeRange` 超出登记表覆盖范围 → 按交集截取 + `warning`，全无交集 → `INVALID_INPUT` |
+| P6 | `unit` 与登记表单位不同 → **不静默换算**：`hydro_convert` 本来就能显式换算，让用户先 convert 再消费 |
+| P7 | 取数失败（reader 抛错/返回 None）→ `UPSTREAM_ERROR`，`details` 带 reader 别名与原始异常首行 |
+| P8 | 物化 CSV 里出现全缺测/空序列 → `INVALID_INPUT`（"该区间没有数据"比"指标算不出来"更好懂） |
+
+**对现有工具的连带改动**（必须做，否则新形态被 schema 拒绝或走到 `INVALID_INPUT`）：
 
 | 文件 | 改动 |
 |---|---|
-| `src/packages/hydroutils/tools/inspect.logic.js` | `DATA_SPEC_STRING_FIELDS` 增加 `dataset`/`variable`/`basinId` 已存在；新增 `dataset` 分支解析 |
-| `.../diagnose.logic.js` / `plot.logic.js` / `convert.logic.js` | 同上 |
-| `src/packages/hydroutils/tools/*.js` | DataSpec 的 `oneOf` 增加第三分支（**注意：分支内不写 `required`**，见 `test/tool-schema-dsl.test.mjs` 的约束；必填在 `execute` 里校验） |
-| `src/artifacts/store.js` `fingerprintInputs` | 新增第三分支（现在 `else` 会抛 `INVALID_INPUT: inputs[0] 需要 path 或 inline 之一`） |
-| `src/artifacts/classes.js` | 新增 `series` 类 |
+| `src/packages/hydroutils/tools/inspect.logic.js` / `diagnose.logic.js` / `plot.logic.js` / `convert.logic.js` | 各自的 DataSpec 校验函数增加第三分支：检测到 `dataset` 字段 → 调 `resolveDatasetSpec()` → 用改写后的 `{path,...}` 继续原有流程。**参数 schema 不用改**：现有 DataSpec 是普通 `properties`（`path`/`inline` 等并列，必填在 `execute` 里校验），不存在 `oneOf` 第三分支要加 |
+| `src/data/series-resolver.js`（新建） | `resolveDatasetSpec({spec, data, artifacts, io, config})` → `{path, column, timeColumn, unit, warnings}`；内部复用 series 层的取数函数，不得复制一份 Python 脚本 |
+| `src/artifacts/classes.js` | `series` 类（已在 rev2 注册）|
+
+> **`path` 与 `dataset` 同时给** → `INVALID_INPUT`（明确二选一，不猜优先级）。`inline` 与 `dataset` 同时给 → 同样 `INVALID_INPUT`。
 
 ## 3. 行为规则
 
@@ -272,8 +311,8 @@
 | TC-12-27 | 同上 | `hydro_convert {input:{dataset,basinId,variable}, targetUnit:'mm/h'}` | 成功；`sourceUnit` 取自登记表 `variables` |
 | TC-12-28 | 登记表 timeRange 为 null，DataSpec 未给 timeRange | `hydro_inspect` | `INVALID_INPUT`（R11），不是静默全量 |
 | TC-12-29 | 变量不存在 | `hydro_inspect {input:{...,variable:'temperature'}}` | `INVALID_INPUT` 列出可用变量 |
-| TC-12-30 | 同一 DataSpec 连调两次 inspect | — | 第二次命中会话缓存（下游读盘次数断言为 0） |
-| TC-12-31 | 源 data.nc 被改（长度+mtime 变） | 再调 inspect | **不复用**，重新解析（防"新统计配旧文件"） |
+| TC-12-30 | 同一 DataSpec 连调两次 inspect | — | 第二次命中会话缓存（物化 CSV 只写一次，写盘次数断言为 1） |
+| TC-12-31 | 物化 CSV 被外部清掉后再调 inspect | 再调 inspect | 重新物化成功（缓存按内容哈希命名，不靠 mtime 猜新鲜度） |
 | TC-12-32 | schema 一致性 | 把 6.1–6.3 的真实返回喂各工具 `output.schema` | 全部通过 |
 
 ### 6.4 真机验收（P8-3 阶段末 smoke）

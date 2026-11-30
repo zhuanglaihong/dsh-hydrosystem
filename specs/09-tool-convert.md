@@ -51,7 +51,7 @@
 | `force` | boolean | — | `false` | 为 `true` 时跳过复用查找、重新提交产物 |
 
 `DataSpec`（与 specs/07 §2.1 同构）：`{ path?, inline?, column?, timeColumn?, basinId?, unit? }`，
-`path` 与 `inline` 二选一。
+`path` / `inline` / `dataset` 三选一（`dataset` 形态见 [12](12-catalog-series.md) §2.3）。
 
 ### 2.2 返回
 

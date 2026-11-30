@@ -37,11 +37,17 @@ const DEFAULT_DSH_HOME = join(HOME, '.dsh')
 /** 一个"未设置 DSH_HOME"的环境表（HOME 与 os.homedir() 一致）。 */
 const ENV_NO_DSH_HOME = { HOME }
 
-/** 期望的三个默认根目录。 */
+/** 期望的默认根目录（插件空间三根 + 静态仓库根与 4 个派生目录）。 */
+const STATIC_ROOT = join(DEFAULT_DSH_HOME, 'hydrosystem')
 const EXPECTED_ROOTS = {
   dataRoot: join(DEFAULT_DSH_HOME, 'data', 'hydrosystem'),
   stateRoot: join(DEFAULT_DSH_HOME, 'state', 'hydrosystem'),
   cacheRoot: join(DEFAULT_DSH_HOME, 'cache', 'hydrosystem'),
+  hydrosystemRoot: STATIC_ROOT,
+  datasetsDir: join(STATIC_ROOT, 'dataset'),
+  registryDir: join(STATIC_ROOT, 'registry'),
+  calibrateDir: join(STATIC_ROOT, 'calibrate'),
+  artifactsDir: join(STATIC_ROOT, 'artifacts'),
 }
 
 /** 显式 DSH_HOME 的环境表（用于验证「patch/环境变量优先」）。 */
@@ -110,6 +116,11 @@ describe('defaultRoots（spec §2 默认列）', () => {
       dataRoot: '/opt/dsh/data/hydrosystem',
       stateRoot: '/opt/dsh/state/hydrosystem',
       cacheRoot: '/opt/dsh/cache/hydrosystem',
+      hydrosystemRoot: '/opt/dsh/hydrosystem',
+      datasetsDir: '/opt/dsh/hydrosystem/dataset',
+      registryDir: '/opt/dsh/hydrosystem/registry',
+      calibrateDir: '/opt/dsh/hydrosystem/calibrate',
+      artifactsDir: '/opt/dsh/hydrosystem/artifacts',
     })
   })
 
@@ -122,6 +133,11 @@ describe('defaultRoots（spec §2 默认列）', () => {
       dataRoot: '/opt/dsh/data/other',
       stateRoot: '/opt/dsh/state/other',
       cacheRoot: '/opt/dsh/cache/other',
+      hydrosystemRoot: '/opt/dsh/other',
+      datasetsDir: '/opt/dsh/other/dataset',
+      registryDir: '/opt/dsh/other/registry',
+      calibrateDir: '/opt/dsh/other/calibrate',
+      artifactsDir: '/opt/dsh/other/artifacts',
     })
   })
 })
@@ -148,7 +164,7 @@ describe('normalizeConfig 默认值与形状', () => {
     // D2（specs/02 修订）：默认改为内容哈希 sha256；mtime-size 只作为显式选项。
     assert.equal(config.hashStrategy, 'sha256')
     assert.equal(config.mirrorDir, null)
-    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 7 })
+    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 7, series: 30 })
     assert.deepEqual(config.enabledPackages, ['hydroutils'])
     assert.deepEqual(config.enabledTools, [])
     // 三个根都是非空绝对路径
@@ -242,7 +258,7 @@ describe('normalizeConfig 数值字段（R6）', () => {
       { retentionPlotDays: 'x', retentionDiagnoseDays: -5, retentionConvertDays: '0' },
       ENV_NO_DSH_HOME,
     )
-    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 0 })
+    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 0, series: 30 })
   })
 })
 
@@ -440,5 +456,86 @@ describe('P1 缺陷回归（spec §6 TC-02-14/15）', () => {
       !/!!js\s+dshPath\(/.test(source),
       'cordis.patch.yml 不得使用 !!js dshPath(...)（该助手在 0.2.2 系列缺失）',
     )
+  })
+})
+/* ------------------------------------------------------------------ *
+ * 双空间：静态仓库根与 4 个派生目录（specs/10-env-data.md §2.1 / specs/02 R2a）
+ *
+ * TC-02-21…26 是 P8-1 的先行测试（先红后绿）。
+ * 设计意图（用户裁定 m01134，原话"就像计算机的硬盘和CPU内存一样"）：
+ *   - 插件空间 data/state/cache 可重建，卸载即消失；
+ *   - 静态仓库 hydrosystemRoot 是用户资产，卸载不消失，数据接着用。
+ * 因此 artifactsDir **绝不能**再挂在 dataRoot 下（TC-02-22 守这一条）。
+ * ------------------------------------------------------------------ */
+
+describe('双空间根：hydrosystemRoot 与派生目录（TC-02-21…26）', () => {
+  test('TC-02-21 defaultRoots 额外返回静态仓库根与 4 个子目录', () => {
+    const roots = defaultRoots(ENV_NO_DSH_HOME)
+    const home = join(homedir(), '.dsh')
+    assert.equal(roots.hydrosystemRoot, join(home, 'hydrosystem'))
+    assert.equal(roots.datasetsDir, join(home, 'hydrosystem', 'dataset'))
+    assert.equal(roots.registryDir, join(home, 'hydrosystem', 'registry'))
+    assert.equal(roots.calibrateDir, join(home, 'hydrosystem', 'calibrate'))
+    assert.equal(roots.artifactsDir, join(home, 'hydrosystem', 'artifacts'))
+  })
+
+  test('TC-02-21b defaultRoots 的 owner 同时作用于静态仓库根', () => {
+    const roots = defaultRoots(ENV_CUSTOM_HOME, 'other')
+    assert.equal(roots.hydrosystemRoot, '/opt/dsh/other')
+    assert.equal(roots.datasetsDir, '/opt/dsh/other/dataset')
+  })
+
+  test('TC-02-22 默认 artifactsDir 不在插件空间（不含 data 段）', () => {
+    const config = normalizeConfig({}, ENV_NO_DSH_HOME)
+    const home = join(homedir(), '.dsh')
+    assert.equal(config.artifactsDir, join(home, 'hydrosystem', 'artifacts'))
+    assert.ok(
+      !config.artifactsDir.split(/[\\/]/).includes('data'),
+      `artifactsDir 不得落在插件空间 data/ 下（卸载即丢），实际：${config.artifactsDir}`,
+    )
+  })
+
+  test('TC-02-23 设定 hydrosystemRoot 时 4 个派生目录按它现算（R2a）', () => {
+    const config = normalizeConfig({ hydrosystemRoot: '/data/hydro' }, ENV_NO_DSH_HOME)
+    assert.equal(config.hydrosystemRoot, '/data/hydro')
+    assert.equal(config.datasetsDir, join('/data/hydro', 'dataset'))
+    assert.equal(config.registryDir, join('/data/hydro', 'registry'))
+    assert.equal(config.calibrateDir, join('/data/hydro', 'calibrate'))
+    assert.equal(config.artifactsDir, join('/data/hydro', 'artifacts'))
+    // 插件空间三根不受影响
+    assert.equal(config.dataRoot, join(homedir(), '.dsh', 'data', 'hydrosystem'))
+  })
+
+  test('TC-02-24 派生目录可单点覆盖，其余仍按 hydrosystemRoot 现算', () => {
+    const config = normalizeConfig(
+      { hydrosystemRoot: '/data/hydro', datasetsDir: '/mnt/big/ds' },
+      ENV_NO_DSH_HOME,
+    )
+    assert.equal(config.datasetsDir, '/mnt/big/ds')
+    assert.equal(config.artifactsDir, join('/data/hydro', 'artifacts'))
+    assert.equal(config.registryDir, join('/data/hydro', 'registry'))
+    assert.equal(config.calibrateDir, join('/data/hydro', 'calibrate'))
+  })
+
+  test('TC-02-24b 派生目录传空白串时回退到 hydrosystemRoot 现算值', () => {
+    const config = normalizeConfig(
+      { hydrosystemRoot: '/data/hydro', datasetsDir: '   ' },
+      ENV_NO_DSH_HOME,
+    )
+    assert.equal(config.datasetsDir, join('/data/hydro', 'dataset'))
+  })
+
+  test('TC-02-25 maxSeriesCells 非负约束，0/负数回退 1e8', () => {
+    assert.equal(normalizeConfig({}, ENV_NO_DSH_HOME).maxSeriesCells, 100000000)
+    assert.equal(normalizeConfig({ maxSeriesCells: 0 }, ENV_NO_DSH_HOME).maxSeriesCells, 100000000)
+    assert.equal(normalizeConfig({ maxSeriesCells: -1 }, ENV_NO_DSH_HOME).maxSeriesCells, 100000000)
+    assert.equal(normalizeConfig({ maxSeriesCells: 'abc' }, ENV_NO_DSH_HOME).maxSeriesCells, 100000000)
+    assert.equal(normalizeConfig({ maxSeriesCells: 5000 }, ENV_NO_DSH_HOME).maxSeriesCells, 5000)
+  })
+
+  test('TC-02-26 retentionSeriesDays=0 表示永不删，不回退 30', () => {
+    assert.equal(normalizeConfig({}, ENV_NO_DSH_HOME).retention.series, 30)
+    assert.equal(normalizeConfig({ retentionSeriesDays: 0 }, ENV_NO_DSH_HOME).retention.series, 0)
+    assert.equal(normalizeConfig({ retentionSeriesDays: 7 }, ENV_NO_DSH_HOME).retention.series, 7)
   })
 })

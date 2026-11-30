@@ -1,6 +1,6 @@
 # 11 — 工具 `hydro_dataset`：数据集登记管理
 
-> 状态：draft（rev2，已按 SDD 审阅意见修订）
+> 状态：draft（rev3，已按两路 SDD 审阅的 P0/P1 修订）
 > 阶段：P8-2
 > 依赖：10-env-data
 > 对应实现：`src/packages/hydrodataset/tools/dataset.{js,logic.js}` · `src/data/registry.js`
@@ -25,11 +25,11 @@ rev1 把它放在 `stateRoot/datasets/`（插件空间，卸载即消失）是�
 |---|---|---|---|---|
 | `action` | `'register_local' \| 'download' \| 'create_template' \| 'list' \| 'status' \| 'remove'` | ✅ | — | 操作（6 个） |
 | `id` | string | register_local / status / remove 必填；download 用作目标数据集 id | — | 数据集唯一标识，须匹配 `^[a-z0-9][a-z0-9._-]{0,63}$` |
-| `path` | string | register_local / create_template 必填 | — | 数据目录绝对路径（**不复制**，只记录） |
+| `path` | string | register_local（自制/外部）/ create_template 必填；**公开别名可省** | 公开别名 → `<datasetsDir>/<id>` | 数据目录绝对路径（**不复制**，只记录） |
 | `reader` | string | 自制数据集 register_local 必填 | — | reader 别名，如 `selfmade` / `longterm` / `station` / `floodevent` |
 | `timeUnit` | string | 自制数据集 register_local / create_template 必填 | — | `1h` / `3h` / `1D` / `8D` / `1M`（**单值**，内部转成 `[unit]` 数组） |
 | `dataset` | string | action=download 必填 | — | 要下载的公开数据集 id |
-| `kind` | string | list 可选 | — | 过滤：`public` / `selfmade` / `station` / `event` / `forecast` |
+| `kind` | string | list 可选 | — | 过滤：`public` / `selfmade` / `station` / `event` / `forecast` / `other`。**`kind` 不是用户输入而是由 `reader` 派生**（映射见 §2.4a），list 只是按派生值过滤 |
 | `basins` | string[] | create_template 可选 | — | 预写入 `attributes.csv` 的 basin_id 行 |
 | `variables` | string[] | create_template 可选 | — | 预建的上游变量文件名（如 `streamflow.csv`，可省） |
 
@@ -39,8 +39,8 @@ rev1 把它放在 `stateRoot/datasets/`（插件空间，卸载即消失）是�
 
 #### register_local（登记已有本地目录）
 
-- `path` 必须存在且是目录（R1）。
-- 若 `id` 命中公开数据集别名（`hydrodataset.configs.data_resolver.READER_ALIASES` 的 27 条之一）→ `kind:"public"`，`reader` 自动取该 id，`timeUnit` 不需要。
+- `path` 必须存在且是目录（R1）。**唯一例外**：`id` 命中公开别名时 `path` 可省，默认取 `<datasetsDir>/<id>`（该目录仍需存在，否则 `INVALID_INPUT`——不静默造目录，见 R1b）。
+- 若 `id` 命中公开数据集别名（`hydrodataset.configs.data_resolver.READER_ALIASES` 的 27 条之一）→ `kind:"public"`，`reader` 自动取该 id，`timeUnit` 不需要。**注意必须 import `hydrodataset` 的那份表**：`hydrodatasource.configs.data_resolver` 里合并后是 38 条，用它判断会把 `grdc/selfmade/station` 误判成公开数据集。
 - 否则视为自制/外部数据集：
   - `id` 未命中公开别名 且 未给 `reader` → `INVALID_INPUT`（R2）。
   - `reader` ∈ `selfmade|longterm|station|tghydro|grdc|gages|forecast|rainfall|crd|rsvrinflow|floodevent` 之一；自制目录结构的数据集用 `selfmade`，此时 `timeUnit` 必填。
@@ -168,24 +168,75 @@ rev1 把它放在 `stateRoot/datasets/`（插件空间，卸载即消失）是�
 
 `basinCount` / `timeRange` / `variables` 由 `status` 填充；`register_local` 不填（保持 null）。
 
-### 2.5 与上游 resolver 的绝对路径冲突（rev2 新增，实现必读）
+### 2.4a `reader` → `kind` 映射（唯一来源，实现与文档都从这里取）
 
-上游 `hydrodataset.configs.data_resolver._validate_relative_path` **禁止绝对路径**、`..`、`://`，且 `_resolve_local()` 恒为 `storage.local.root / relative_path`。但 `SelfMadeHydroDataset(uri=...)` 的 docstring 明确接受「Absolute URI pointing directly to the data directory」。
-
-因此本插件对两类数据集走**两条不同入口**，避开发明不存在的机制：
-
-| 数据集 | 入口 | 说明 |
+| `kind` | `reader` 别名 | 所属包 |
 |---|---|---|
-| 公开内置数据集（27 个别名） | `open_dataset(id, ctx=ResolverContext(project_root=…, storage={'local':{'root': datasetsDir}}))` | 走注册表的相对路径，合规 |
-| 已登记的本地/自制数据集 | **直接构造 reader 类**：`SelfMadeHydroDataset(uri=<绝对 path>, time_unit=timeUnits)` 等 | 绕开 registry 的绝对路径禁令；`uri` 本来就接受绝对路径 |
+| `public` | 27 个公开别名（`camels_us`…`hysets`） | `hydrodataset` |
+| `selfmade` | `selfmade` / `longterm` | `hydrodatasource` |
+| `station` | `station` / `grdc` / `gages` / `tghydro` / `crd` | `hydrodatasource` |
+| `event` | `floodevent` | `hydrodatasource` |
+| `forecast` | `forecast` | `hydrodatasource` |
+| `other` | `rainfall` / `rsvrinflow`（读法与上面都不同，先登记不保证 catalog/series 全支持） | `hydrodatasource` |
 
-登记表里存**绝对路径**（用户视角最直观、零拷贝），转换在读取层做，不在登记层做。
+**为什么不把 `kind` 当用户输入**：用户填 `kind:"selfmade"` 但 `reader:"grdc"` 就会自相矛盾，而 `reader` 已经决定了全部行为（模块、类、dim 名、返回形态）。所以 `kind` 是派生字段，`list` 的过滤参数只用于筛这个派生值。
+
+**`variables` 的两处形态不同**（rev3 明确）：工具参数 `variables` 是 `string[]`（"我要读这几个变量"）；登记表里的 `variables` 是 `Record<string,string>`（"这个数据集有哪些变量、各自单位"，由 `status` 从 `timeseries/<unit>_units_info.json` 读出）。转换规则：登记表 → 工具参数 = `Object.keys(variables)`。
+
+### 2.5 读取入口：一律直接构造 reader（rev3 关键裁决，取代 rev2 的双入口）
+
+rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造」分两条路。rev3 取消这个二分——**全部直接构造**，理由来自上游源码事实（0.3.0 wheel，两路审阅共同核实）：
+
+1. `open_dataset()` 的全部作用就是：查注册表拿 reader 别名 → `importlib.import_module(spec["module"])` + `getattr(module, spec["class"])` → `cls(uri=resolve_data_path(...), **reader_kwargs)`（`hydrodataset/configs/data_resolver.py:641-723`）。**直接构造与它逐字等价**，没有任何额外能力。
+2. `resolve_data_path` 的 `path` 字段对 27 条别名里 **25 条是 `"."`**（只有 `caravan` 是 `"CARAVAN/Caravan/Caravan"`，`hydrodataset/configs/data_resolver.py:242-276`），而 `_resolve_local()` 恒为 `storage.local.root / relative_path`（`:505-548`，且要求结果 `exists()`）。也就是说 `open_dataset("camels_us", storage.root=<datasetsDir>)` 解析出的是 **`<datasetsDir>` 本身**，不是 `<datasetsDir>/camels_us`——与插件「一个数据集一个子目录」的布局**根本冲突**。rev2 让公开数据集走这条路的写法会在真机上读到错目录或抛 `DatasetResolutionError: Resolved dataset path does not exist`。
+3. `_validate_relative_path`（`:376-391`）只作用于**注册表里的 `path` 字符串**，不影响 reader 构造器的 `uri`：`HydroDataset.__init__` 对 `uri` 只要求绝对路径（`hydro_dataset.py:147-159`，相对才 ValueError；不存在会自动 `mkdir(parents=True)`），`hydrodatasource` 的 `HydroData.__init__` 连校验都没有（`reader/data_source.py:46-53`）。
+
+**统一规则**：
+
+| 步骤 | 做法 |
+|---|---|
+| 1. 找 reader 类 | 公开：`hydrodataset.configs.data_resolver.READER_ALIASES[reader]` 取 `{module, class}`；自制/外部：`hydrodatasource.configs.data_resolver._HDS_READER_ALIASES[reader]` 同形。**必须分别从两个包 import**：`hydrodatasource` 的同名对象是合并后的 38 条，用它判断"是否公开数据集"会把 `grdc/selfmade/station` 误判成公开 |
+| 2. 构造 | `cls(uri=<登记表 path 的绝对路径>, **reader_kwargs)`；`SelfMadeHydroDataset` 等还要 `time_unit=[unit]`（**必须 list**，传 str 会逐字符迭代 → `ValueError`） |
+| 3. 目录布局 | 一律 `<datasetsDir>/<id>/`（自制数据按 `docs/SELF-MADE-DATASET.md` 的模板）；`path` 字段存的就是这个绝对路径 |
+| 4. 生态桥 | 与读取**无关**。`~/hydro_setting.yml` 只服务于「用户在上游 CLI / 自己的脚本里按 dataset id 读数据」这个生态场景。因此 `dataLayer.ready` **不再要求 `settings.synced`**（specs/10 同步修订） |
+
+**`SelfMadeHydroDataset` 的模块出处**（rev3 修正，rev2 未写导致 `ImportError`）：它在 **`hydrodatasource`**，不在 `hydrodataset`——
+`from hydrodatasource.reader.data_source import SelfMadeHydroDataset`（`hydrodatasource/reader/data_source.py:65`）。
+11 个 hds reader 全部在 `hydrodatasource.reader.*`；27 个公开 reader 全部在 `hydrodataset.*`。登记表里的 `reader` 别名决定去哪个包找。
+
+## 2.6 装配：新包必须接线，否则工具根本不会出现（rev3 新增）
+
+`src/index.js` 的 `PACKAGE_REGISTRARS` 目前只有 `{hydroutils: registerHydroutils}`，`DEFAULT_ENABLED_PACKAGES` 只有 `['hydroutils']`，未知包只 `warn` 后跳过。**不新增接线，`hydro_dataset`/`hydro_catalog`/`hydro_series` 永远不会注册，P8 等于没做。**
+
+本阶段必须一并完成：
+
+| 文件 | 改动 |
+|---|---|
+| `src/packages/hydrodataset/index.js` | 新建 `registerHydrodataset(ctx, deps)`，同步返回 disposer 数组；注册顺序 `hydro_dataset` → `hydro_catalog` → `hydro_series`（登记是读取的前提，报错信息里也按这个顺序引导） |
+| `src/index.js` | `PACKAGE_REGISTRARS` 增加 `hydrodataset: registerHydrodataset` |
+| `src/config.normalize.js` | `DEFAULT_ENABLED_PACKAGES = ['hydroutils', 'hydrodataset']` |
+| `src/config.js` | `enabledPackages` 的字段说明补上 `hydrodataset` 与新工具名，避免用户在配置面板里看到过期提示 |
+| `test/tool-schema-dsl.test.mjs` | `TOOLS_DIR` 从单目录扩成 `['../src/packages/hydroutils/tools/', '../src/packages/hydrodataset/tools/']`——**新包不在扫描范围就等于没有 DSL 守卫**，而 DSL 违例会让整包被 DSH 拒收（该文件头注释记录过真实事故） |
+
+新包与 `hydroutils` 共用**同一份** deps：环境层（`env`）、产物层（`artifacts`）、会话目录（`workingDirectory`）、解释器引用（`paths.python` 在调用时取）、以及本轮新增的数据层上下文（`data`，提供 `collect({interpreter})` 与 `locations`）。**不得**在 `hydrodataset` 里另建 `createArtifactStore()` 或另读一次 `locations.json` —— 那样会出现两个产物根、两份路径表。
+
+### 2.7 旧桩的处置（rev3 明确，避免两套真相）
+
+代码里有两处 P8 前遗留的空实现，**必须在 P8-2 一并清掉**，否则"数据集"会有两个互不相认的注册表：
+
+| 位置 | 现状 | 处置 |
+|---|---|---|
+| `src/datasets/registry.js` | 整份模块描述的是旧设计：登记表放 `<dataRoot>/datasets/<id>/dataset.json`、类型 `managed/declared/auto`、`resolveDataset()` 自动登记。**与本 spec 冲突**（登记表在静态仓库 `<registryDir>/datasets/<id>.json`、无 auto 类型、不自作主张登记） | **删除该文件**，能力由 `src/data/registry.js` 承接（本阶段新建，只做"读/写单个登记表 JSON + 枚举"，不含任何类型推导） |
+| `src/packages/hydroutils/index.js` 的 `createDatasetAdapter()` | 恒返回 `[]`，给 `hydro_workspace({action:'datasets'})` 用 | 改为调用 `src/data/registry.js` 的 `listRegistered()`；`datasets` action 的语义随之变为"列出已登记的**数据源**"，字段：`{id, kind, reader, path, basinCount, timeRange}`。语义变化要同步 `specs/05-tool-workspace.md` 与该 action 的 hints |
+
+**为什么不留旧桩**：`hydro_workspace({action:'datasets'})` 与 `hydro_dataset({action:'list'})` 若各返回一套结果，agent 会看到"这里没有数据集、那里有三个"，比没有功能更有害。
 
 ## 3. 行为规则
 
 | 规则 | 说明 |
 |---|---|
 | R1 | `register_local` 的 `path` 不存在 / 不是目录 → `INVALID_INPUT` |
+| R1b | `register_local` 的 `path` 省略时仅允许公开别名；解析出的默认目录不存在 → `INVALID_INPUT`（不 `mkdir`：静默造一个空目录会让 `ready:true` 变成谎言） |
 | R2 | 自制数据集缺 `reader` → `INVALID_INPUT` + 可用 reader 列表；缺 `timeUnit`（reader=selfmade/longterm/station/floodevent 时）→ `INVALID_INPUT` |
 | R3 | `id` 已登记 → 覆盖写 + warning「已更新已有登记」 |
 | R4 | `id` 不匹配 `^[a-z0-9][a-z0-9._-]{0,63}$` → `INVALID_INPUT`（不静默规范化，避免两个不同输入撞成同一个 id） |
@@ -247,7 +298,7 @@ rev1 把它放在 `stateRoot/datasets/`（插件空间，卸载即消失）是�
 | TC-11-19 | caravan，`confirm` 未给 | `download {dataset:'caravan'}` | `INVALID_INPUT` + `estimatedBytes` + 「需确认」；**无任何网络调用**（fake run 断言调用次数 0） |
 | TC-11-20 | `dataset:'camels_us'` | `download` | `INVALID_INPUT` + hint 提到 aqua-fetch |
 | TC-11-21 | 登记表目录不可写（fake io 抛 EACCES） | `register_local` | `INTERNAL` |
-| TC-11-22 | schema 一致性 | 把 TC-11-01/09/12/17/19 的真实返回喂 `output.schema` | 全部通过（防 schema 与 logic 脱节） |
+| TC-11-22 | schema 一致性 | 把 TC-11-01/09/12/17 的真实返回喂 `output.schema` | 全部通过（防 schema 与 logic 脱节） |
 
 ### 6.2 真机验收（P8-2 阶段末 smoke）
 

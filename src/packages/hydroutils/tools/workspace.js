@@ -158,6 +158,99 @@ function artifactStatsSchema() {
   }
 }
 
+/**
+ * 数据层体检块（specs/10 §2.5）。
+ *
+ * `null` 表示数据层未接线（老装配或缺 `deps.data`），**不是**"数据层坏了"——
+ * 两者的 hint 完全不同，所以必须能区分。
+ *
+ * `imports` 的三项用 `true|false|null` 而不是布尔：`null` = 环境未就绪、
+ * 根本没探测过。把"不知道"写成 `false` 会让模型误判成版本冲突。
+ *
+ * @returns {Record<string, any>}
+ */
+function dataLayerSchema() {
+  /** @type {Record<string, any>} */
+  const maybeBool = { oneOf: [{ type: 'boolean' }, { type: 'null' }] }
+  return {
+    oneOf: [
+      { type: 'null' },
+      {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ready: { type: 'boolean', required: true, description: '路径表有效 + 生态桥同步 + 三个包导入成功。' },
+          locations: {
+            type: 'object',
+            additionalProperties: false,
+            required: true,
+            properties: {
+              exists: { type: 'boolean', required: true },
+              valid: { type: 'boolean', required: true },
+              source: {
+                type: 'string',
+                enum: ['generated', 'user'],
+                required: true,
+                description: 'generated = 全部路径为默认值；user = 配置里指过别处。',
+              },
+            },
+            description: '路径表 locations.json 的状态。',
+          },
+          settings: {
+            type: 'object',
+            additionalProperties: false,
+            required: true,
+            properties: {
+              exists: { type: 'boolean', required: true, description: '~/hydro_setting.yml 是否存在。' },
+              synced: {
+                type: 'boolean',
+                required: true,
+                description: '其 storage.local.root 是否等于插件的数据目录。',
+              },
+              source: {
+                type: 'string',
+                enum: ['generated', 'user'],
+                required: true,
+                description: 'generated = 插件生成的模板；user = 用户自己写的（永不覆盖）。',
+              },
+            },
+            description: '生态桥 hydro_setting.yml 的状态。',
+          },
+          imports: {
+            type: 'object',
+            additionalProperties: false,
+            required: true,
+            properties: {
+              hydrodataset: { ...maybeBool, required: true },
+              aqua_fetch: { ...maybeBool, required: true },
+              hydrodatasource_reader: { ...maybeBool, required: true },
+            },
+            description: '三个数据层包能否导入；null 表示环境未就绪、未探测。',
+          },
+          datasetDirBytes: {
+            oneOf: [{ type: 'number' }, { type: 'null' }],
+            required: true,
+            description: '数据集目录占用字节；目录不存在为 null。',
+          },
+          registeredDatasets: { type: 'number', required: true, description: '已登记数据集数量。' },
+          orphanDirs: {
+            type: 'array',
+            items: { type: 'string' },
+            required: true,
+            description: '数据目录里有目录但无登记表的数据集名（重装后可据此找回）。',
+          },
+          hints: {
+            type: 'array',
+            items: { type: 'string' },
+            required: true,
+            description: '数据层相关提示。',
+          },
+        },
+      },
+    ],
+  }
+}
+
 /** 所有 action 共用的 hints 字段。 */
 const HINTS_PROPERTY = {
   type: 'array',
@@ -191,6 +284,11 @@ const STATUS_BRANCH = {
     capabilities: { ...capabilitiesSchema(), required: true },
     provisioning: { ...provisioningSchema(), required: true },
     artifacts: { ...artifactStatsSchema(), required: true },
+    dataLayer: {
+      ...dataLayerSchema(),
+      required: true,
+      description: '数据层体检：路径表、生态桥、三个数据层包能否导入、数据集目录占用。',
+    },
     hints: HINTS_PROPERTY,
   },
 }
@@ -240,7 +338,7 @@ const LIST_BRANCH = {
           artifactId: { type: 'string', required: true },
           dataset: { type: 'string', required: true },
           basins: { type: 'array', items: { type: 'string' }, required: true },
-          class: { type: 'string', required: true, description: '产物类：plot / diagnose / convert。' },
+          class: { type: 'string', required: true, description: '产物类：plot / diagnose / convert / series。' },
           kind: { type: 'string', required: true },
           createdAt: { type: 'string', required: true },
           path: { type: 'string', required: true, description: '产物目录的绝对路径。' },
@@ -344,8 +442,8 @@ export function createWorkspaceToolDefinition(deps) {
       },
       class: {
         type: 'string',
-        description: '限定产物类（list / prune 生效）：plot 图、diagnose 指标、convert 单位换算。',
-        enum: ['plot', 'diagnose', 'convert'],
+        description: '限定产物类（list / prune 生效）：plot 图、diagnose 指标、convert 单位换算、series 时序切片。',
+        enum: ['plot', 'diagnose', 'convert', 'series'],
       },
       kind: {
         type: 'string',

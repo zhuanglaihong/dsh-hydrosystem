@@ -29,12 +29,28 @@ import z from '@deepseek-ai/schemastery'
  * 特定版本缺失而整个激活失败。
  */
 export const Config = z.object({
-  /** 已安装软件与产物库的根；缺省为 $DSH_HOME/data/hydrosystem。 */
+  /** 插件空间：venv 的根；缺省为 $DSH_HOME/data/hydrosystem。 */
   dataRoot: z.string().default(''),
   /** 日志、runtime.json、锁与清理状态的根；缺省为 $DSH_HOME/state/hydrosystem。 */
   stateRoot: z.string().default(''),
   /** 临时请求与中间文件的根；缺省为 $DSH_HOME/cache/hydrosystem。 */
   cacheRoot: z.string().default(''),
+
+  /**
+   * **静态仓库根**（默认 `$DSH_HOME/hydrosystem`）：数据集 / 产物 / 率定结果 /
+   * 数据集登记表。与上面三个根性质不同——它放的是**用户资产**，不随插件卸载消失，
+   * 重装后重新指向同一目录即可接着用；上面的 data/state/cache 属于插件空间，
+   * 卸载即删、可随时重建。
+   */
+  hydrosystemRoot: z.string().default(''),
+  /** 数据集根；缺省为 `<hydrosystemRoot>/dataset`，同时写入 hydro_setting.yml 的 storage.local.root。 */
+  datasetsDir: z.string().default(''),
+  /** 数据集登记表根；缺省为 `<hydrosystemRoot>/registry`。 */
+  registryDir: z.string().default(''),
+  /** 率定结果根；缺省为 `<hydrosystemRoot>/calibrate`。 */
+  calibrateDir: z.string().default(''),
+  /** 产物库根；缺省为 `<hydrosystemRoot>/artifacts`。 */
+  artifactsDir: z.string().default(''),
 
   /** 外部 Python 解释器绝对路径；非空时跳过自管环境（高级用法）。 */
   pythonPath: z.string().default(''),
@@ -81,6 +97,13 @@ export const Config = z.object({
    */
   maxInspectColumns: z.natural().default(500),
   /**
+   * `hydro_series` 的规模守卫：`流域数 × 时间步数 × 变量数` 上限（默认 1e8）。
+   *
+   * 上游在缓存稀疏时是"整段切片 + 逐 batch 建缓存"的密集 IO，CAMELS
+   * 671 站 × 35 年 × 8 变量一次拉全会 OOM。超限直接拒绝并提示缩小范围。
+   */
+  maxSeriesCells: z.natural().default(100_000_000),
+  /**
    * 是否允许输入数据文件落在会话工作区之外。
    *
    * 默认 `false`（specs/07 R15）：`path` 解析后必须落在会话工作目录内，
@@ -108,6 +131,8 @@ export const Config = z.object({
   retentionDiagnoseDays: z.natural().default(90),
   /** 单位换算产物保留天数；0 表示永不删除。 */
   retentionConvertDays: z.natural().default(7),
+  /** 时序类产物保留天数；0 表示永不删除。 */
+  retentionSeriesDays: z.natural().default(30),
 
   /** 启用的水文包；后续新增包时在此追加。 */
   enabledPackages: z.array(z.string()).default(['hydroutils']),

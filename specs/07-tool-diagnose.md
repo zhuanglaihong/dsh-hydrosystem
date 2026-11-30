@@ -44,7 +44,7 @@
 }
 ```
 
-`path` 与 `inline` **二选一**（都给 → `INVALID_INPUT`）。
+`path` / `inline` / `dataset` **三选一**（≥2 个 → `INVALID_INPUT`）。`dataset` 形态见 [12](12-catalog-series.md) §2.3。
 
 ### 2.2 返回
 
@@ -117,7 +117,7 @@ n=8 时 `FHV` 切片为空 → NaN → 按下方规则降级为 `null`。这不�
 | 规则 | 说明 |
 |---|---|
 | R1 | 必须恰好两份序列（observed 与 simulated）；任一缺失 → `INVALID_INPUT` |
-| R2 | `path`/`inline` 二选一；`inline` 长度必须在 `[2, config.maxInlineSamples]` 内，元素必须为有限数 |
+| R2 | `path`/`inline`/`dataset` 三选一；`inline` 长度必须在 `[2, config.maxInlineSamples]` 内，元素必须为有限数 |
 | R3 | 文件支持 `.csv` / `.json` / `.npz`；其余扩展名 → `INVALID_INPUT` 并列出支持类型 |
 | R4 | CSV 需能定位数值列：`column` 指定，或文件恰有 2 列（一列时间、一列数值）时自动识别；否则 `INVALID_INPUT` 提示需要 `column` |
 | R5 | 两侧都能提供时间时**按时间对齐**（取交集）；交集为空 → `DATA_PARSING_FAILED`。**按位置对齐时（两侧都没有时间，或仅一侧有时间）两侧长度必须相等，否则 `INVALID_INPUT`**：message 明确给出两侧长度，并提示"补 timeColumn 按时间对齐，或先把数据裁到等长"。仅一侧有时间时仍按位置对齐并写 warning，但**不再截断** |

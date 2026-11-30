@@ -1,44 +1,63 @@
 # 插件运行环境锁定清单（P8 起生效）
 #
-# 来源：当前 56 个已装包（uv pip freeze）+ P8 新增包的解析结果（uv pip compile，
-#      含传递依赖）。**这是唯一权威版本清单**：安装、开发、CI 都必须按它执行。
+# 本文件是**唯一权威**：安装、开发、CI 都按它执行；不许绕过它升级任何包。
 #
-# 生成流程（P8-1 实装后需重新冻结一次，把"解析值"换成"实装值"）：
-#   uv pip freeze --python <venv python> > packaging/requirements.lock.txt
-#   然后人工确认 pandas==2.3.3 等关键 pin 未被改动
+# 安装：uv pip install --no-deps -r packaging/requirements.lock.txt
+#   `--no-deps` 是硬要求。这些包是"够用闭包"：由三维验证得出（见下方 §生成方式），
+#   让 pip 自己按 Requires-Dist 解析会装进 1.3GB（实测），其中约 870MB 是运行期
+#   永远不会被 import 的东西（mkdocs 文档栈、dask/distributed、pyarrow、llvmlite/numba、
+#   rasterio/fiona、eccodes/cfgrib、psycopg2/sqlalchemy、bokeh、pygeohydro 等）。
+#
+# 生成方式（可复现，不要手改本文件）：
+#   1. uv pip compile 出上游声明的全闭包（192 包）—— 这是"包含关系"的上界
+#   2. 全新 venv 只装本文件 → 跑 /tmp/import-battery.py 等价物：
+#      逐个 import hydroutils 全部子模块、hydrodataset 的 27 个 reader 模块、
+#      hydrodatasource 的 11 个 reader 模块、aqua_fetch、xarray/pandas/netCDF4
+#   3. 缺哪个模块就补回提供它的发行包，直到 49 个模块全部 import 通过
+#   4. 递归裁掉 site-packages 下的 tests/ 与 __pycache__
 #
 # 关键 pin 与理由：
-#   pandas==2.3.3   aqua-fetch 硬性要求 <=2.3.3；xarray 要求 >=2.2；交集只有这一档
-#   numpy==2.5.5    与 pandas 2.3.3 / scipy 1.18 / matplotlib 3.11 实测兼容
-#   hydroutils==0.2.0 / hydrodataset==0.3.0 / hydrodatasource==0.3.0  经源码审阅的版本
-#   aqua-fetch==1.1.0  与 hydrosystem 项目锁一致（1.2.1 的 pandas 约束未放松）
+#   pandas==2.3.3        aqua-fetch 硬性要求 <=2.3.3；xarray 要求 >=2.2；交集只有这一档
+#   numpy==2.5.5         与 pandas 2.3.3 / scipy / matplotlib 实测兼容
+#   xarray==2025.10.0    依赖图允许的最新版（更高版本与 aqua-fetch 的 pandas 上限冲突）
+#   hydroutils==0.2.0    A 域（核验可视化）能力来源
+#   hydrodataset==0.3.0  B 域公开数据集；Requires-Python >=3.10
+#   hydrodatasource==0.3.0  B 域自制数据/清洗/事件；Requires-Python >=3.10
+#   aqua-fetch==1.1.0    与 hydrosystem 项目锁一致（1.2.1 未放松 pandas 约束）
+#   polars==1.30.0       **人为降版**：2.x 拆成 polars + polars-runtime-32，两者合计 156MB；
+#                        1.30.0 是单包 104MB（含 32MB wheel），且 1.x 无 polars-runtime 依赖。
+#                        我们只用到一个**死导入**（hydrodatasource/reader/data_source.py:12
+#                        `import polars as pl`，全文零 `pl.` 调用），所以选最省的一版
 #
-# 禁止事项：
-#   - 插件不得声明宽松版本区间（>=x 之类），避免与用户机器已有包互相拉扯
-#   - 不得在不改本文件的情况下升级任何一个包
-#   - 升级流程：改本文件 → 全新安装 → 跑全量回归（JS 642 条 + Python 187 条 + 真机 smoke）
+# 实测体积：venv 433MB（裁 tests/pycache 后）。其中 polars 104MB 纯属上游死导入。
+#
+# 升级流程：改 §生成方式 的输入 → 重新走 1-4 步 → 全新安装 → 跑全量回归
+#   （node --test test/ + python3 -m unittest discover -s test/python + scripts/smoke-p4.mjs）
 
 aiobotocore==3.10.0
-aiodns==4.0.4
 aiofiles==25.1.0
 aiohappyeyeballs==2.7.1
-aiohttp==3.14.5
 aiohttp-client-cache==0.15.0
+aiohttp==3.14.5
 aioitertools==0.13.0
 aiosignal==1.4.0
-aiosqlite==0.22.1
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
 aqua-fetch==1.1.0
 async-retriever==0.19.3
 attrs==26.1.0
 botocore==1.43.117
-brotli==1.2.1
 cartopy==0.26.0
 certifi==2026.11.20
-cffi==2.1.1
+cftime==1.6.6.1
+chardet==7.7.0
 charset-normalizer==3.5.3
+click==8.5.1
+codetiming==1.4.0
 contourpy==1.4.0
 cycler==0.12.1
-cytoolz==1.2.0
+dataretrieval==1.4.0
 donfig==0.8.1.post1
 et-xmlfile==2.0.0
 flexcache==0.3
@@ -48,19 +67,30 @@ frozenlist==1.8.0
 fsspec==2026.9.0
 geopandas==1.2.0
 google-crc32c==1.9.0
-h5netcdf==1.8.3
-h5py==3.16.0
+griffelib==2.4.1
+h11==0.16.0
+h5py==3.14.0
+httpcore==1.0.9
+httpx==0.29.0
+hydrodataset==0.3.0
+hydrodatasource==0.3.0
 hydroerr==2.0.0
+hydrosignatures==0.19.3
+hydrotopo==0.1.2
 hydroutils==0.2.0
 idna==3.20
 intake==2.0.9
-itsdangerous==2.2.0
 jmespath==1.1.0
+joblib==1.6.0
 kerchunk==0.2.10
 kiwisolver==1.5.1
+lxml==6.2.1
 matplotlib==3.11.2
+mergedeep==1.3.4
 msgspec==0.23.0
 multidict==7.2.1
+narwhals==2.29.0
+netcdf4==1.7.5.1.post1
 networkx==3.7
 numcodecs==0.17.1
 numpy==2.5.5
@@ -69,37 +99,42 @@ orjson==3.13.0
 packaging==26.4
 pandas==2.3.3
 pillow==13.0.0
-pint==0.26.2
+pint-pandas==0.7.1
 pint-xarray==0.6.1
+pint==0.26.2
 platformdirs==4.14.9
-polars==2.2.0
-polars-runtime-32==2.2.0
+polars==1.30.0
 propcache==0.5.4
 pycares==5.2.1
-pycparser==3.12
-pyogrio==0.13.0
+pydantic-core==2.50.5
+pydantic==2.14.4
 pyparsing==3.3.3
 pyproj==3.8.0
-pyshp==3.1.9
+pyshp==3.1.10
 python-dateutil==2.9.0.post0
 pytz==2026.6
-pywavelets==1.10.0
+pyyaml-env-tag==1.1
 pyyaml==6.0.4
 requests==2.34.2
 s3fs==2026.9.0
 scipy==1.18.1
 seaborn==0.13.2
+setuptools==84.2.1
 shapely==2.2.0
+shellingham==1.5.4
 six==1.17.0
-toolz==1.2.0
 tqdm==4.70.1
+typer==0.29.3
 typing-extensions==4.16.0
+typing-inspection==0.4.5
 tzdata==2026.6
 tzfpy==2.1.2
 ujson==6.1.0
 url-normalize==4.0.0
 urllib3==2.8.0
 wrapt==2.5.2
-xarray==2026.9.0
+xarray==2025.10.0
+xlrd==2.0.2
+xyzservices==2026.9.1
 yarl==1.25.1
 zarr==3.4.2

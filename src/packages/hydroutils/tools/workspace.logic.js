@@ -179,6 +179,7 @@ export const BASE_SOURCES = /** @type {const} */ (['config', 'standalone', 'bund
  * @property {{ status?: () => Promise<EnvStatus>, ensure?: (opts: Record<string, unknown>) => Promise<EnvEnsureResult> }} [env]
  * @property {{ list?: (filter: Record<string, unknown>) => Promise<ArtifactListResult>, prune?: (filter: Record<string, unknown>) => Promise<ArtifactPruneResult> }} [artifacts]
  * @property {{ list?: () => Promise<Array<Record<string, unknown>>> }} [datasets]
+ * @property {{ collect?: () => Promise<Record<string, unknown>> }} [data] 数据层体检（specs/10 §2.5）
  */
 
 /**
@@ -310,7 +311,31 @@ async function statusAction(deps) {
   // 产物层的非致命问题也作为 hint 暴露，避免"统计为 0"被误读成"没有产物"
   hints.push(...warnings)
 
-  return { action: 'status', ready, env, hydroutils, capabilities, provisioning, artifacts, hints }
+  const dataLayer = await collectDataLayerSafe(deps)
+  if (dataLayer !== null && Array.isArray(dataLayer.hints)) {
+    for (const hint of dataLayer.hints) if (typeof hint === 'string') hints.push(hint)
+  }
+
+  return { action: 'status', ready, env, hydroutils, capabilities, provisioning, artifacts, dataLayer, hints }
+}
+
+/**
+ * 取数据层体检结果（specs/10 §2.5）。
+ *
+ * 失败时返回 `null` 而不是抛错：`status` 的价值就在于"环境挂了也能看到为什么"，
+ * 不能因为数据层体检自己出错就把整个 status 变成失败。
+ *
+ * @param {WorkspaceDeps} deps
+ * @returns {Promise<Record<string, any>|null>}
+ */
+async function collectDataLayerSafe(deps) {
+  if (typeof deps.data?.collect !== 'function') return null
+  try {
+    const value = await deps.data.collect()
+    return value !== null && typeof value === 'object' ? /** @type {Record<string, any>} */ (value) : null
+  } catch {
+    return null
+  }
 }
 
 /**

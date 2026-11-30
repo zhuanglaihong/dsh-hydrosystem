@@ -120,9 +120,24 @@ synced = (yml 存在) && (yml 可解析) && (yml.storage.local.root === location
 storage:
   local:
     root: <datasetsDir>
-    default_source: local
+  default_source: local
   cache: <cacheRoot>
 ```
+
+**键层级是硬事实，不是审美**（按 hydrodataset 0.3.0 `configs/settings.py` 核对）：
+- `storage.local.root` —— `get_local_root()` 读的就是这里，**必须是绝对路径**，否则上游抛 `ValueError("storage.local.root must be an absolute path. Got: …")`。写盘前必须断言 `path.isAbsolute(datasetsDir)`。
+- `storage.default_source` —— `get_default_source()` 读的是 **`storage` 顶层**的 `default_source`（`storage.get("default_source", "local")`）；写进 `storage.local` 下会被静默忽略。
+- `storage.cache` —— `get_cache_dir()` 读这里；缺省回退 `~/.cache/hydrodataset`。
+
+### 2.3a 何时不用生态桥
+
+**插件自己完全不读这份 yml。** 所有数据集（公开 / 自制 / 外部）一律「从 `READER_ALIASES` 取模块与类 → `cls(uri=<绝对路径>)`」直接构造（specs/11 §2.5），既不经 `_validate_relative_path`、也不经 `resolve_data_path`。
+
+它存在的唯一理由是**生态桥**：用户在终端跑 `hydrodataset` CLI、或自己的脚本里 `open_dataset("camels_us")` 时，上游会读 `~/hydro_setting.yml` 的 `storage.local.root` 去找数据。插件把同一份路径写进去，两边的"数据在哪"才一致。
+
+由此得出两条判据：
+1. `dataLayer.ready` **不计入** `settings.synced`——桥没同步，插件照常工作，只是上游 CLI 找不到数据。
+2. `settings.synced:false` 只出 hint，不阻塞任何工具，也**绝不覆盖**用户已有的 yml（用户可能故意指向别处）。
 
 ### 2.4 全量装
 
@@ -153,7 +168,7 @@ from hydrodatasource.reader import data_source
 {
   // ... 现有字段完全不变 ...
   dataLayer: {
-    ready: boolean,            // locations 合法 && yml synced && imports 全通
+    ready: boolean,            // locations 合法 && imports 全通（**不含 yml synced**，见 §2.3a）
     locations: {
       exists: boolean,
       valid: boolean,          // schemaVersion 匹配 && 所有路径字段是非空绝对路径
@@ -231,6 +246,11 @@ from hydrodatasource.reader import data_source
 | 旧产物 | 不自动迁移，只 hint | — |
 | `specs/02-config.md` | `dataRoot` 描述里的"venv + artifacts"要改成"venv"；补 5 个新字段 | ✅ |
 | `specs/03-artifact-store.md` | 补 `series` 类与 `retentionSeriesDays` | ✅ |
+| `src/packages/hydroutils/tools/workspace.js` | `STATUS_BRANCH` 增加 `dataLayer`（含 `dataLayerSchema()`，`additionalProperties:false` 会拒绝未声明字段） | ✅ |
+| `src/packages/hydroutils/tools/workspace.logic.js` | `statusAction` 调 `deps.data.collect()`，hints 并入 | ✅ |
+| `test/unit/workspace.schema.test.mjs` | 新增「真实 status 返回（含 dataLayer:null 与 dataLayer:object 两态）喂真 schema」 | ✅ |
+| `specs/05-tool-workspace.md` | status 返回契约补 `dataLayer`；类枚举补 `series`；`concurrencySafe`→`isConcurrencySafe` | ✅ |
+| `src/env/provision.js` | 改为按锁文件全量装 + 多模块 import 验证（P0-2：只装 hydroutils 会让 `import hydrodataset` 失败） | ✅ |
 
 ## 6. 验收用例
 

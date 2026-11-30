@@ -99,8 +99,8 @@ export * from './config.normalize.js'
 | TC-02-01 | env 无 DSH_HOME | `resolveDshHome(env)` | `join(homedir(), '.dsh')`（用 `node:os` 的 `homedir()` 组装期望值；**不接受 env.HOME**） |
 | TC-02-02 | env.DSH_HOME='/opt/dsh' | `resolveDshHome(env)` | `/opt/dsh` |
 | TC-02-03 | env.DSH_HOME='   ' | `resolveDshHome(env)` | 回退 `~/.dsh`（不得返回 `'   '` 或 cwd） |
-| TC-02-04 | 同上 | `defaultRoots(env)` | 三个根分别为 `data/state/cache` 下 `hydrosystem` |
-| TC-02-05 | raw `{}` | `normalizeConfig(raw, env)` | 三个根取默认；`hydroutilsVersion='0.2.0'`；`mirrorPlots=true` |
+| TC-02-04 | 同上 | `defaultRoots(env)` | 返回 8 个字段：`data/state/cache` 下 `hydrosystem`（插件空间）+ `hydrosystemRoot=<home>/hydrosystem`（静态仓库）+ 其下 `datasetsDir/registryDir/calibrateDir/artifactsDir` |
+| TC-02-05 | raw `{}` | `normalizeConfig(raw, env)` | 三个根与 5 个静态字段取默认；`hydroutilsVersion='0.2.0'`；`mirrorPlots=true`；`maxSeriesCells=100000000`；`retention.series=30` |
 | TC-02-06 | raw `{dataRoot:'  '}` | 同上 | `dataRoot` 回退默认 |
 | TC-02-07 | raw `{dataRoot:'/custom'}` | 同上 | `dataRoot='/custom'`（patch 优先） |
 | TC-02-08 | raw `{pythonPath:''}` | 同上 | `pythonPath===null` |

@@ -212,3 +212,40 @@ test('TC-03-12c _adhoc 形态的 dataset 段透传到 artifactId', () => {
     key8: KEY8,
   })
 })
+
+/* ------------------------------------------------------------------ *
+ * TC-03-21 / 22：artifactsDir 双空间迁移（specs/10 §2.1 / specs/02 R2a）
+ *
+ * 产物是用户资产，必须落在静态仓库 `<hydrosystemRoot>/artifacts`，
+ * 而不是插件空间 `<dataRoot>/artifacts`（后者随插件卸载消失）。
+ * ------------------------------------------------------------------ */
+
+test('TC-03-21 配置了 artifactsDir 时优先使用它', () => {
+  const config = { dataRoot: '/data', hydrosystemRoot: '/repo', artifactsDir: '/repo/artifacts' }
+  assert.equal(artifactRoot(config), '/repo/artifacts')
+})
+
+test('TC-03-21b 未配置 artifactsDir 时回退 dataRoot/artifacts（向后兼容旧布局与旧测试）', () => {
+  assert.equal(artifactRoot({ dataRoot: '/data' }), '/data/artifacts')
+  assert.equal(artifactRoot({ dataRoot: '/data', artifactsDir: '' }), '/data/artifacts')
+  assert.equal(artifactRoot({ dataRoot: '/data', artifactsDir: '   ' }), '/data/artifacts')
+})
+
+test('TC-03-21c artifactsDir 为数字/对象等非字符串时不得静默变成路径', () => {
+  assert.equal(artifactRoot(/** @type {any} */ ({ dataRoot: '/data', artifactsDir: 42 })), '/data/artifacts')
+})
+
+test('TC-03-22 既无 artifactsDir 又无 dataRoot → INTERNAL', () => {
+  assert.throws(
+    () => artifactRoot(/** @type {any} */ ({})),
+    (error) => {
+      assert.ok(error instanceof HydroToolError)
+      assert.equal(error.code, 'INTERNAL')
+      return true
+    },
+  )
+})
+
+test('TC-03-22b artifactsDir 存在时即使没有 dataRoot 也能定位产物根', () => {
+  assert.equal(artifactRoot({ artifactsDir: '/repo/artifacts' }), '/repo/artifacts')
+})

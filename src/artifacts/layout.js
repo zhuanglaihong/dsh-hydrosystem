@@ -57,7 +57,9 @@ const KEY8_PATTERN = /^[0-9a-f]{8}$/
 /**
  * 布局计算只依赖 dataRoot（其余字段为兼容整体配置而放宽）。
  * @typedef {object} LayoutConfig
- * @property {string} dataRoot - 产物库根 `$DSH_HOME/data/hydrosystem`。
+ * @property {string} [artifactsDir] - 产物库根（首选，指向静态仓库 `<hydrosystemRoot>/artifacts`）。
+ * @property {string} [dataRoot] - 插件空间根；仅在未配置 `artifactsDir` 时作为回退依据。
+ * @property {string} [hydrosystemRoot] - 静态仓库根（便于诊断时回显来源）。
  * @property {string} [cacheRoot] - 临时目录根；写入时用于 staging。
  * @property {string} [stateRoot] - 清理状态所在的根。
  */
@@ -104,17 +106,32 @@ const KEY8_PATTERN = /^[0-9a-f]{8}$/
 /**
  * 产物库根目录。
  *
- * 布局策略全部集中在本模块：其它模块一律不得自己拼 `dataRoot + '/artifacts'`。
+ * 布局策略全部集中在本模块：其它模块一律不得自己拼 `... + '/artifacts'`。
+ *
+ * 两段式（specs/10 §2.1 双空间）：
+ *   1. 配置了 `artifactsDir` → 用它。这是 P8 起的默认形态，指向**静态仓库**
+ *      `<hydrosystemRoot>/artifacts`，属于用户资产，不随插件卸载消失。
+ *   2. 未配置 → 回退 `<dataRoot>/artifacts`。仅为向后兼容旧布局与既有调用方；
+ *      该位置在插件空间内，卸载即丢，不应作为新装机器的落点。
  *
  * @param {LayoutConfig} config - 已规范化配置。
- * @returns {string} `<dataRoot>/artifacts` 的绝对路径。
- * @throws {HydroToolError} 缺少 dataRoot（`INTERNAL`，属装配问题）。
+ * @returns {string} 产物库根的绝对路径。
+ * @throws {HydroToolError} 既没有 artifactsDir 也没有 dataRoot（`INTERNAL`，属装配问题）。
  */
 export function artifactRoot(config) {
+  const artifactsDir = typeof config?.artifactsDir === 'string' ? config.artifactsDir.trim() : ''
+  if (artifactsDir !== '') return artifactsDir
+
   if (typeof config?.dataRoot !== 'string' || config.dataRoot.trim() === '') {
-    throw new HydroToolError(ERROR_CODES.INTERNAL, '产物库缺少 config.dataRoot（无法定位 artifacts/）。', {
-      details: { hint: '这是接线问题；请检查配置归一是否产出 dataRoot。' },
-    })
+    throw new HydroToolError(
+      ERROR_CODES.INTERNAL,
+      '产物库缺少 config.artifactsDir 与 config.dataRoot（无法定位 artifacts/）。',
+      {
+        details: {
+          hint: '这是接线问题；请检查配置归一是否产出 artifactsDir（默认 <hydrosystemRoot>/artifacts）。',
+        },
+      },
+    )
   }
   return join(config.dataRoot, 'artifacts')
 }

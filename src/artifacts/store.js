@@ -129,7 +129,9 @@ const STRUCTURAL_META_KEYS = Object.freeze([
 /**
  * 配置的最小形状。
  * @typedef {object} LayoutConfigLike
- * @property {string} dataRoot
+ * @property {string} [artifactsDir]
+ * @property {string} [hydrosystemRoot]
+ * @property {string} [dataRoot]
  * @property {string} [stateRoot]
  * @property {string} [cacheRoot]
  * @property {string} [hashStrategy]

@@ -172,3 +172,93 @@ test('list / datasets / prune 分支输出符合 schema', async () => {
     assert.deepEqual(errors, [], `action=${action} 输出不符合 schema：\n${errors.join('\n')}`)
   }
 })
+/* ------------------------------------------------------------------ *
+ * dataLayer（specs/10 §2.5）—— 必须用**真实** collectDataLayer 输出喂 schema
+ * ------------------------------------------------------------------ */
+
+import { createFakeIo } from '../support/fake-io.mjs'
+import { collectDataLayer } from '../../src/data/doctor.js'
+
+/**
+ * 构造带数据层的 deps：`collect` 直接调用真实 `collectDataLayer`。
+ * @param {{registered?: boolean}} [options]
+ */
+async function createDataLayerDeps(options = {}) {
+  const io = createFakeIo({
+    dirs: ['/hydro/dataset/my-basin/timeseries/1D'],
+    json: {
+      '/hydro/registry/datasets/my-basin.json': {
+        schemaVersion: 1,
+        id: 'my-basin',
+        kind: 'selfmade',
+        reader: 'selfmade',
+        path: '/hydro/dataset/my-basin',
+        timeUnits: ['1D'],
+        basinCount: 3,
+        timeRange: ['2018-01-01', '2018-12-31'],
+      },
+    },
+    files: {
+      '/state/locations.json': JSON.stringify({
+        schemaVersion: 1,
+        hydrosystemRoot: '/hydro',
+        datasetsDir: '/hydro/dataset',
+        registryDir: '/hydro/registry',
+        calibrateDir: '/hydro/calibrate',
+        artifactsDir: '/hydro/artifacts',
+        dataRoot: '/data',
+        stateRoot: '/state',
+        cacheRoot: '/cache',
+      }),
+    },
+  })
+
+  const config = {
+    hydrosystemRoot: '/hydro',
+    datasetsDir: '/hydro/dataset',
+    registryDir: '/hydro/registry',
+    calibrateDir: '/hydro/calibrate',
+    artifactsDir: '/hydro/artifacts',
+    dataRoot: '/data',
+    stateRoot: '/state',
+    cacheRoot: '/cache',
+    retention: { plot: 30, diagnose: 90, convert: 7, series: 30 },
+  }
+
+  const dataLayer = await collectDataLayer({
+    config,
+    io,
+    // 解释器为空 → imports 三项为 null（「不知道」不是「失败」）
+    interpreter: '',
+    defaults: config,
+    home: '/home/u',
+  })
+
+  const deps = createDeps('config')
+  deps.config = { ...deps.config, ...config }
+  deps.data = { collect: async () => dataLayer }
+  return { deps, dataLayer, options }
+}
+
+test('dataLayer 真实体检输出能通过 status 的输出 schema 校验（含 imports:null 三态）', async () => {
+  const { deps, dataLayer } = await createDataLayerDeps()
+  assert.equal(dataLayer.imports.hydrodataset, null)
+
+  const value = await handleWorkspaceAction({ action: 'status' }, deps)
+  assert.equal(value.dataLayer !== null, true, 'status 必须带上 dataLayer')
+
+  const errors = validate(value, outputSchema)
+  assert.deepEqual(errors, [], `dataLayer 真实输出不符合 schema：\n${errors.join('\n')}`)
+})
+
+test('dataLayer 取不到时降级为 null，status 仍符合 schema（体检绝不阻塞主流程）', async () => {
+  const deps = createDeps('standalone')
+  deps.data = {
+    collect: async () => {
+      throw new Error('locations.json 不可读')
+    },
+  }
+  const value = await handleWorkspaceAction({ action: 'status' }, deps)
+  const errors = validate(value, outputSchema)
+  assert.deepEqual(errors, [], `dataLayer 失败时 status 输出不符合 schema：\n${errors.join('\n')}`)
+})

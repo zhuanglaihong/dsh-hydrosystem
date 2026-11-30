@@ -47,6 +47,14 @@ export const ARTIFACT_CLASSES = Object.freeze({
   diagnose: Object.freeze({ mirror: false, ttlDays: 90, keepPerKey: 5 }),
   /** 量纲换算：纯中间产物，重算便宜；保留期最短。 */
   convert: Object.freeze({ mirror: false, ttlDays: 7, keepPerKey: 2 }),
+  /**
+   * 时序切片：`hydro_series` 从数据集读出的 `.nc`。
+   *
+   * 不镜像——单个时序文件可能是几十 MB，镜像会污染用户仓库；
+   * 保留 30 天、同 key 5 份，因为它重算要重新扫源数据（CAMELS 类数据集
+   * 一次切片可能要几分钟），比 convert 贵得多。
+   */
+  series: Object.freeze({ mirror: false, ttlDays: 30, keepPerKey: 5 }),
 })
 
 /**

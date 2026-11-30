@@ -260,7 +260,7 @@ hydro_dataset register → hydro_catalog object_ids → hydro_series read_ts
 | **hydro_catalog** | object_ids | dataset | limit | 全部 |
 | | attributes | dataset, variables | gage_ids | 有属性表 |
 | | area | dataset | gage_ids | 属性表含 area |
-| | mean_prcp | dataset | gage_ids, unit | 属性表含 pre_mm_syr |
+| | mean_prcp | dataset | gage_ids, unit | 属性表含 `pre_mm_syr`（自制/长序列类）或 `p_mean`（公开数据集类） |
 | | station_info | dataset | — | station |
 | | tg_info | dataset | — | tghydro |
 | | crd_info | dataset | — | crd |
@@ -272,3 +272,5 @@ hydro_dataset register → hydro_catalog object_ids → hydro_series read_ts
 | | read_rsvr_inflow | dataset | basins | rsvrinflow |
 
 > 大多数 action 只在特定 reader 类型下可用。用错时工具返回 `INVALID_INPUT` + "此数据集不支持该操作，可用操作：xxx"。
+>
+> **`mean_prcp` 不是一回事的两种实现**：自制/长序列类（`hydrodatasource`）读属性列 `pre_mm_syr` 并按 `/365`、`/8760` 等做单位换算、结果写回 `attrs['units']`；公开数据集类（`hydrodataset`）读 `p_mean`，其中 `mm/h` 是 `/24`、且**从不写 attrs**，`caravan` 更是完全忽略 `unit` 参数。所以返回体里的 `converted` 字段必须如实报告——`caravan` 恒为 `false`，不要以为要了 `mm/d` 就一定换了单位。

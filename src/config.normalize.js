@@ -72,12 +72,24 @@ export const DEFAULT_MAX_INPUT_BYTES = 268435456
  * @type {boolean}
  */
 export const DEFAULT_ALLOW_DATA_OUTSIDE_WORKSPACE = false
+/**
+ * 默认的 `hydro_series` 规模守卫：`流域数 × 时间步数 × 变量数` 上限（1e8）。
+ *
+ * 为什么需要：上游 `read_ts_xrdataset` 在缓存稀疏时是"整段切片 + 逐 batch 建缓存"
+ * 的密集 IO，CAMELS 671 站 × 35 年 × 8 变量一次拉全会 OOM 或跑几十分钟。
+ * 超限直接 `INVALID_INPUT` 要求缩小范围，绝不静默截断。
+ * @type {number}
+ */
+export const DEFAULT_MAX_SERIES_CELLS = 100_000_000
+
 /** 默认的图类产物保留天数。 */
 const DEFAULT_RETENTION_PLOT_DAYS = 30
 /** 默认的指标类产物保留天数。 */
 const DEFAULT_RETENTION_DIAGNOSE_DAYS = 90
 /** 默认的单位换算产物保留天数。 */
 const DEFAULT_RETENTION_CONVERT_DAYS = 7
+/** 默认的时序类产物保留天数。 */
+const DEFAULT_RETENTION_SERIES_DAYS = 30
 /** 默认的启用水文包。 */
 const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils'])
 
@@ -85,9 +97,14 @@ const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils'])
  * 归一后的配置：下游拿到的永远是可直接使用的形状。
  *
  * @typedef {object} ResolvedConfig
- * @property {string} dataRoot - venv 与产物库根（绝对路径）。
- * @property {string} stateRoot - runtime.json / 日志 / 锁的根（绝对路径）。
- * @property {string} cacheRoot - 临时请求与中间文件的根（绝对路径）。
+ * @property {string} dataRoot - 插件空间：venv 根（绝对路径）。
+ * @property {string} stateRoot - 插件空间：runtime.json / locations.json / 锁 / 日志的根（绝对路径）。
+ * @property {string} cacheRoot - 插件空间：临时请求与中间文件的根（绝对路径）。
+ * @property {string} hydrosystemRoot - **静态仓库根**（用户资产，不随插件卸载消失）。
+ * @property {string} datasetsDir - 数据集根；同时是 `hydro_setting.yml` 的 `storage.local.root`。
+ * @property {string} registryDir - 数据集登记表根（`datasets/<id>.json`）。
+ * @property {string} calibrateDir - 率定结果根（P11）。
+ * @property {string} artifactsDir - 产物库根。
  * @property {string|null} pythonPath - 外部解释器；非空则跳过自管环境。
  * @property {boolean} allowBundledPythonOnDarwin - darwin 上是否允许用 DSH 自带（hardened runtime）解释器做 venv 基底。
  * @property {boolean} autoProvision - 插件激活即在后台准备环境（默认 true，specs/04 §3.5）。
@@ -97,12 +114,13 @@ const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils'])
  * @property {number} installTimeoutMs - 单次环境安装超时（毫秒）。
  * @property {number} maxInlineSamples - 允许内联的最大样本数。
  * @property {number} maxInspectColumns - hydro_inspect 返回的最大列数（正整数）。
+ * @property {number} maxSeriesCells - hydro_series 规模守卫上限（流域×步数×变量）。
  * @property {boolean} allowDataOutsideWorkspace - 是否允许输入数据落在会话工作区之外（默认 false）。
  * @property {number} maxInputBytes - 单个输入文件的大小上限（字节，默认 256 MiB）。
  * @property {'mtime-size'|'sha256'} hashStrategy - 输入指纹策略。
  * @property {boolean} mirrorPlots - 是否把图类产物镜像到工作区。
  * @property {string|null} mirrorDir - 镜像根；null 表示 `<ws>/.dsh-hydrosystem`。
- * @property {{plot: number, diagnose: number, convert: number}} retention - 保留天数；0 表示永不删除。
+ * @property {{plot: number, diagnose: number, convert: number, series: number}} retention - 保留天数；0 表示永不删除。
  * @property {string[]} enabledPackages - 启用的水文包。
  * @property {string[]} enabledTools - 只启用的工具；空数组表示全部。
  */
@@ -129,14 +147,40 @@ export function resolveDshHome(env = process.env) {
  *
  * @param {Record<string, string|undefined>} [env] - 环境变量表，默认 process.env。
  * @param {string} [owner] - 分类目录下的所有者名，默认 `hydrosystem`。
- * @returns {{dataRoot: string, stateRoot: string, cacheRoot: string}} 三个默认根。
+ * @returns {{dataRoot: string, stateRoot: string, cacheRoot: string, hydrosystemRoot: string,
+ *   datasetsDir: string, registryDir: string, calibrateDir: string, artifactsDir: string}}
+ *   插件空间三根 + 静态仓库根与 4 个派生目录。
  */
 export function defaultRoots(env = process.env, owner = 'hydrosystem') {
   const home = resolveDshHome(env)
+  // 静态仓库**不挂在 data/ 下**：data/state/cache 是插件空间（卸载即删），
+  // 而数据集/产物/率定结果是用户资产，必须放在卸载不影响的独立目录。
+  const hydrosystemRoot = join(home, owner)
   return {
     dataRoot: join(home, 'data', owner),
     stateRoot: join(home, 'state', owner),
     cacheRoot: join(home, 'cache', owner),
+    hydrosystemRoot,
+    ...deriveStaticDirs(hydrosystemRoot),
+  }
+}
+
+/**
+ * 按静态仓库根现算 4 个派生目录（R2a）。
+ *
+ * 单独抽出是因为 `normalizeConfig` 允许单点覆盖任一子目录，必须先拿到
+ * **归一后**的 `hydrosystemRoot` 再算其余，否则用户设了 `hydrosystemRoot`
+ * 而子目录仍指向默认 `~/.dsh/hydrosystem/...`。
+ *
+ * @param {string} root - 归一后的静态仓库根。
+ * @returns {{datasetsDir: string, registryDir: string, calibrateDir: string, artifactsDir: string}}
+ */
+function deriveStaticDirs(root) {
+  return {
+    datasetsDir: join(root, 'dataset'),
+    registryDir: join(root, 'registry'),
+    calibrateDir: join(root, 'calibrate'),
+    artifactsDir: join(root, 'artifacts'),
   }
 }
 
@@ -156,11 +200,19 @@ export function normalizeConfig(raw, env = process.env) {
 
   const hashStrategy = resolveHashStrategy(config.hashStrategy)
   const roots = defaultRoots(env)
+  // R2a：先定 hydrosystemRoot，再据此现算 4 个派生目录（各自仍可单点覆盖）
+  const hydrosystemRoot = pickPath(config.hydrosystemRoot, roots.hydrosystemRoot)
+  const derived = deriveStaticDirs(hydrosystemRoot)
 
   return {
     dataRoot: pickPath(config.dataRoot, roots.dataRoot),
     stateRoot: pickPath(config.stateRoot, roots.stateRoot),
     cacheRoot: pickPath(config.cacheRoot, roots.cacheRoot),
+    hydrosystemRoot,
+    datasetsDir: pickPath(config.datasetsDir, derived.datasetsDir),
+    registryDir: pickPath(config.registryDir, derived.registryDir),
+    calibrateDir: pickPath(config.calibrateDir, derived.calibrateDir),
+    artifactsDir: pickPath(config.artifactsDir, derived.artifactsDir),
     pythonPath: emptyToNull(config.pythonPath),
     allowBundledPythonOnDarwin: config.allowBundledPythonOnDarwin === true,
     // 默认开启的两个产品化开关：只有显式 false 才关闭（与 mirrorPlots 同口径）
@@ -171,6 +223,7 @@ export function normalizeConfig(raw, env = process.env) {
     installTimeoutMs: toCount(config.installTimeoutMs, DEFAULT_INSTALL_TIMEOUT_MS),
     maxInlineSamples: toCount(config.maxInlineSamples, DEFAULT_MAX_INLINE_SAMPLES),
     maxInspectColumns: toPositiveCount(config.maxInspectColumns, DEFAULT_MAX_INSPECT_COLUMNS),
+    maxSeriesCells: toPositiveCount(config.maxSeriesCells, DEFAULT_MAX_SERIES_CELLS),
     // 只有显式 true 才放宽：'true' / 1 之类的「真值」不静默放宽路径边界（R15）
     allowDataOutsideWorkspace: config.allowDataOutsideWorkspace === true,
     maxInputBytes: toCount(config.maxInputBytes, DEFAULT_MAX_INPUT_BYTES),
@@ -181,6 +234,7 @@ export function normalizeConfig(raw, env = process.env) {
       plot: toCount(config.retentionPlotDays, DEFAULT_RETENTION_PLOT_DAYS),
       diagnose: toCount(config.retentionDiagnoseDays, DEFAULT_RETENTION_DIAGNOSE_DAYS),
       convert: toCount(config.retentionConvertDays, DEFAULT_RETENTION_CONVERT_DAYS),
+      series: toCount(config.retentionSeriesDays, DEFAULT_RETENTION_SERIES_DAYS),
     },
     enabledPackages: asStringArray(config.enabledPackages, DEFAULT_ENABLED_PACKAGES),
     enabledTools: asStringArray(config.enabledTools, []),

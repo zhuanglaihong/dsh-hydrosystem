@@ -14,9 +14,10 @@
 
 import { join } from 'node:path'
 
-import { normalizeConfig } from './config.normalize.js'
+import { defaultRoots, normalizeConfig } from './config.normalize.js'
 import { createNodeIo } from './bridge/node-io.js'
 import { startAutoProvision } from './env/provision.js'
+import { createDataContext } from './data/context.js'
 import { registerHydroutils } from './packages/hydroutils/index.js'
 
 /**
@@ -86,6 +87,25 @@ export function apply(ctx, config) {
      */
     const autoProvision = startAutoProvision({ config: resolved, io })
 
+    /**
+     * 数据层装配（specs/10 §2.2–§2.5）。
+     *
+     * `defaults` 用来判定 `locations.source`（generated vs user）：必须用**同一份
+     * normalize 输入**算默认值，否则用户改了 `dshHome` 会被误判成"自定义"。
+     *
+     * 解释器不在这里注入：它由工具层在调用 `collect()` 时传入（自动化准备可能在
+     * 注册之后才写回路径，启动期取到的必然是空串）。
+     */
+    const data = createDataContext({
+      config: resolved,
+      io,
+      defaults: defaultRoots(io.env ?? {}),
+      env: io.env,
+      logger: io.logger,
+    })
+    // 数据层启动准备是后台任务，绝不 await：首次写 locations/yml 可能落在慢盘上
+    void data.ready
+
     /** @type {Array<() => void>} */
     const disposers = []
 
@@ -98,7 +118,7 @@ export function apply(ctx, config) {
         continue
       }
       try {
-        disposers.push(...register(ctx, { config: resolved, io, isToolEnabled }))
+        disposers.push(...register(ctx, { config: resolved, io, isToolEnabled, data, autoProvision }))
       } catch (error) {
         io.logger.warn(
           `hydrosystem: 装配 "${packageName}" 失败：${error instanceof Error ? error.message : String(error)}`,
@@ -107,6 +127,12 @@ export function apply(ctx, config) {
     }
 
     return () => {
+      // 数据层先标记释放：未完成的启动准备不再继续写盘
+      try {
+        data.dispose()
+      } catch {
+        // 释放失败不影响卸载
+      }
       // 先停后台任务：卸载后不得留下悬挂的定时器/子进程引用
       try {
         autoProvision.stop()

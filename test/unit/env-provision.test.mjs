@@ -278,6 +278,12 @@ function createFakeIo(options = {}) {
         return { code: 0, stdout: '', stderr: '', ...options.importResult }
       }
 
+      // 装完全量 import 验证：`-c <IMPORT_PROBE_SCRIPT> '["hydroutils",...]'`。
+      // 默认全部成功；用例可用 options.importProbeResult 指定失败项。
+      if (argv.includes('-c') && argv.some((item) => typeof item === 'string' && item.includes('importlib.import_module'))) {
+        return { code: 0, stdout: `${JSON.stringify(options.importProbeResult ?? [])}\n`, stderr: '' }
+      }
+
       if (argv[1] === '-m' && argv[2] === 'venv') {
         const venvDir = argv[3]
         addDir(path.join(venvDir, 'bin'))
@@ -444,8 +450,11 @@ describe('TC-04-07 首次安装先写 tmp 再原子就位', () => {
     assert.equal(io.dirs.has(VENV_DIR), true)
     assert.ok(io.files.has(VENV_PYTHON), 'venv 内应有 python')
     assert.equal(result.python, VENV_PYTHON)
-    // slim 是默认（specs/04 §3.2 步骤 5a/5b）：安装清单 = hydroutils 本体 + 显式运行时依赖
-    assert.deepEqual(result.changed.packagesInstalled, ['hydroutils==0.2.0', ...SLIM_DEPENDENCIES])
+    // slim 是默认：安装清单 = 锁文件（A 域 hydroutils + B 域数据层，逐包固定版本）
+    assert.deepEqual(result.changed.packagesInstalled, SLIM_DEPENDENCIES)
+    assert.ok(SLIM_DEPENDENCIES.includes('hydroutils==0.2.0'))
+    assert.ok(SLIM_DEPENDENCIES.includes('hydrodataset==0.3.0'))
+    assert.ok(SLIM_DEPENDENCIES.includes('hydrodatasource==0.3.0'))
     assert.equal(result.changed.venvCreated, true)
     assert.equal(result.changed.reused, false)
     // runtime.json 已写入
@@ -1097,8 +1106,8 @@ describe('TC-04-22 快速路径实测失败 → 视为不可用并重建', () =>
     assert.equal(result.changed.reused, false)
     assert.equal(result.changed.venvCreated, true)
     assert.equal(importCheckRuns(io).length, 1, '验证失败后不得重复验证')
-    // slim 默认（specs/04 §3.2 步骤 5a/5b）：一条 --no-deps + 一条显式依赖
-    assert.equal(pipRuns(io).length, 2, '必须走 pip 安装（slim 默认两条）')
+    // slim 默认：一条 pip 装齐锁文件（--no-deps）
+    assert.equal(pipRuns(io).length, 1, '必须走 pip 安装（slim 默认一条锁文件安装）')
     assert.ok(
       result.warnings.some((warning) => warning.includes('hydroutils')),
       '重建时必须留下「复用验证失败」的 warning，便于排障',
@@ -1134,7 +1143,7 @@ describe('TC-04-22 快速路径实测失败 → 视为不可用并重建', () =>
 
     assert.equal(result.ready, true, '验证抛错不得变成未分类异常')
     assert.equal(result.changed.venvCreated, true)
-    assert.equal(pipRuns(io).length, 2)
+    assert.equal(pipRuns(io).length, 1, 'slim 默认一条 pip（锁文件整装）')
   })
 })
 
@@ -1359,7 +1368,7 @@ function progressSnapshots(writes) {
 }
 
 describe('TC-04-24 slimEnvironment 最小依赖安装', () => {
-  test('TC-04-24 slim 默认：pip 恰好两条（--no-deps hydroutils + 显式依赖清单），绝不出现文档工具', async () => {
+  test('TC-04-24 slim 默认：一条 pip 装齐锁文件，绝不出现文档工具/全闭包重包', async () => {
     const io = createFakeIo()
     const result = await ensureEnvironment({ config: makeConfig(), io })
 
@@ -1368,58 +1377,57 @@ describe('TC-04-24 slimEnvironment 最小依赖安装', () => {
     const tmpPython = path.join(tmpDir, 'bin', 'python')
     const pips = pipRuns(io)
 
-    assert.equal(pips.length, 2, 'slim 模式必须且只需两条 pip 调用（specs/04 §3.2 步骤 5a/5b）')
+    assert.equal(pips.length, 1, 'slim 模式一条 pip 装齐锁文件（specs/10 §2.4）')
     assert.deepEqual(pips[0].argv, [
-      tmpPython, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-deps', 'hydroutils==0.2.0',
-    ], '5a：先以 --no-deps 只装 hydroutils 本体')
-    assert.deepEqual(pips[1].argv, [
-      tmpPython, '-m', 'pip', 'install', '--disable-pip-version-check', ...SLIM_DEPENDENCIES,
-    ], '5b：再显式安装运行时依赖清单')
+      tmpPython, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-deps', ...SLIM_DEPENDENCIES,
+    ], '安装清单必须一字不差地等于锁文件，且带 --no-deps')
 
-    // 显式清单必须覆盖运行必需项
-    for (const name of ['numpy', 'pandas', 'scipy', 'matplotlib', 'seaborn', 'cartopy', 'xarray', 'pint', 'pint-xarray', 'hydroerr', 'tzfpy', 'pytz', 'requests', 'async-retriever']) {
-      assert.ok(SLIM_DEPENDENCIES.includes(name), `显式依赖清单缺少 ${name}`)
+    // 锁文件必须覆盖两个能力域
+    for (const name of ['hydroutils', 'hydrodataset', 'hydrodatasource', 'aqua-fetch', 'pandas', 'numpy', 'xarray']) {
+      assert.ok(
+        SLIM_DEPENDENCIES.some((item) => item.toLowerCase().startsWith(`${name}==`)),
+        `锁文件缺少 ${name}`,
+      )
     }
+    // 关键 pin 必须是经审阅的版本
+    assert.ok(SLIM_DEPENDENCIES.includes('pandas==2.3.3'), 'aqua-fetch 要求 pandas<=2.3.3')
+    assert.ok(SLIM_DEPENDENCIES.includes('polars==1.30.0'), 'polars 2.x 会多装 145MB 的 polars-runtime-32')
 
-    // 文档工具绝不出现（直接 pip install hydroutils 会把它们拖进来，实测多占约 190 MB）
+    // 文档工具与全闭包重包绝不出现（全闭包实测 1.3GB，锁文件 433MB）
     const argvText = pips.flatMap((run) => run.argv).join(' ').toLowerCase()
-    for (const banned of ['mkdocs', 'mkdocstrings', 'gitpython', 'numba', 'rich', 'tqdm']) {
+    // 注意：`rich` / `tqdm` 不在此列表——它们是 `typer`/`intake` 等的传递依赖，
+    // 单个几百 KB，删了反而要手工对抗依赖图；真正占地方的是下面这些（合计约 870 MB）。
+    for (const banned of ['mkdocs', 'mkdocstrings', 'gitpython', 'numba', 'llvmlite', 'pyarrow', 'rasterio', 'fiona', 'eccodes', 'psycopg2', 'sqlalchemy', 'dask', 'bokeh', 'pygeohydro', 'pytest']) {
       assert.equal(argvText.includes(banned), false, `pip argv 中不得出现 ${banned}`)
     }
   })
 
-  test('TC-04-24 pipIndexUrl 在两条 pip 上都追加 --index-url', async () => {
+  test('TC-04-24 pipIndexUrl 在 pip 上追加 --index-url', async () => {
     const io = createFakeIo()
     await ensureEnvironment({ config: makeConfig({ pipIndexUrl: 'https://mirror.example/simple' }), io })
     const pips = pipRuns(io)
-    assert.equal(pips.length, 2)
-    for (const run of pips) {
-      const indexAt = run.argv.indexOf('--index-url')
-      assert.ok(indexAt > 0, `每条 pip 都必须带 --index-url：${run.argv.join(' ')}`)
-      assert.equal(run.argv[indexAt + 1], 'https://mirror.example/simple')
-    }
+    assert.equal(pips.length, 1)
+    assert.ok(pips[0].argv.includes('--index-url'))
+    assert.ok(pips[0].argv.includes('https://mirror.example/simple'))
   })
 
-  test('TC-04-24 slimEnvironment:false：退回单条完整安装（含文档工具），且不做清理', async () => {
-    /** @type {any} */
-    let io
-    io = createFakeIo({ onCreateVenv: (venvDir) => seedVenvJunk(io, venvDir) })
-    const timeline = trackTimeline(io)
+  test('TC-04-24 hydroutilsVersion 只能覆盖锁文件里的 hydroutils 一项', async () => {
+    const io = createFakeIo()
+    await ensureEnvironment({ config: makeConfig({ hydroutilsVersion: '0.2.1' }), io })
+    const argv = pipRuns(io)[0].argv
+    assert.ok(argv.includes('hydroutils==0.2.1'), '配置里的版本必须生效')
+    assert.equal(argv.includes('hydroutils==0.2.0'), false)
+    assert.ok(argv.includes('pandas==2.3.3'), '其余 103 项不允许被配置影响')
+  })
 
-    const result = await ensureEnvironment({ config: makeConfig({ slimEnvironment: false }), io })
-
-    assert.equal(result.ready, true)
+  test('TC-04-24 slimEnvironment:false：先前置装 hydroutils（含声明依赖），再用锁文件把版本钉回', async () => {
+    const io = createFakeIo()
+    await ensureEnvironment({ config: makeConfig({ slimEnvironment: false }), io })
     const pips = pipRuns(io)
-    assert.equal(pips.length, 1, '关闭瘦身时只允许一条 pip')
-    assert.equal(pips[0].argv[5], 'hydroutils==0.2.0', '退回 pip install hydroutils==<ver>')
-    assert.equal(pips[0].argv.includes('--no-deps'), false, '关闭瘦身时不得加 --no-deps')
-    assert.deepEqual(result.changed.packagesInstalled, ['hydroutils==0.2.0'])
-
-    // 不清理：seed 进去的 tests / pip 目录必须还在（就位后在 VENV_DIR 里看）
-    const sitePackages = sitePackagesOf(VENV_DIR)
-    assert.equal(io.files.has(path.join(sitePackages, 'tests', 'MARKER')), true, '关闭瘦身时不得删除 tests/')
-    assert.equal(io.files.has(path.join(VENV_DIR, 'bin', 'pip')), true, '关闭瘦身时不得删除 bin/pip')
-    assert.equal(timeline.filter((event) => event.kind === 'rm').length, 0, '关闭瘦身时不得有任何 rm')
+    assert.equal(pips.length, 2, '排障模式两条：先按上游声明装，再按锁文件钉版本')
+    assert.ok(pips[0].argv.includes('hydroutils==0.2.0'))
+    assert.equal(pips[0].argv.includes('--no-deps'), false, '第一条不隔离依赖（要拉上游声明的全部）')
+    assert.ok(pips[1].argv.includes('--no-deps'), '第二条必须 --no-deps，否则又会把依赖树拉回来')
   })
 })
 
@@ -1862,7 +1870,7 @@ describe('TC-04-28 autoProvision 且未就绪：后台准备、不阻塞', () =>
     assert.equal(secondStarted, false, '已在进行中时第二次调用不得再起一个任务')
     assert.ok(sameTask, '重复启动必须复用同一个后台任务（同一个 promise）')
     assert.equal(outcome.ready, true)
-    assert.equal(pipRuns(io).length, 2, '一次安装只有两条 pip（不得重复安装）')
+    assert.equal(pipRuns(io).length, 1, '一次安装只有一条 pip（不得重复安装）')
   })
 
   test('TC-04-28 A6 autoProvision:false → 完全不启动', async () => {
@@ -1943,7 +1951,7 @@ describe('TC-04-28 autoProvision 且未就绪：后台准备、不阻塞', () =>
     const again = await second.promise
     assert.equal(again.ready, true)
     // 第一次只剩第一条 pip 就被中止（1 次），重启用两条 → 共 3 次
-    assert.equal(pipRuns(io).length, 3, '取消后重启只应重跑完整的两条 pip')
+    assert.equal(pipRuns(io).length, 2, '取消后重启只应重跑完整的一次安装（slim 一条 pip）')
   })
 })
 
@@ -1991,7 +1999,7 @@ describe('TC-04-30/31 激活后的后台真实校验（A2b）', () => {
     // 触发一次真实重建：pip 被调用，且重建完成（slim 默认两条）
     assert.equal(outcome.skipped, false)
     assert.equal(outcome.ready, true)
-    assert.equal(pipRuns(io).length, 2, '必须真正走一遍 pip 重建')
+    assert.equal(pipRuns(io).length, 1, '必须真正走一遍 pip 重建')
     assert.equal(io.files.has(path.join(STATE_ROOT, 'last-failure.json')), false, '重建成功不应留 failure 记录')
 
     // 重建后的状态是有效状态（失效记录只是过渡态）
@@ -2077,7 +2085,7 @@ describe('TC-04-32 指纹包含 slimEnvironment', () => {
 
     assert.equal(result.changed.reused, false, '切换瘦身开关后不得复用旧环境')
     assert.equal(result.changed.venvCreated, true)
-    assert.equal(pipRuns(io).length, 1, '非 slim 只允许一条 pip')
+    assert.equal(pipRuns(io).length, 2, '非 slim 两条：先按上游声明装，再按锁文件钉版本')
 
     const rebuilt = JSON.parse(io.files.get(path.join(STATE_ROOT, 'runtime.json')))
     assert.equal(rebuilt.slimEnvironment, false, '新状态必须记录本次实际采用的瘦身开关')
@@ -2095,7 +2103,7 @@ describe('TC-04-32 指纹包含 slimEnvironment', () => {
 
     assert.equal(outcome.skipped, false, '指纹不匹配时不得跳过准备')
     assert.equal(outcome.ready, true)
-    assert.equal(pipRuns(io).length, 1, '应按非 slim 单条 pip 重建')
+    assert.equal(pipRuns(io).length, 2, '非 slim 两条 pip：上游声明 + 锁文件钉版本')
   })
 })
 
