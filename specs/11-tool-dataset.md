@@ -307,6 +307,11 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | TC-11-23 | 真机 `create_template` → 填 2 个 basin 的 csv → `register_local` → `status` | `ready:true`、`basinCount:2`、`timeRange` 非空 |
 | TC-11-24 | `list` | 含该数据集；`hydro_workspace status` 的 `dataLayer.registeredDatasets` 同步 +1 |
 | TC-11-25 | `remove` 后 `list` | 登记消失；数据目录仍在磁盘 |
+| TC-11-26 | `create_template` 的产物 | 含 `timeseries/<unit>_units_info.json`，内容 `{"flow": "<步长对应单位>"}` |
+| TC-11-27 | 单位随时间步长变化 | `1h`→`mm/h`、`3h`→`mm/3h`、`8D`→`mm/8d`、`1M`→`mm/M` |
+| TC-11-28 | 登记缺 units info 的自制数据集 | `ready:false` + hint 点名缺哪个文件（不是"就绪"） |
+| TC-11-29 | `create_template` 传 `basins:["basin-a"]` | `INVALID_INPUT` + hint 说明上游缓存正则限制，不写任何文件 |
+| TC-11-30 | `status` 发现目录里已有非法 id 文件名 | hint 点名这些 id 会被读成空数据集 |
 
 ## 7. 未决问题
 
@@ -327,3 +332,24 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 因此新增守门测试 `test/tool-schema-dsl.test.mjs`：真正 import 每个工具定义，
 用 `test/support/dsh-schema-dsl.mjs`（逐条镜像上游 allowed-key 表的本地校验器）
 同时校验 `parameters` 与 `output.schema`；并在能找到 DSH 安装时比对镜像表是否漂移。
+
+### R16 `timeseries/<unit>_units_info.json` 是硬要求（2026-11-30 真机事故）
+
+上游 `SelfMadeHydroDataset.set_data_source_describe()` 用
+`glob("timeseries/*_units_info.json")` 组装 `UNIT_FILES`：
+
+- 列表为空 → `read_ts_xrdataset` 抛 `StopIteration`（`get_timeseries_cols()` 里的 `next(...)`），
+  `read_attr_xrdataset` 抛 `IndexError`（`UNIT_FILES[0]`）。
+- 因此**只有**`attributes.csv` + `timeseries/<unit>/` 的骨架是读不了的，模板必须生成它；
+  `register_local` 必须据此把 `ready` 判为 false 并点名缺哪个文件。
+- 只有登记在 units info 里的列会被读；`area` 是例外（由 attributes 提供，固定 km²）。
+
+### R17 流域 id 只能用 `[A-Za-z0-9_]`（2026-11-30 真机事故）
+
+上游 `_get_batch_files()` 用正则
+`^{prefix}timeseries_{unit}_batch_[A-Za-z0-9_]+_[A-Za-z0-9_]+\.nc$` 匹配它自己写的缓存文件。
+id 含 `-`（如 `basin-a`）时缓存文件名匹配不上，`read_ts_xrdataset` **静默返回空 Dataset**
+（不抛错、无警告，所有变量消失）。
+
+- `create_template` 收到含非法字符的 `basins` → `INVALID_INPUT` + hint 建议改成下划线；
+- `status` 扫描到目录里已有这类文件名 → hint 点名（不阻断：用户数据不能替他改名）。

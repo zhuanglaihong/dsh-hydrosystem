@@ -55,7 +55,9 @@ basins: string[]        # 可选：预创建的 basin_id 列表
 variables: string[]     # 可选：预创建的变量名列
 ```
 
-- 生成标准目录树 + 示例 `attributes/attributes.csv` + 空 `timeseries/<unit>/`。
+- 生成标准目录树 + `attributes/attributes.csv` 表头 + 空 `timeseries/<unit>/` +
+  `timeseries/<unit>_units_info.json`（**必须**，缺了上游读不出来；默认 `{"flow": "<步长对应单位>"}`）。
+- `basins` 里的 id 只能用字母、数字、下划线（含 `-` 会被上游缓存正则漏掉 → 静默读成空数据集）。
 - 用户往里填数据后，用 `register_local` 登记，用 `hydro_inspect` 校验。
 
 ### 1.2 list（列出所有已登记数据集）

@@ -41,6 +41,8 @@ function selfmadeIo(extra = {}) {
     files: {
       [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,120.5\nb2,85\n',
       [join(root, 'timeseries', '1D', 'b1.csv')]: 'time,flow\n2020-01-01,1.5\n2020-01-02,2.5\n',
+      // units info 是就绪的必要条件（上游 UNIT_FILES 为空会 StopIteration）
+      [join(root, 'timeseries', '1D_units_info.json')]: '{ "flow": "mm/d" }',
       .../** @type {Record<string, string>} */ (extra.files ?? {}),
     },
     json: /** @type {Record<string, unknown>} */ (extra.json ?? {}),
@@ -310,6 +312,116 @@ describe('hydro_dataset.create_template（TC-11-13…15）', () => {
     assert.match(csv, /b1,/)
     assert.match(csv, /b2,/)
     assert.equal(result.registered, undefined)
+  })
+
+  it('TC-11-26 必须生成 timeseries/<unit>_units_info.json（否则上游根本读不了）', async () => {
+    // 真机证据（2026-11-30）：只有 attributes.csv + timeseries/1D/ 的骨架，
+    // 上游 `SelfMadeHydroDataset.read_ts_xrdataset(...)` 报
+    //   StopIteration（data_source.py:440 `next(... UNIT_FILES ...)`）
+    // 因为 set_data_source_describe() 用 glob("timeseries/*_units_info.json") 得到空列表；
+    // `read_attr_xrdataset` 则报 IndexError（同处 UNIT_FILES[0]）。
+    // 结论：units info 不是可选项，模板必须生成，且单位要跟时间步长对应。
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    const target = join(DATASETS_DIR, 'new-set')
+    const result = await run(io, { action: 'create_template', path: target, timeUnit: '1D', basins: ['b1'] })
+
+    const infoPath = join(target, 'timeseries', '1D_units_info.json')
+    assert.ok(io.files.has(infoPath), '缺 units info 会让上游读不了这个数据集')
+    assert.deepEqual(JSON.parse(String(io.files.get(infoPath))), { flow: 'mm/d' })
+    assert.ok(result.structure.includes('timeseries/1D_units_info.json'))
+    assert.ok(
+      result.hints.some((hint) => hint.includes('units_info')),
+      '必须告诉用户 units info 里只登记要用的变量',
+    )
+  })
+
+  it('TC-11-27 units info 的单位随时间步长变化（1h → mm/h，1M → mm/M）', async () => {
+    for (const [unit, expected] of [['1h', 'mm/h'], ['3h', 'mm/3h'], ['8D', 'mm/8d'], ['1M', 'mm/M']]) {
+      const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+      const target = join(DATASETS_DIR, `set-${unit}`)
+      await run(io, { action: 'create_template', path: target, timeUnit: unit, basins: [] })
+      const infoPath = join(target, 'timeseries', `${unit}_units_info.json`)
+      assert.deepEqual(JSON.parse(String(io.files.get(infoPath))), { flow: expected }, unit)
+    }
+  })
+
+  it('TC-11-28 登记缺 units info 的自制数据集 → ready:false 且 hint 点名', async () => {
+    const target = join(DATASETS_DIR, 'legacy')
+    const io = createFakeIo({
+      dirs: [DATASETS_DIR, REGISTRY_DIR, target, join(target, 'attributes'), join(target, 'timeseries'), join(target, 'timeseries', '1D')],
+      files: {
+        [join(target, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,10\n',
+        [join(target, 'timeseries', '1D', 'b1.csv')]: 'time,flow\n2024-01-01,1.0\n',
+      },
+    })
+
+    const result = await run(io, {
+      action: 'register_local',
+      id: 'legacy',
+      path: target,
+      reader: 'selfmade',
+      timeUnit: '1D',
+    })
+    assert.equal(result.registered.ready, false, '缺 units info 的数据集上游读不了，不能报 ready')
+    assert.ok(
+      result.hints.some((hint) => hint.includes('units_info')),
+      `hint 必须说明缺什么，实际：${JSON.stringify(result.hints)}`,
+    )
+  })
+
+  it('TC-11-29 basins 里的 id 不能用连字符等上游缓存正则不接受的字符', async () => {
+    // 真机证据（2026-11-30）：上游 `_get_batch_files` 用
+    //   r"^{prefix}timeseries_{unit}_batch_[A-Za-z0-9_]+_[A-Za-z0-9_]+\.nc$"
+    // 匹配缓存文件名。流域 id 含 "-" 时缓存写出来叫 `..._batch_basin-a_basin-b.nc`，
+    // 正则匹配不上 → read_ts_xrdataset 静默返回**空 Dataset**（不报错）。
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    await assert.rejects(
+      () =>
+        run(io, {
+          action: 'create_template',
+          path: join(DATASETS_DIR, 'bad-ids'),
+          timeUnit: '1D',
+          basins: ['basin-a'],
+        }),
+      (error) => {
+        assert.equal(error.code, 'INVALID_INPUT')
+        assert.match(String(error.message), /basin-a/)
+        assert.match(String(error.details?.hint), /下划线|_/)
+        return true
+      },
+    )
+    assert.equal(io.files.size, 0, '校验失败不得写任何文件')
+  })
+
+  it('TC-11-30 status 发现目录里已有非法流域 id 的文件 → hint 警告会读成空数据集', async () => {
+    const root = join(DATASETS_DIR, 'legacy-ids')
+    const io = createFakeIo({
+      dirs: [
+        DATASETS_DIR,
+        REGISTRY_DIR,
+        root,
+        join(root, 'attributes'),
+        join(root, 'timeseries'),
+        join(root, 'timeseries', '1D'),
+      ],
+      files: {
+        [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nbasin-a,10\n',
+        [join(root, 'timeseries', '1D', 'basin-a.csv')]: 'time,flow\n2024-01-01,1.0\n2024-01-02,2.0\n',
+        [join(root, 'timeseries', '1D_units_info.json')]: '{ "flow": "mm/d" }',
+      },
+    })
+    await run(io, {
+      action: 'register_local',
+      id: 'legacy-ids',
+      path: root,
+      reader: 'selfmade',
+      timeUnit: '1D',
+    })
+    const result = await run(io, { action: 'status', id: 'legacy-ids' })
+    assert.ok(
+      result.hints.some((hint) => hint.includes('basin-a')),
+      `必须点名非法 id，实际：${JSON.stringify(result.hints)}`,
+    )
   })
 
   it('目标已存在 → INVALID_INPUT 且不写任何文件', async () => {

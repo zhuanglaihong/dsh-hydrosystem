@@ -172,12 +172,15 @@ async function main() {
     id: 'smoke-selfmade',
     path: templateDir,
     timeUnit: '1D',
-    basins: ['smoke-a', 'smoke-b'],
+    // 注意：basin id 只能用 [A-Za-z0-9_]（连字符会被上游缓存正则漏掉）
+    basins: ['smoke_a', 'smoke_b'],
   })
   line('structure', JSON.stringify(created.structure))
   line('rows', created.rows)
   line('attributes', existsSync(join(templateDir, 'attributes', 'attributes.csv')) ? '有' : '缺')
   line('timeseries/1D', existsSync(join(templateDir, 'timeseries', '1D')) ? '有' : '缺')
+  const unitsInfo = join(templateDir, 'timeseries', '1D_units_info.json')
+  line('timeseries/1D_units_info.json', existsSync(unitsInfo) ? readFileSync(unitsInfo, 'utf8').replace(/\s+/g, '') : '缺')
   line('hint', created.hints?.[0] ?? '(无)')
   if (!existsSync(join(templateDir, 'attributes', 'attributes.csv'))) throw new Error('模板未创建')
 

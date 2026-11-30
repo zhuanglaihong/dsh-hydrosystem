@@ -16,7 +16,7 @@
 │       ├── <basin_1>.csv       # 文件名 == basin_id
 │       ├── <basin_2>.csv
 │       └── ...
-│       └── <time_unit>_units_info.json   # 可选：变量单位
+│       └── <time_unit>_units_info.json   # 必须：变量单位（缺了上游读不出来）
 └── shapes/                     # 可选：流域边界（shp/geojson）
 ```
 
@@ -31,6 +31,10 @@ basin_id,area
 - 列名必须 `basin_id` 和 `area`（大小写敏感）。
 - `area` 单位 km²。
 - basin_id 必须与 `timeseries/<unit>/` 下的文件名一一对应（不含 .csv 后缀）。
+- **basin_id 只能用字母、数字、下划线**（`^[A-Za-z0-9_]+$`）。理由不是我们挑剔：上游
+  `_get_batch_files()` 用正则 `…_batch_[A-Za-z0-9_]+_[A-Za-z0-9_]+\.nc` 匹配它自己的
+  缓存文件，id 里带 `-`（如 `basin-a`）会让缓存匹配不上，**读出来是空数据集而且不报错**。
+  把 `basin-a` 写成 `basin_a` 就行。
 
 ## 3. 时序文件规范（timeseries/<unit>/<basin>.csv）
 
@@ -49,16 +53,24 @@ time,streamflow,precipitation
 - 编码：UTF-8。
 - time_unit 映射：`1D` = 日、`1h` = 小时、`3h` = 3 小时、`8D` = 8 天、`1M` = 月。
 
-## 4. units_info.json（可选但推荐）
+## 4. `<time_unit>_units_info.json`（**必须**）
 
 ```json
 {
-  "streamflow": "m^3/s",
-  "precipitation": "mm/d"
+  "flow": "mm/d"
 }
 ```
 
-不写的话 agent 需要记住并每次告诉工具单位。
+- 位置：`timeseries/<time_unit>_units_info.json`（注意：**不在** `<unit>/` 目录里，是它的兄弟）。
+- 内容：`{变量名: 单位}`。每个时间步长一个文件。
+- **不是可选项**：上游 `set_data_source_describe()` 用 `glob("timeseries/*_units_info.json")`
+  收集 `UNIT_FILES`，空列表会让 `read_ts_xrdataset` 抛 `StopIteration`、
+  `read_attr_xrdataset` 抛 `IndexError`——数据集看着在，却完全读不了。
+- **只有登记在这里的列才会被读**：CSV 里多出来的列会被静默忽略。`area` 是例外，
+  它由 `attributes.csv` 提供且固定按 km² 解释。
+- `hydro_dataset {action:"create_template"}` 会自动生成这个文件（默认
+  `{"flow": "<时间步长对应的径流深单位>"}`：`1h`→`mm/h`、`3h`→`mm/3h`、`1D`→`mm/d`、
+  `8D`→`mm/8d`、`1M`→`mm/M`）。
 
 ## 5. Agent 的工作流（走一遍就是）
 
@@ -74,6 +86,9 @@ time,streamflow,precipitation
 4. **校验**：agent 调 `hydro_inspect({path: "<output>/timeseries/1D/<basin>.csv", timeColumn: "time"})`，确认无报错。
 5. **登记**：agent 调 `hydro_dataset register --id <数据集名> --path <output>`。
 6. **完成**：`hydro_dataset list` 可见，`hydro_catalog` 可查，`hydro_series` 可取。
+
+> 直接用 `hydro_dataset {action:"create_template"}` 生成骨架最省事：目录树、`attributes.csv`
+> 表头、`timeseries/<unit>/`、`<unit>_units_info.json` 都会建好，你只需要往里填数。
 
 ## 6. 常见问题
 

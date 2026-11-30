@@ -27,6 +27,7 @@ import {
   DATASET_KINDS,
   READERS_REQUIRING_TIME_UNIT,
   SELFMADE_READERS,
+  STREAMFLOW_UNIT_BY_TIME_UNIT,
   TIME_UNITS,
   isKnownReader,
   isPublicReader,
@@ -69,6 +70,27 @@ const DOWNLOAD_ESTIMATE_BYTES = Object.freeze({
 
 /** `attributes.csv` 的表头必须含这两列（`SelfMadeHydroDataset` 硬性要求）。 */
 const ATTRIBUTES_HEADER = Object.freeze(['basin_id', 'area'])
+
+/**
+ * 上游缓存文件名正则能接受的流域 id 字符集。
+ *
+ * 上游 `SelfMadeHydroDataset._get_batch_files()` 用
+ *   `^{prefix}timeseries_{unit}_batch_[A-Za-z0-9_]+_[A-Za-z0-9_]+\.nc$`
+ * 匹配缓存文件。流域 id 里出现 `-` / `.` / 空格等字符时，缓存写出来的文件名
+ * 匹配不上，`read_ts_xrdataset` 会**静默返回空 Dataset**（不抛错）——
+ * 真机踩过：basin-a / basin-b 全部读成 0 个变量。
+ */
+const UPSTREAM_SAFE_BASIN_ID = /^[A-Za-z0-9_]+$/
+
+/**
+ * 时间步长 → 径流深单位（与上游 `SelfMadeHydroDataset.streamflow_unit` 一致）。
+ *
+ * @param {string} unit - `TIME_UNITS` 之一。
+ * @returns {string}
+ */
+function streamflowUnitFor(unit) {
+  return STREAMFLOW_UNIT_BY_TIME_UNIT[unit] ?? STREAMFLOW_UNIT_BY_TIME_UNIT['1D']
+}
 
 /* ------------------------------------------------------------------ *
  * 入口
@@ -169,7 +191,7 @@ async function registerLocalAction(params, deps) {
     warnings.push(`原有登记表已损坏（${previous.error}），本次写入会覆盖它。`)
   }
 
-  const ready = await lightweightReady(deps.io, { path, reader, publicAlias })
+  const ready = await lightweightReady(deps.io, { path, reader, publicAlias, timeUnits })
   if (ready.ok !== true) hints.push(...ready.hints)
 
   const nowIso = new Date(deps.io.now()).toISOString()
@@ -263,7 +285,7 @@ function resolveRegisterPath(params, deps, { id, publicAlias }) {
  * @param {{path: string, reader: string, publicAlias: boolean}} input
  * @returns {Promise<{ok: boolean, hints: string[]}>}
  */
-async function lightweightReady(io, { path, reader, publicAlias }) {
+async function lightweightReady(io, { path, reader, publicAlias, timeUnits }) {
   /** @type {string[]} */
   const hints = []
   if (publicAlias === true) {
@@ -296,8 +318,41 @@ async function lightweightReady(io, { path, reader, publicAlias }) {
       hints.push(`未找到 ${tsDir}；自制数据集需要 timeseries/<时间步长>/ 目录。`)
       return { ok: false, hints }
     }
+    const unitsMissing = await requireUnitsInfo(io, { path, timeUnits })
+    if (unitsMissing !== null) {
+      hints.push(unitsMissing)
+      return { ok: false, hints }
+    }
   }
   return { ok: true, hints }
+}
+
+/**
+ * 检查 `timeseries/<unit>_units_info.json` 是否齐全（每个时间步长一个）。
+ *
+ * 为什么是硬要求：上游 `set_data_source_describe()` 用
+ * `glob("timeseries/*_units_info.json")` 组装 `UNIT_FILES`，
+ * 空列表会让 `read_ts_xrdataset` 抛 `StopIteration`、`read_attr_xrdataset`
+ * 抛 `IndexError`——数据集"看起来在"却完全读不了（真机踩过）。
+ *
+ * @param {any} io - io 契约。
+ * @param {{path: string, timeUnits: string[]|null}} input
+ * @returns {Promise<string|null>} 缺失说明；齐全返回 null。
+ */
+async function requireUnitsInfo(io, { path, timeUnits }) {
+  const units = Array.isArray(timeUnits) && timeUnits.length > 0 ? timeUnits : [...TIME_UNITS]
+  /** @type {string[]} */
+  const absent = []
+  for (const unit of units) {
+    const file = join(path, 'timeseries', `${unit}_units_info.json`)
+    if ((await io.fs.exists(file)) !== true) absent.push(`timeseries/${unit}_units_info.json`)
+  }
+  if (absent.length === 0) return null
+  return (
+    `缺少 ${absent.join(' / ')}：上游靠它决定用哪些变量与单位，没有它这个数据集读不出来` +
+    '（read_ts_xrdataset 会抛 StopIteration）。可用 {action:"create_template"} 生成，或手写一个 ' +
+    'JSON 对象，如 {"flow": "mm/d"}。'
+  )
 }
 
 /* ------------------------------------------------------------------ *
@@ -333,10 +388,19 @@ async function createTemplateAction(params, deps) {
   const basins = Array.isArray(params.basins)
     ? params.basins.map((item) => String(item).trim()).filter((item) => item !== '')
     : []
-  if (basins.some((id) => DATASET_ID_PATTERN.test(id) !== true && /\s/.test(id))) {
+  const unsafeBasins = basins.filter((id) => UPSTREAM_SAFE_BASIN_ID.test(id) !== true)
+  if (unsafeBasins.length > 0) {
     throw new HydroToolError(
       ERROR_CODES.INVALID_INPUT,
-      'basins 里的流域 id 不能含空格（会同时用作文件名）。',
+      `basins 里的流域 id 只能用字母、数字和下划线，这些不合法：${unsafeBasins.join(', ')}。`,
+      {
+        details: {
+          hint:
+            '流域 id 会同时作为时序文件名，而上游按正则 "…_batch_[A-Za-z0-9_]+_[A-Za-z0-9_]+\.nc" ' +
+            '匹配缓存文件；含 "-"、"."、空格等字符时缓存匹配不上，读取会静默返回空数据集。' +
+            '建议把 "basin-a" 写成 "basin_a"。',
+        },
+      },
     )
   }
 
@@ -349,11 +413,19 @@ async function createTemplateAction(params, deps) {
   const csv = `${ATTRIBUTES_HEADER.join(',')}\n${rows}${rows === '' ? '' : '\n'}`
   await deps.io.fs.writeFile(join(attributesDir, 'attributes.csv'), csv)
 
+  // units info 不是可选项：上游 `SelfMadeHydroDataset.set_data_source_describe()`
+  // 用 glob("timeseries/*_units_info.json") 收集 UNIT_FILES，空列表会让
+  // read_ts_xrdataset 抛 StopIteration、read_attr_xrdataset 抛 IndexError。
+  const unitsInfoPath = join(path, 'timeseries', `${unit}_units_info.json`)
+  await deps.io.fs.writeFile(unitsInfoPath, `${JSON.stringify({ flow: streamflowUnitFor(unit) }, null, 2)}\n`)
+
   /** @type {string[]} */
-  const structure = ['attributes/attributes.csv', `timeseries/${unit}/`]
+  const structure = ['attributes/attributes.csv', `timeseries/${unit}/`, `timeseries/${unit}_units_info.json`]
   /** @type {string[]} */
   const hints = [
     `已生成骨架：把每个流域的时序写成 timeseries/${unit}/<流域id>.csv，首列列名必须是 "time"。`,
+    `timeseries/${unit}_units_info.json 登记变量与单位（默认 {"flow": "${streamflowUnitFor(unit)}"}）；` +
+      '上游只使用登记在这里的列，没登记的列会被静默忽略。',
     'attributes.csv 的 area 列单位是 km²；流域数不多时手填即可。',
   ]
   if (basins.length > 0) hints.push(`attributes.csv 已预填 ${basins.length} 行（area 列留空待填）。`)
@@ -478,6 +550,13 @@ async function statusAction(params, deps) {
     const scanned = await scanTimeseries(deps.io, { path, timeUnits: record.timeUnits })
     timeRange = scanned.timeRange
     variables = scanned.variables
+    if (scanned.unsafeBasins.length > 0) {
+      hints.push(
+        `timeseries 里有 ${scanned.unsafeBasins.length} 个流域 id 含上游缓存正则不接受的字符` +
+          `（如 ${scanned.unsafeBasins.slice(0, 3).join(', ')}）：上游读这些流域会得到空数据集而不是报错，` +
+          '建议把文件名与 attributes.csv 里的 id 改成只用字母、数字和下划线。',
+      )
+    }
     if (timeRange === null && scanned.hints.length === 0) {
       hints.push('timeseries 里没有可读的 CSV，时间范围未知。')
     }
@@ -514,11 +593,13 @@ async function statusAction(params, deps) {
  *
  * @param {any} io
  * @param {{path: string, timeUnits: unknown}} input
- * @returns {Promise<{timeRange: [string, string]|null, variables: Record<string, string>|null, hints: string[]}>}
+ * @returns {Promise<{timeRange: [string, string]|null, variables: Record<string, string>|null, unsafeBasins: string[], hints: string[]}>}
  */
 async function scanTimeseries(io, { path, timeUnits }) {
   /** @type {string[]} */
   const hints = []
+  /** @type {string[]} */
+  const unsafeBasins = []
   const root = join(path, 'timeseries')
   /** @type {string[]} */
   let units = []
@@ -529,7 +610,7 @@ async function scanTimeseries(io, { path, timeUnits }) {
       const entries = await io.fs.readdir(root)
       units = entries.sort()
     } catch {
-      return { timeRange: null, variables: null, hints }
+      return { timeRange: null, variables: null, unsafeBasins, hints }
     }
   }
 
@@ -563,6 +644,10 @@ async function scanTimeseries(io, { path, timeUnits }) {
       continue
     }
     if (names.length === 0) continue
+    for (const name of names) {
+      const basinId = name.slice(0, -4)
+      if (UPSTREAM_SAFE_BASIN_ID.test(basinId) !== true) unsafeBasins.push(basinId)
+    }
     const text = await io.fs.readFile(join(dir, names[0]), 'utf8')
     const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '')
     if (lines.length < 2) continue
@@ -579,7 +664,12 @@ async function scanTimeseries(io, { path, timeUnits }) {
       break
     }
   }
-  return { timeRange, variables: Object.keys(variables).length > 0 ? variables : null, hints }
+  return {
+    timeRange,
+    variables: Object.keys(variables).length > 0 ? variables : null,
+    unsafeBasins,
+    hints,
+  }
 }
 
 /**
