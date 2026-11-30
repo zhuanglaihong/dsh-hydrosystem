@@ -2,15 +2,15 @@
 
 这份文件回答一个问题：**P8 的测试结果在哪里、每一条证明了什么、怎么自己复现。**
 
-时间：2026-11-30。代码版本：`225f00d`。
+时间：2026-11-30。代码版本：`3ce3c1b`（P8-3 收尾 + P8-4 真实数据验收）。
 
 ---
 
 ## 0. 一句话结论
 
-- 自动化测试 `867` 项全绿（JS）+ 6 个 Python 套件全 OK（244 例，含 25 例因缺 numpy/pandas 在系统 Python 3.9 下跳过）。
+- 自动化测试 `890` 项全绿（JS）+ 6 个 Python 套件全 OK（含 26 例因缺 numpy/pandas 在系统 Python 3.9 下跳过）。
 - 真机端到端：8 个工具在真实 DSH 里注册成功并逐个调用通过，产物落在 `~/.dsh/hydrosystem/artifacts/`，可直接打开。
-- 未验证：真实公开数据集下载（CAMELS-US ≈2 GB、Caravan ≈400 MB），按约定需要你点头后才下。
+- 真实公开数据集下载仍未验证（Caravan ≈400 MB 需要你点头）；但**用你机器上现成的原始 CAMELS-US 包走通了全链路**，见第 8 节。
 
 ---
 
@@ -18,15 +18,16 @@
 
 | 证据 | 路径 | 说明 |
 | --- | --- | --- |
-| JS 全量测试日志 | `.live-check/logs/npm-test.log` | 867 tests / 867 pass / 0 fail，30.3 秒 |
-| Python 六套件日志 | `.live-check/logs/python-tests.log` | convert 39 / dataset_download 11 / dataset_ops 31 / diagnose 63 / inspect 66 / plot 34 |
+| JS 全量测试日志 | `.live-check/logs/npm-test.log` | 890 tests / 890 pass / 0 fail |
+| Python 六套件日志 | `.live-check/logs/python-tests.log` | convert / dataset_download / dataset_ops（42 例）/ diagnose / inspect / plot |
 | 端到端冒烟日志 | `.live-check/logs/smoke-p8-3.log` | 8 个工具真调用链，末行 `RESULT=OK` |
 | 真机产物库（全局） | `~/.dsh/hydrosystem/artifacts/` | 8 个产物：图 2 张、时序 5 份、换算 1 份 |
 | 真机产物镜像（工作区） | `.dsh-hydrosystem/plot/` | 图类产物的可直接打开副本 |
 | 数据集登记表 | `~/.dsh/hydrosystem/registry/datasets/live-basin.json` | 登记内容：kind / reader / path / timeUnits / variables / basinCount / timeRange |
 | 运行时状态 | `~/.dsh/data/hydrosystem/runtime.json` | 解释器路径、版本、已装包清单 |
 | 环境就绪进度 | `~/.dsh/data/hydrosystem/provision-progress.json` | 安装阶段与百分比（装完是 `done/100`） |
-| 测试用数据集本体 | `.live-check/live-basin/` | 2 流域 × 180 天自制数据（可删） |
+| 真实数据产物（P8-4） | `~/.dsh/hydrosystem/artifacts/camels_us/` | 原始 CAMELS-US 读取结果：图 1 张、时序 2 份（见第 8 节） |
+| 真实数据登记表 | `~/.dsh/hydrosystem/registry/datasets/camels_us.json` | `path` 已自动纠正到 `~/Projects/data`、`basinCount:671` |
 
 `.live-check/` 和 `.dsh-hydrosystem/` 都在 `.gitignore` 里，不进仓库。
 
@@ -222,3 +223,64 @@ cat ~/.dsh/hydrosystem/registry/datasets/live-basin.json
 3. **`hydro_series` 的宽表产物不能直接喂 diagnose。** 两流域以上的宽表有重复时间戳，diagnose 会明确报错（不是静默错算）。单流域请用 `{dataset, basinId, variable}` 形态，文档已写明。
 4. **dataset 形态不支持 `label`。** 想改图例名只能用文件路径形态。
 5. **未做的工具**：`hydro_qc`（清洗）、`hydro_events`（洪水事件）、`hydromodel`（率定）、`torchhydro`（LSTM）。
+---
+
+## 8. 真实数据验收（P8-4：原始 CAMELS-US 包，未经预处理）
+
+前面 1–7 节用的是我自己造的 2 流域 × 180 天自制数据，**它的问题是我事先知道答案**（id、变量名、单位、时间范围都是我写的）。这一节是补上那个漏洞：用你机器上现成的官方原始包，从零把链路走一遍。
+
+### 8.1 数据与起点
+
+| 项 | 值 |
+| --- | --- |
+| 数据 | `~/Projects/data/CAMELS_US`（72 GB 官方发布包，含 674 个 `*_streamflow_qc.txt`、4 个 3–4 GB zip、`camels_us_D.nc`） |
+| 上游要求的 uri | `~/Projects/data`（**比数据目录高一级**，`hydrodataset/camels_us.py` 内部固定拼 `CAMELS_US/basin_timeseries_v1p2_metForcing_obsFlow/basin_dataset_public_v1p2/usgs_streamflow`） |
+| 盲测结论（事故复现） | 把 `.../CAMELS_US` 直接登记 → `hydro_catalog object_ids` **900 秒超时**，一个流域也没拿到；`ready:true` 与 `basinCount:null` 同时出现，用户完全不知道哪里错了 |
+
+### 8.2 修完之后（本机真实调用，非脚本）
+
+| 步骤 | 调用 | 结果 |
+| --- | --- | --- |
+| 登记（含目录自适应） | `hydro_dataset register_local {id:"camels_us", path:".../data/CAMELS_US"}` | `path` 自动改成 `.../data`、`resolvedHow:"ascend-1"`、`layoutVerified:true`、`basinCount:671` |
+| 列流域 | `hydro_catalog object_ids {limit:5}` | 5 个 id + `total:671`（上游 674 个文件减去 3 个排除站），**525 ms** |
+| 面积 | `hydro_catalog area {gageIds:[…]}` | 2252.7 / 573.6 km² |
+| 年均降水 | `hydro_catalog mean_prcp {unit:"mm/d"}` | 3.1267 / 3.6081 mm/d，与 venv 直读 `p_mean` 一致；`converted:false`（原生就是 mm/d） |
+| 读 2 年日流量 | `hydro_series read_ts {gageIds:["01013500"], timeRange:["2010-01-01","2011-12-31"], variables:["streamflow"]}` | 730 步、`unit:"m^3/s"`、min 4.7289 / max 294.4947、`timeUnit:"1D"`（实测间隔回填） |
+| 跨数据集读取 | `hydro_series read_multi {datasets:["camels_us"], gageIds:[两个], timeRange:2 年}` | 730 步、统计真实（min 1.5291 / max 390.7718）、`byDataset.camels_us.basins:2` |
+| 体检 | `hydro_inspect {input:{dataset,basinId,variable,timeRange}}` | 730 行、`interval:"1d"`、0 缺测、min/max 与上游一致 |
+| 自比诊断 | `hydro_diagnose` 同一序列当观测与模拟 | NSE 1 / KGE 1 / RMSE 0 / Bias 0 / Corr 1、`nValid:730`（只证明管道一致，不代表模型水平） |
+| 绘图 | `hydro_plot timeseries` 两流域两年 | 1350×675、112 058 字节，落在 `~/.dsh/hydrosystem/artifacts/camels_us/_multi/plot/timeseries-d12c9c04/figure.png` |
+
+产物可直接打开：
+
+- 图：`~/.dsh/hydrosystem/artifacts/camels_us/_multi/plot/timeseries-d12c9c04/figure.png`
+- 时序：`~/.dsh/hydrosystem/artifacts/camels_us/01013500/series/read-ts-f8a18383/data.csv`（730 行，表头 `basin,time,streamflow`）
+
+### 8.3 这一轮从真实数据里挖出来的 5 个缺陷
+
+1. **目录层级靠猜**：`ready:true` 对任何存在的目录都给，`object_ids` 随后闷跑超时。→ R21 阶段 A：锚点搜索（在 ≤4 层里找后缀最后一段 `usgs_streamflow`，再逐级核对并回推数据根），并在 `register_local` 里**有界**枚举流域数（预算 30 s，失败只降级成 `null` + hint）。
+2. **枚举结果被静默丢掉**：调用器返回信封 `{ok,data}`，代码直读 `result.total` → 永远 undefined → 分支静默跳过。→ 从 `data` 取，取不到也补 hint。
+3. **属性列发现缺一路**：CAMELS 的属性在 xarray/zarr 里，`get_attributes_cols()`/`read_attributes()` 都不存在 → `mean_prcp` 报"既没有 `pre_mm_syr` 也没有 `p_mean`"。→ 第三次兜底 `_load_attr_dataset().data_vars`。
+4. **`converted` 归因错**：请求 `mm/d` 时报 `converted:true`（上游 `read_mean_prcp` 在 `mm/d` 分支直接 return，注释 "No conversion needed"）；`converted:false` 的提示又统一说"caravan 族忽略 unit"，对 CAMELS 是错误归因。→ 按家族 + 单位判定，提示区分"请求的就是原生单位"与"上游忽略了你的单位"；`mm/M` 转成 `UNIT_MISMATCH` 并给 `supportedUnits`。
+5. **时序步长记成 `unknown`/`null`**：公开数据集登记表没有 `timeUnits`，返回体 `timeUnit:null`、产物 `"unknown"`，用户看不出是日值。→ Python 实测时间轴间隔（`_infer_time_unit`），回填返回体与 `meta.extra`，复用命中时也从那里取。
+
+顺带修的一致性缺陷：`read_multi` 的 `summary.variables` 原是四个 `None` 的占位（`unit/min/max/missingPct` 全 null、`files.variables` 恒 `{}`）——汇总表"有变量"却没有任何数字。
+
+### 8.4 已知但本轮不改的
+
+- 官方包 2014-10-01 之后有 92 天常数 `-28.288483`（CAMELS 自身的填充约定），会被 `hydro_inspect` 的极端值/负值检测标出来，但插件不做自动剔除——剔除属数据处理决策，留给用户/后续 `hydro_qc`。
+- 真实**下载**仍只对 caravan 开放且需 `confirm:true`；CAMELS 走官方渠道下载，插件不代下（72 GB）。
+- 图像像素级检查做不了：当前模型不接受图像输入，`modlens` 也没配 vision provider，所以只能说"字节数、尺寸、无字体缺失 warning 正常"，没有肉眼确认图内文字。
+
+### 8.5 自己复现
+
+```bash
+# 1) 登记（会自动纠正到上一级并枚举流域数）
+#    在对话里：hydro_dataset {action:"register_local", id:"camels_us", path:"~/Projects/data/CAMELS_US"}
+# 2) 列流域
+#    hydro_catalog {action:"object_ids", dataset:"camels_us", limit:5}
+# 3) 读两年日流量
+#    hydro_series {action:"read_ts", dataset:"camels_us", gageIds:["01013500"],
+#                  timeRange:["2010-01-01","2011-12-31"], variables:["streamflow"]}
+# 4) 体检 + 自比诊断 + 画图，输入都用 {dataset,basinId,variable,timeRange}
+```
