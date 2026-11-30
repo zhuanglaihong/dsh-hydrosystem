@@ -84,11 +84,22 @@ describe('hydro_series 输出 schema：六个分支的真实返回体', () => {
     assert.equal(value.artifacts.length, 1)
   })
 
-  it('read_ts：数据集没有登记步长 → timeUnit 为 null 仍合 schema', async () => {
+  it('read_ts：数据集没登记步长时，返回体用 Python 实测的步长（不是 null）', async () => {
     const harness = await setup()
     await makeDataset(harness.root, 'ds-no-unit', { timeUnits: null })
     const value = await handleSeriesAction({ ...READ_TS_ARGS, dataset: 'ds-no-unit' }, harness.deps)
     assertMatchesSchema(value, 'read_ts 无步长')
+    // 公开数据集登记表通常没有 timeUnits，Python 侧实测时间轴间隔后回报 1D；
+    // 若这里回 null，就会和产物 meta 的 timeUnit 自相矛盾。
+    assert.equal(value.timeUnit, '1D')
+    assert.equal(value.artifacts[0].timeUnit, '1D')
+  })
+
+  it('read_ts：Python 测不出步长（unknown）→ timeUnit 回落 null', async () => {
+    const harness = await setup({}, { fileTimeUnit: 'unknown', summary: { timeUnit: 'unknown' } })
+    await makeDataset(harness.root, 'ds-unknown-unit', { timeUnits: null })
+    const value = await handleSeriesAction({ ...READ_TS_ARGS, dataset: 'ds-unknown-unit' }, harness.deps)
+    assertMatchesSchema(value, 'read_ts 未知步长')
     assert.equal(value.timeUnit, null)
   })
 

@@ -292,9 +292,48 @@ def _as_unit_map(result, time_unit_hint):
                 out[str(key)] = value
         return out
     if isinstance(result, xr.Dataset):
-        unit = str(time_unit_hint) if time_unit_hint else 'unknown'
+        unit = str(time_unit_hint) if time_unit_hint else _infer_time_unit(result)
         return {unit: result}
     return {}
+
+
+def _infer_time_unit(dataset):
+    """从时间轴间隔反推时间步长（公开数据集类没有 units info，不能凭空写 1D）。
+
+    CAMELS 这类 hydrodataset reader 返回单个 Dataset、不带步长信息；原先一律记
+    ``unknown``，产物 meta 里也是 ``timeUnit: "unknown"``，用户看不出这是日值。
+    这里**实测**相邻时间点的中位间隔再映射到插件认的名字；测不出来才回 'unknown'。
+    """
+    time_dim = None
+    for name in ('time', 'datetime', 'date'):
+        if name in getattr(dataset, 'dims', {}):
+            time_dim = name
+            break
+    if time_dim is None:
+        return 'unknown'
+    try:
+        import numpy as np
+        import pandas as pd
+
+        values = pd.to_datetime(np.asarray(dataset[time_dim].values))
+        if len(values) < 2:
+            return 'unknown'
+        seconds = np.median(np.diff(values.values).astype('timedelta64[s]').astype('float64'))
+        if not np.isfinite(seconds) or seconds <= 0:
+            return 'unknown'
+        hours = seconds / 3600.0
+        if hours <= 1.5:
+            return '1h'
+        if hours <= 4.5:
+            return '3h'
+        if hours <= 36:
+            return '1D'
+        if hours <= 24 * 12:
+            return '8D'
+        return '1M'
+    except Exception as error:  # pragma: no cover
+        _diag('时间步长推断失败：%s' % error)
+        return 'unknown'
 
 
 def _object_dim(dataset):

@@ -168,7 +168,9 @@ class ShapeNormalizationTest(unittest.TestCase):
     def test_as_unit_map_single_dataset_uses_hint(self):
         dataset = self._dataset()
         self.assertEqual(list(dataset_ops._as_unit_map(dataset, '3h')), ['3h'])
-        self.assertEqual(list(dataset_ops._as_unit_map(dataset, None)), ['unknown'])
+        # 没有 hint 时不能凭空写 'unknown'：公开数据集类没有 units info，
+        # 步长靠实测时间轴间隔（这里夹具是日值）。
+        self.assertEqual(list(dataset_ops._as_unit_map(dataset, None)), ['1D'])
 
     def test_as_unit_map_none(self):
         self.assertEqual(dataset_ops._as_unit_map(None, '1D'), {})
@@ -633,6 +635,32 @@ class MeanPrcpConvertedTest(unittest.TestCase):
 
     def test_selfmade_family_always_converts(self):
         self.assertTrue(dataset_ops._mean_prcp_converted(self._SelfMadeReader(), 'mm/d', {}))
+
+
+@unittest.skipUnless(HAVE_DATA_LIBS, '需要 numpy/pandas/xarray（在插件 venv 下才具备）')
+class TimeUnitInferenceTest(unittest.TestCase):
+    """公开数据集类没有 units info，步长只能实测（原先一律写 unknown）。"""
+
+    def _dataset(self, freq, periods=5):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        times = pd.date_range('2010-01-01', periods=periods, freq=freq)
+        return xr.Dataset({'a': ('time', np.arange(periods, dtype='float64'))}, coords={'time': times})
+
+    def test_maps_common_spacings(self):
+        cases = {'1h': '1h', '3h': '3h', 'D': '1D', '8D': '8D', '30D': '1M'}
+        for freq, expected in cases.items():
+            self.assertEqual(dataset_ops._infer_time_unit(self._dataset(freq)), expected, freq)
+
+    def test_single_point_is_unknown(self):
+        self.assertEqual(dataset_ops._infer_time_unit(self._dataset('D', periods=1)), 'unknown')
+
+    def test_without_time_dim_is_unknown(self):
+        import xarray as xr
+
+        self.assertEqual(dataset_ops._infer_time_unit(xr.Dataset()), 'unknown')
 
 
 if __name__ == '__main__':

@@ -198,6 +198,7 @@ export async function handleSeriesAction(args, deps) {
   const result = await callPython(deps, request, action, staging.dir)
   const data = isPlainObject(result.data) ? result.data : {}
   const files = Array.isArray(data.files) ? data.files.filter(isPlainObject) : []
+  const actualUnit = timeUnit ?? actualTimeUnit(files, data.summary)
 
   if (files.length === 0) {
     throw new HydroToolError(
@@ -230,7 +231,9 @@ export async function handleSeriesAction(args, deps) {
         dim: typeof data.summary === 'object' && data.summary !== null
           ? /** @type {any} */ (data.summary).dim ?? null
           : null,
-        timeUnit: timeUnit ?? null,
+        // 写**实际**步长：公开数据集登记表里没有 timeUnits，请求也没带 timeUnit，
+        // 但 Python 侧实测出了 1D。若这里写 null，复用命中时返回体与产物都会退回 null。
+        timeUnit: actualUnit,
         summary: data.summary ?? null,
         byDataset: data.byDataset ?? null,
         upstreamReturnShape: typeof data.upstreamReturnShape === 'string' ? data.upstreamReturnShape : null,
@@ -305,7 +308,10 @@ function shapeResult(action, input) {
   const payload = {
     action,
     dataset,
-    timeUnit: timeUnit ?? nullableStringOf(summary?.timeUnit),
+    // 真实步长优先：公开数据集（CAMELS 等）登记表里没有 timeUnits，请求也没带
+    // timeUnit，但 Python 侧会实测时间轴间隔得出 1D。若这里只回 nullptr，
+    // 返回体 timeUnit:null 而产物 meta 是 "1D"，两处自相矛盾。
+    timeUnit: timeUnit ?? actualTimeUnit(artifacts, summary),
     summary: normalizeSummary(summary),
     artifactId: typeof meta?.artifactId === 'string' ? meta.artifactId : String(meta?.contentKey ?? ''),
     artifacts,
@@ -376,11 +382,35 @@ function normalizeSummary(raw) {
  */
 function filesFromMeta(meta) {
   const files = Array.isArray(meta?.files) ? meta.files : []
+  // meta.files 只存 name/bytes（payload 清单），步长在 meta.extra 里：
+  // 复用命中时若不去那里取，artifacts[].timeUnit 就会变回 null。
+  const fallback = typeof meta?.extra?.timeUnit === 'string' ? meta.extra.timeUnit : null
   return files.map((file) => ({
     name: String(file.name),
     bytes: Number(file.bytes) || 0,
-    timeUnit: typeof file.timeUnit === 'string' ? file.timeUnit : null,
+    timeUnit: typeof file.timeUnit === 'string' ? file.timeUnit : fallback,
   }))
+}
+
+/**
+ * 求出 Python 实际写出的步长：先看产物文件，再看 summary。
+ *
+ * `unknown` 是 Python 测不出间隔时的占位，不能当成有效步长。
+ * 公开数据集（CAMELS 等）的登记表里没有 `timeUnits`，请求也可以不带 `timeUnit`，
+ * 这时真实步长只能由 Python 实测时间轴得出——必须回填到返回体与 `meta.extra`，
+ * 否则复用命中时又会退回 null。
+ *
+ * @param {Array<Record<string, any>>} list
+ * @param {Record<string, any>|null|undefined} summaryValue
+ * @returns {string|null}
+ */
+function actualTimeUnit(list, summaryValue) {
+  for (const item of list) {
+    const value = typeof item?.timeUnit === 'string' ? item.timeUnit : ''
+    if (value && value !== 'unknown') return value
+  }
+  const fromSummary = nullableStringOf(summaryValue?.timeUnit)
+  return fromSummary && fromSummary !== 'unknown' ? fromSummary : null
 }
 
 /**

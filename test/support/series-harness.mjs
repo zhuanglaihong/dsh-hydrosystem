@@ -124,7 +124,7 @@ export async function createSeriesHarness(options = {}) {
           variables: [{ name: 'flow', unit: 'mm/d', min: 1.5, max: 2.5, missingPct: 0 }],
           ...(options.summary ?? {}),
         },
-        files: [{ name: 'data.csv', timeUnit: '1D', rows: 2, bytes: Buffer.byteLength(FAKE_CSV) }],
+        files: [{ name: 'data.csv', timeUnit: options.fileTimeUnit ?? '1D', rows: 2, bytes: Buffer.byteLength(FAKE_CSV) }],
       },
       artifacts: [],
       warnings: [],
