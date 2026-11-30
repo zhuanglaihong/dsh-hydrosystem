@@ -1,6 +1,6 @@
 # 12 — 工具 `hydro_catalog` + `hydro_series` + DataSpec 第三形态
 
-> 状态：draft（rev3，已按两路 SDD 审阅的 P0/P1 修订；上游事实分层到 reader 家族）
+> 状态：approved（rev4：catalog 七个 action 与真实上游方法逐一对应、`mean_prcp` 按家族检查列名；rev3 已按两路审阅 P0/P1 修订）
 > 阶段：P8-3
 > 依赖：10-env-data · 11-tool-dataset
 > 对应实现：`src/packages/hydrodataset/tools/{catalog,series}.{js,logic.js}` · `src/packages/hydrodataset/python/hydrodataset_ops.py`
@@ -57,6 +57,18 @@
 | `station_info` | station 类 | `INVALID_INPUT` |
 | `tg_info` | tghydro | `INVALID_INPUT` |
 | `crd_info` | crd | `INVALID_INPUT` |
+
+**与真实上游方法的对应**（逐个核对 0.3.0 wheel，不臆造接口）：
+
+| action | 上游方法 | 说明 |
+|---|---|---|
+| `object_ids` | `read_object_ids()`（`data_source.py:204`） | station 类 reader 返回的是 **basin id**；要站点 id 走 `read_station_object_ids()`（`:1445`），本工具不暴露 |
+| `attributes` | `read_attr_xrdataset(gage_id_lst, var_lst)`（`:841`） | 列名先由 `get_attributes_cols()`（`:425`）过滤：**未登记在 units info 的属性列会被静默丢弃** |
+| `area` | `read_area(gage_id_lst)`（`:856`） | 等价于 `read_attr_xrdataset(ids, ['area'])` + 固定单位 `km^2` |
+| `mean_prcp` | `read_mean_prcp(gage_id_lst, unit)`（`:860`） | 家族差异见 R7 |
+| `station_info` | `read_station_info()`（`:1416`） | 仅 `station` reader；返回 (basin-station 映射, basin 汇总) 两个 DataFrame，本工具并成 `stations[]` |
+| `tg_info` | `read_graph_data(as_numpy=True)`（`:2181`） | 仅 `tghydro`；**必须 `as_numpy=True`**（默认走 torch，未装 torch 会 ImportError） |
+| `crd_info` | `read_reservoir_info()`（`reservoir_datasets.py:40`） | 仅 `crd` |
 
 **返回**：
 
@@ -234,7 +246,7 @@ DataSpec{dataset,basinId,variable}
 | R4 | `timeRange` 缺失/格式错/长度≠2/起晚于止 → `INVALID_INPUT` |
 | R5 | 规模守卫：`basins × steps × vars > maxSeriesCells` → `INVALID_INPUT` |
 | R6 | `variables` 为空或省略 → `INVALID_INPUT`（上游 `var_lst=None` 会返回 None，静默变成空结果） |
-| R7 | `mean_prcp` 先检查属性表是否有 `pre_mm_syr` 列；没有 → `INVALID_INPUT`（不要让它 KeyError 冒成 INTERNAL）。返回带 `converted:true` 显式声明上游做过单位换算 |
+| R7 | `mean_prcp` 的可用列**按 reader 家族**判断：`selfmade/longterm/forecast/station/tghydro/floodevent` 走 `SelfMadeHydroDataset.read_mean_prcp`（读 `pre_mm_syr`，做 `/365`、`/8760`、`/(8760/3)`、`/(365/8)`、`/12` 换算并写 `attrs['units']`）；公开数据集走基类/子类实现（多读 `p_mean`，`mm/h` 是 `/24`，**从不写 attrs**）；`caravan`（`caravan.py:1305-1310`）**完全忽略 unit、零换算**。因此：先取 `get_attributes_cols()`，`pre_mm_syr` 与 `p_mean` 都没有 → `INVALID_INPUT`（列出可用列），不让它 KeyError 冒成 INTERNAL；返回体的 `converted` **必须如实反映真实行为**（读 `attrs['units']` 判定，caravan 恒 false） |
 | R8 | 时序产物必须落库并带 content-key 复用；`meta.json` 必须记录每个变量原始单位 |
 | R9 | `read_ts` 对 floodevent reader → 调 `read_ts_xrdataset_augmented`（默认 time_unit=3h） |
 | R10 | DataSpec 第三形态解析：`timeRange` 省略 → 必须能从登记表 `timeRange` 取到确切范围；取不到 → `INVALID_INPUT`（R11） |
