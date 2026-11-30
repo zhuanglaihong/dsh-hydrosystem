@@ -213,6 +213,7 @@ deps = {
 | R16 | Python 侧错误透传（`INVALID_INPUT`/`DATA_PARSING_FAILED`/`UPSTREAM_ERROR`），JS 不吞 |
 | R17 | 产物提交后立即镜像；镜像 warning 追加到返回值，**不影响** `images` |
 | R18 | 一次调用最多 12 条序列（上游调色板长度上限）+ 12 张图（`separate` 分组上限）；超出 `INVALID_INPUT` |
+| R19 | **时间轴刻度必须由工具接管**：日期字符串一律先转 `datetime64` 再交给上游（字符串会被 matplotlib 当**分类轴**，一个数据点一个刻度）；随后 `AutoDateLocator(minticks=3, maxticks=7)` + 按跨度自适应 `DateFormatter`（<2 天 `%m-%d %H:%M`、<120 天 `%m-%d`、<1100 天 `%Y-%m`、否则 `%Y`）；网格改浅灰细线（`color='0.85', linewidth=0.6`）且压在数据下方；刻度字号 9/10、轴标签 11、图例 9、标题 12。依据：真机 730 天日值曾出现 **730 个日期标签重叠 + 730 条竖网格线把图糊成 50% 灰** |
 
 ## 4. 错误
 
@@ -295,6 +296,8 @@ deps = {
 | TC-08-32 | SVG 输出 | `main` | `width`/`height` 从 SVG 头读出；`artifacts[].kind='image'` |
 | TC-08-33 | 模块顶层 import | 静态检查 | 顶层**不得** import hydroutils/matplotlib；`MPLCONFIGDIR` 在 import 前设置 |
 | TC-08-34 | JS 与 Python 的 `PLOT_KINDS` | 静态比对 | 两个列表完全一致（顺序同 PLAN §7.4） |
+| TC-08-45 | `_datetime_axis` 三种输入 | 单测 | 日期字符串 → `datetime64`；`['a','b']`/`[1,2,3]`/`[]` → `None`；已转换数组再传入 → `None` 且**不抛** `truth value of an array is ambiguous` |
+| TC-08-46 | 730 点日值真实渲染（venv） | 渲染 + 像素统计 | x 轴刻度 ≤ 7（`DateFormatter` 生效）；灰(150–230) 像素占比 < 15%（原 50%）；网格 `0.85` 且在数据下方 |
 
 > Python 侧测试用**假 renderer**（注入 `renderer=` 参数），因此系统 python3（3.9）在没有
 > matplotlib/hydroutils 的环境里也能跑；真实绘制由 `scripts/smoke-plot.mjs` 真机覆盖。

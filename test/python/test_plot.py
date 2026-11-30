@@ -571,5 +571,87 @@ class TestStatic(PlotTestBase):
         self.assertEqual(len(plot.SUPPORTED_KINDS), 8)
 
 
+
+# ----------------------------------------------------------------------
+# TC-08-45 / TC-08-46：时间轴可读性（真机 730 点日值暴露的缺陷）
+# ----------------------------------------------------------------------
+
+
+def _have_render_stack():
+    """真实渲染需要 matplotlib + numpy + PIL（venv 里有，系统 python3 没有）。"""
+    for name in ('matplotlib', 'numpy', 'PIL'):
+        try:
+            __import__(name)
+        except Exception:  # noqa: BLE001 - 缺包即跳过
+            return False
+    return True
+
+
+class TimeAxisReadabilityTest(PlotTestBase):
+    """日期字符串 x 值必须走日期轴，不能退化成"每点一个刻度"的分类轴。
+
+    真机现象（CAMELS-US 2010–2011 日值，730 点）：上游 ``plot_ts`` 收到字符串
+    列表 → matplotlib 分类轴 → 730 个日期标签互相重叠 + 730 条竖直网格线把
+    图面糊成灰色。
+    """
+
+    def test_tc_08_45_datetime_axis_converts_date_strings(self):
+        axis = plot._datetime_axis(['2020-01-01', '2020-01-02', '2020-01-03'])
+        self.assertIsNotNone(axis)
+        self.assertEqual(str(axis.dtype).startswith('datetime64'), True)
+
+    def test_tc_08_45b_datetime_axis_rejects_non_dates(self):
+        self.assertIsNone(plot._datetime_axis(['a', 'b']))
+        self.assertIsNone(plot._datetime_axis([1, 2, 3]))
+        self.assertIsNone(plot._datetime_axis([]))
+
+    def test_tc_08_45c_datetime_axis_tolerates_already_converted(self):
+        """已转换的 datetime64 再传进来不能抛 "truth value of an array is ambiguous"。"""
+        first = plot._datetime_axis(['2020-01-01', '2020-01-02'])
+        self.assertIsNone(plot._datetime_axis(first))
+
+    @unittest.skipUnless(_have_render_stack(), '需要 matplotlib + numpy + PIL（venv 环境）')
+    def test_tc_08_46_daily_series_keeps_few_x_ticks(self):
+        rows = []
+        for index in range(730):
+            day = __import__('datetime').date(2010, 1, 1) + __import__('datetime').timedelta(days=index)
+            rows.append((day.isoformat(), '%.3f' % (10 + index % 7)))
+        path = self.write_csv('daily.csv', rows, header=('date', 'q'))
+        params = self.base_params(
+            series=[{'input': {'path': path, 'column': 'q', 'timeColumn': 'date'}, 'label': 'q'}],
+        )
+        code, envelope, _stdout, _stderr = self.run_request(params)
+        self.assertEqual(code, 0, envelope)
+        self.assertTrue(envelope['ok'], envelope)
+
+        import matplotlib
+        from PIL import Image
+        import numpy
+
+        # 重新渲染一次并抓轴对象（不走 main，避免闭包丢失）
+        renderer = plot.MatplotlibRenderer()
+        figure, axis = renderer._pyplot().subplots()
+        renderer._lib()  # 确保 hydroutils 已导入
+        figure.clf()
+        job = {
+            'kind': 'timeseries', 'layout': 'overlay', 'format': 'png', 'dpi': 100,
+            'figSize': (9.0, 4.5), 'title': None, 'xlabel': None, 'ylabel': None,
+            'legend': True, 'chineseFont': False, 'outPath': os.path.join(self.artifact_dir, 'probe.png'),
+            'series': [{'label': 'q', 'values': [row[1] for row in rows], 'times': [row[0] for row in rows]}],
+            'rainfall': None, 'flows': [], 'warnings': [],
+        }
+        renderer.render(job)
+        image = numpy.asarray(Image.open(job['outPath']).convert('RGB')).astype(int)
+        gray = (
+            (abs(image[:, :, 0] - image[:, :, 1]) < 6)
+            & (abs(image[:, :, 1] - image[:, :, 2]) < 6)
+            & (image[:, :, 0] > 150)
+            & (image[:, :, 0] < 230)
+        )
+        self.assertLess(
+            float(gray.mean()), 0.15,
+            '灰线覆盖率 %.1f%%：网格太密（730 个刻度会糊住图面）' % (gray.mean() * 100),
+        )
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -962,7 +962,36 @@ class MatplotlibRenderer(object):
         times = series.get('times')
         if times is None:
             return list(range(len(series['values'])))
-        return list(times)
+        converted = _datetime_axis(times)
+        return converted if converted is not None else list(times)
+
+    def _style_time_axes(self, ax, axis_values, dated):
+        """把时间轴刻度和网格压回可读状态（上游默认给的是"每个点一个刻度"）。
+
+        上游 ``plot_ts`` 只做 ``plt.xticks(fontsize=16)`` / ``plt.grid()``：刻度密度
+        交给默认 Locator。x 若是字符串（分类轴），matplotlib 就给**每个数据点**一个
+        刻度——730 天日值 = 730 个日期标签 + 730 条竖直网格线，整张图被灰线糊住、
+        标签互相重叠（真机 CAMELS 两年日值即如此，用户反馈"横坐标重叠 + 背景发灰"）。
+        """
+        import matplotlib.dates as mdates
+
+        if dated:
+            locator = mdates.AutoDateLocator(minticks=3, maxticks=7)
+            ax.xaxis.set_major_locator(locator)
+            ax.xaxis.set_major_formatter(mdates.DateFormatter(_date_format_for(axis_values)))
+        ax.tick_params(axis='x', labelsize=9)
+        ax.tick_params(axis='y', labelsize=10)
+        ax.xaxis.label.set_size(11)
+        ax.yaxis.label.set_size(11)
+        if ax.get_title():
+            ax.title.set_size(12)
+        legend = ax.get_legend()
+        if legend is not None:
+            for text in legend.get_texts():
+                text.set_size(9)
+        # 网格：浅灰细线、压在数据下面；默认 #b0b0b0 会盖过 1.2pt 的曲线。
+        ax.set_axisbelow(True)
+        ax.grid(True, color='0.85', linewidth=0.6)
 
     @staticmethod
     def _finite(value):
@@ -997,11 +1026,15 @@ class MatplotlibRenderer(object):
             axes[-1][0].set_xlabel(job['xlabel'])
             if job['title']:
                 fig.suptitle(job['title'])
+            for index in range(len(series)):
+                axis_values = self._time_axis(series[index])
+                self._style_time_axes(axes[index][0], axis_values, not isinstance(axis_values, list))
         else:
             # 关键：t 统一为「每条序列一条时间数组」，并显式传 dash_lines，
             # 绕开上游 plot_ts 的 len(t) / len(y) 不一致陷阱（specs/08 R13）。
+            series_axis = [self._time_axis(item) for item in series]
             fig, _ax = lib.plot_ts(
-                [self._time_axis(item) for item in series],
+                series_axis,
                 [numpy.asarray(item['values'], dtype=float) for item in series],
                 leg_lst=[item['label'] for item in series] if job['legend'] else None,
                 title=job['title'] or None,
@@ -1011,6 +1044,7 @@ class MatplotlibRenderer(object):
                 linewidth=1.2,
                 dash_lines=dash,
             )
+            self._style_time_axes(_ax, series_axis[0], not isinstance(series_axis[0], list))
         self._save(fig, job)
 
     def _render_rainfall_runoff(self, job, lib):
@@ -1036,6 +1070,7 @@ class MatplotlibRenderer(object):
                 prcp_ylabel='prcp(mm/day)',
                 prcp_interval=_prcp_interval(p),
             )
+            self._style_time_axes(_ax, times, not isinstance(times, list))
             self._save(fig, job)
             return
 
@@ -1062,6 +1097,9 @@ class MatplotlibRenderer(object):
         axes[-1][0].set_xlabel(job['xlabel'] or 'Time')
         if job['title']:
             fig.suptitle(job['title'])
+        dated = not isinstance(times, list)
+        for index in range(len(flows)):
+            self._style_time_axes(axes[index][0], times, dated)
         self._save(fig, job)
 
     def _render_scatter(self, job, lib):
@@ -1302,6 +1340,45 @@ class MatplotlibRenderer(object):
             'map 未绘制海岸线/行政界（需要 NaturalEarth 底图数据；本插件不联网下载），仅显示投影散点与经纬网。'
         )
         self._save(fig, job)
+
+
+_DATE_LIKE = re.compile(r'^\d{4}-\d{2}(-\d{2})?([T ]\d{2}:\d{2})?')
+
+
+def _datetime_axis(times):
+    """日期字符串 → ``numpy.datetime64`` 数组；不是日期就返回 ``None``。
+
+    为什么必须转：matplotlib 把**字符串** x 值当分类轴，一个数据点一个刻度。
+    730 天日值就会得到 730 个日期标签 + 730 条竖直网格线（图面发灰、标签重叠）。
+    转成 datetime64 之后才走真正的日期轴，交给 AutoDateLocator 控制密度。
+    """
+    if times is None or len(times) == 0:
+        return None
+    first = times[0]
+    if not isinstance(first, str) or not _DATE_LIKE.match(first.strip()):
+        return None
+    try:
+        import numpy
+
+        return numpy.asarray([str(item) for item in times]).astype('datetime64[ns]')
+    except Exception:  # noqa: BLE001 - 解析不了就退回原始值
+        return None
+
+
+def _date_format_for(axis_values):
+    """按时间跨度挑日期标签格式（避免只显示 "Jul" 这种没年份的标签）。"""
+    if not isinstance(axis_values, __import__('numpy').ndarray) or axis_values.size < 2:
+        return '%Y-%m-%d'
+    import numpy
+
+    span = float((axis_values.max() - axis_values.min()) / numpy.timedelta64(1, 'D'))
+    if span < 2:
+        return '%m-%d %H:%M'
+    if span < 120:
+        return '%m-%d'
+    if span < 1100:
+        return '%Y-%m'
+    return '%Y'
 
 
 def _prcp_interval(precipitation):
