@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Hydrology toolkit",
-    "description": "Inspects hydrometeorological time series, scores simulated streamflow against observations (NSE, KGE, RMSE), draws hydrographs and other hydrology plots, converts flow and depth units, and keeps every result in a reusable artifact library organized by dataset and basin. First use needs a one-time Python environment setup over the network.",
+    "description": "Inspects hydro-meteorological series, scores simulated against observed streamflow (NSE, KGE, RMSE), draws hydrographs and other hydrology figures, converts discharge and runoff-depth units, and manages datasets: register them, query basin/station metadata, read series over a date range. Results go into a reusable artifact library organized by dataset and basin. The one-time Python environment setup (about 420 MB) needs network access.",
     "detail": "docs/DETAIL.md"
   }
 }

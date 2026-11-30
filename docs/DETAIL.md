@@ -1,8 +1,8 @@
 # Hydrology toolkit
 
-dsh-hydrosystem gives a DSH agent five hydrology tools on top of the Python package hydroutils 0.2.0. It reads streamflow and rainfall series, reports what is wrong with the data before any computation, scores a simulation against observations, draws the figures that would otherwise be assembled by hand, and stores every result in a library that later calls reuse instead of recomputing.
+dsh-hydrosystem gives a DSH agent eight hydrology tools on top of the Python packages hydroutils 0.2.0, hydrodataset 0.3.0 and hydrodatasource 0.3.0. It manages datasets (registration, metadata, series reads), reports what is wrong with the data before any computation, scores a simulation against observations, draws the figures that would otherwise be assembled by hand, and stores every result in a library that later calls reuse instead of recomputing.
 
-This release is the P1 skeleton: the package installs, shows its metadata and icon, and validates configuration, but the five tools listed below are not implemented yet. The sections describe the intended behavior so the release can be evaluated against its plan; see the limitations table for what does not work today.
+The three Python packages are installed from a lock file (104 packages, about 420 MB), so versions are pinned and behaviour is reproducible.
 
 ## Tools
 
@@ -30,6 +30,8 @@ This release is the P1 skeleton: the package installs, shows its metadata and ic
 | `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/plot/` | Figure directory per plot, with `figure.png` and `meta.json` |
 | `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/diagnose/` | `metrics-<key>.json` per diagnosis |
 | `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/convert/` | Converted series as CSV |
+| `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/series/` | One `data.csv` per series read |
+| `$DSH_HOME/hydrosystem/dataset/` | Datasets (registrations point at paths; data is never copied) |
 | `$DSH_HOME/hydrosystem/artifacts/<dataset>/_multi/` | Artifacts spanning several basins |
 | `$DSH_HOME/data/hydrosystem/venv/` | The plugin's own Python environment |
 | `$DSH_HOME/state/hydrosystem/` | `runtime.json`, logs, locks, prune state |
@@ -39,13 +41,14 @@ This release is the P1 skeleton: the package installs, shows its metadata and ic
 
 | Limitation | Effect |
 | --- | --- |
-| This is a P1 skeleton release | The five tools are not implemented and are not registered. Calls do not produce results, and `ensure` does not create an environment yet. |
-| The environment is prepared on first use | `ensure` needs network access and several minutes; an offline machine cannot finish it. Failures are reported by category (network, permissions, build, version) rather than as a raw log. |
+| The environment needs network access | The first install is about 420 MB; an offline machine cannot finish it. Failures are reported by category (network, permissions, build, version) rather than as a raw log. |
+| Python 3.10 or newer is required | hydrodataset and hydrodatasource 0.3.0 declare `Requires-Python >=3.10`; an older base interpreter is rejected with an explanation. |
+| Self-made datasets have a strict layout | `attributes/attributes.csv` needs `basin_id` and `area`; each `timeseries/<unit>/<basin>.csv` must start with a column named `time` and its other columns must match the keys in `timeseries/<unit>_units_info.json`; basin ids may only use letters, digits and underscores. `create_template` writes a valid scaffold and `register_local` / `status` check every rule and say what is missing. |
 | cartopy is optional and heavy | It depends on GEOS and PROJ and may fail to install. When it is missing, the `map` plot kind is removed from the reported capabilities; the other seven plot kinds and all computation tools keep working, and `status` reports the missing capability. |
 | Chinese figure labels need a font | Labels use SimHei. Where the font is absent, as is typical on macOS, labels fall back to English and the call returns a warning instead of failing. |
 | Plotting rejects mixed units | Series with different units are not overlaid; convert them first. |
 | Diagnosis and plotting do not overlap | `hydro_diagnose` never draws, `hydro_plot` never scores. Calling the wrong one is a user error, not a fallback. |
-| Artifacts expire | Figures are kept 30 days, diagnostics 90 days, conversions 7 days, then may be deleted automatically. A retention value of `null` disables deletion for that class. |
+| Artifacts expire | Figures are kept 30 days, diagnostics 90 days, series 30 days, conversions 7 days, then may be deleted automatically. A retention value of `null` disables deletion for that class. |
 | Not in this package | Calibration, model runs, flood event extraction, forecast correction, an expert agent preset and a dedicated UI are not included; the plan schedules them as later stages or as separate packages. |
 
 ## Requirements

@@ -247,7 +247,7 @@ basins: string[]        # 可选，事后按水库 id 过滤
 
 ## 4. 与现有 5 工具的联动
 
-五个工具（inspect / diagnose / plot / convert / workspace 里的数据面）的 `DataSpec` 支持**三选一**：
+四个消费工具（inspect / diagnose / plot / convert）的 `DataSpec` 支持**三选一**：
 `{path}` / `{inline}` / `{dataset}`。三个都给或都不给都是 `INVALID_INPUT`。
 
 ```jsonc
