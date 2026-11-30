@@ -214,7 +214,8 @@ export async function inspectSettings({ config, io, home, env }) {
   if (!synced) {
     hints.push(
       `${SETTINGS_FILENAME} 的 storage.local.root 指向 ${root}，与插件数据目录 ${config.datasetsDir} 不同；` +
-        '插件以你的配置为准（不会覆盖该文件），如需统一请手动修改。',
+        `插件自己不用这个文件（也不覆盖它），它只影响上游包 CLI 与用户脚本直连时读到哪个目录。` +
+        `若想让上游 CLI 看到插件管理的数据集，把 root 改成 ${config.datasetsDir}。`,
     )
   }
   return { path: filePath, exists: true, synced, root, source: 'user', hints }

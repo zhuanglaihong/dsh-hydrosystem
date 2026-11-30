@@ -273,6 +273,8 @@ from hydrodatasource.reader import data_source
 | TC-10-13 | `artifactRoot({})` | — | 抛 `INTERNAL`（既有行为不回归） |
 | TC-10-14 | fake io：datasetsDir 下有两个目录，registryDir 只有一个登记表 | `collectDataLayer` | `orphanDirs` 只含那个没登记的目录名 |
 | TC-10-15 | venv 未就绪（interpreter=''） | `collectDataLayer` | `imports` 三项皆 `null`；`ready:false`；不抛错 |
+| TC-10-16 | 用户已有 `~/hydro_setting.yml` 指向别处，三项 import 全通 | `collectDataLayer` | `settings.synced:false` 只出 hint；**`ready:true`**（桥不同步不否决数据层） |
+| TC-10-17 | 三项 import 有一项失败 | `collectDataLayer` | `ready:false`；hint 点名失败模块，且**不得**断言"已装"（导入失败推不出是否装过） |
 
 ### 6.2 真机阶段验收（不是零 IO 单测，写在 smoke 里）
 

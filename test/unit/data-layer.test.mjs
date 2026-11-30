@@ -256,9 +256,10 @@ describe('dataLayer 体检（R12 / R13）', () => {
       config: CONFIG,
       io,
       env: ENV,
-      locations: await ensureLocations({ config: CONFIG, io, nowIso: NOW_ISO }),
+      locations: (await ensureLocations({ config: CONFIG, io, nowIso: NOW_ISO })).locations,
       interpreter: '',
     })
+    assert.equal(layer.locations.valid, true, 'fixture 前提：路径表必须有效，否则后续断言无从谈起')
     assert.deepEqual(layer.orphanDirs, ['my-catchment'], '已登记的不算孤儿')
     assert.equal(layer.registeredDatasets, 1)
   })
@@ -270,9 +271,10 @@ describe('dataLayer 体检（R12 / R13）', () => {
       config: CONFIG,
       io,
       env: ENV,
-      locations: await ensureLocations({ config: CONFIG, io, nowIso: NOW_ISO }),
+      locations: (await ensureLocations({ config: CONFIG, io, nowIso: NOW_ISO })).locations,
       interpreter: '',
     })
+    assert.equal(layer.locations.valid, true, 'fixture 前提：路径表必须有效')
     assert.deepEqual(layer.imports, {
       hydrodataset: null,
       aqua_fetch: null,
@@ -288,11 +290,62 @@ describe('dataLayer 体检（R12 / R13）', () => {
       config: CONFIG,
       io,
       env: ENV,
-      locations: await ensureLocations({ config: CONFIG, io, nowIso: NOW_ISO }),
+      locations: (await ensureLocations({ config: CONFIG, io, nowIso: NOW_ISO })).locations,
       interpreter: '',
     })
     assert.equal(layer.datasetDirBytes, null, '目录不存在 ≠ 空目录（0）')
     assert.deepEqual(layer.orphanDirs, [])
+  })
+
+  test('TC-10-16 数据层 ready 只看路径表 + 三项 import，不要求生态桥同步', async () => {
+    // rev3 裁决：~/hydro_setting.yml 只服务上游 CLI 与用户脚本，插件自己不读它。
+    // 用户已有自己的 yml（指向别处）不该让数据层报不可用。
+    fresh()
+    const settingsFile = path.join(HOME, 'hydro_setting.yml')
+    const io = createFakeIo({
+      files: {
+        [settingsFile]: `storage:\n  local:\n    root: /somewhere/else\n`,
+      },
+      env: ENV,
+    })
+    const okRuns = {
+      onRun: async () => ({ code: 0, stdout: '', stderr: '' }),
+    }
+    const layer = await collectDataLayer({
+      config: CONFIG,
+      io: Object.assign(Object.create(io), { run: okRuns.onRun }),
+      env: ENV,
+      locations: (await ensureLocations({ config: CONFIG, io, nowIso: NOW_ISO })).locations,
+      interpreter: '/venv/bin/python',
+    })
+    assert.equal(layer.settings.exists, true)
+    assert.equal(layer.settings.synced, false, '用户自己的 yml 与插件目录不同 → 不同步（仅报告）')
+    assert.equal(layer.locations.valid, true)
+    assert.deepEqual(layer.imports, { hydrodataset: true, aqua_fetch: true, hydrodatasource_reader: true })
+    assert.equal(layer.ready, true, '生态桥未同步不得否决数据层可用性')
+  })
+
+  test('TC-10-17 三项 import 有一项失败 → ready:false，hint 点名且不臆造"已装"', async () => {
+    fresh()
+    const io = createFakeIo({ env: ENV })
+    const failing = Object.create(io)
+    failing.run = async (argv) => {
+      const script = Array.isArray(argv) ? String(argv[argv.length - 1]) : ''
+      if (script.includes('hydrodataset')) return { code: 1, stdout: '', stderr: "ModuleNotFoundError: No module named 'hydrodataset'" }
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    const layer = await collectDataLayer({
+      config: CONFIG,
+      io: failing,
+      env: ENV,
+      locations: (await ensureLocations({ config: CONFIG, io, nowIso: NOW_ISO })).locations,
+      interpreter: '/venv/bin/python',
+    })
+    assert.equal(layer.ready, false)
+    assert.equal(layer.imports.hydrodataset, false)
+    const hint = layer.hints.join(' ')
+    assert.ok(hint.includes('hydrodataset'), '必须点名失败项')
+    assert.ok(!hint.includes('已装但'), '不得断言"已装"——推不出来')
   })
 
   test('R13 locations 无效时 ready:false 且 hint 说明原因，仍返回完整结构', async () => {

@@ -166,15 +166,24 @@ export async function collectDataLayer({
 
   const importsKnown = Object.values(imports).every((value) => value !== null)
   const importsOk = importsKnown && Object.values(imports).every((value) => value === true)
-  if (importsKnown && !importsOk) {
+  if (!importsKnown) {
+    hints.push('尚未探测数据层依赖（环境未就绪或正在准备中），就绪后会自动检查。')
+  } else if (!importsOk) {
     const missing = Object.entries(imports)
       .filter(([, ok]) => ok !== true)
       .map(([name]) => name)
-    hints.push(`数据层依赖已装但导入失败：${missing.join(', ')}；请检查 requirements.lock.txt 的版本是否匹配。`)
+    hints.push(
+      `数据层依赖导入失败：${missing.join(', ')}。` +
+        '若环境是较早版本装的（只有 hydroutils），插件会在下次 ensure 时按锁文件重建；' +
+        '若已成为新环境仍失败，请检查 requirements.lock.txt 的版本是否匹配。',
+    )
   }
 
   return {
-    ready: locationsValid && settings.synced && importsOk,
+    // ready 只看「路径表可用 + 三个数据层依赖真的能 import」。
+    // 生态桥（~/hydro_setting.yml）只服务上游 CLI 与用户脚本，插件自己不读它，
+    // 因此它是否与我们同步**不影响**数据层可用性，只作为报告项。
+    ready: locationsValid && importsOk,
     locations: {
       exists: locations !== null && locations !== undefined,
       valid: locationsValid,
