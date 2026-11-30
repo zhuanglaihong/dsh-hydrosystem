@@ -41,6 +41,12 @@
 | `.read_data` | `(gage_ids, t_range, variables=None)` | 按站号**扫描全部数据集**取数，key 形如 `"{id}@{dataset_id}"` | `Dict[str, DataFrame]` | A（异常只打印不抛，需外层补校验） |
 
 > 注意：`datasets=None` 时它用 `Path.cwd()` 找注册表，**受当前工作目录影响**——工具里必须显式传 `datasets` 列表。
+>
+> ⚠️ **0.3.0 已知缺陷（实测源码核对）**：`read_data` 里 `ts_data = ds.read_ts_xrdataset(...)` 拿到的是
+> `dict[time_unit, xr.Dataset]`，但紧接着写 `ts_data.sel(basin=sid).to_dataframe()`——dict 没有 `.sel`，
+> 必抛 `AttributeError`；该异常又被 `except Exception as e: print(...)` 吞掉，所以 **`read_data` 恒返回 `{}`**，
+> 且只打印不抛错（"静默空结果"）。另外维度名硬编码为 `basin`，station 类数据集（维度 `station`）同样失败。
+> **插件不依赖它**：`hydro_series read_multi` 自实现（逐个数据集 `read_ts_xrdataset` + `xr.concat`）。
 
 ### 1.3 Reader 通用方法（A 级为主）
 

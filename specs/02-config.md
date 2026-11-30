@@ -24,7 +24,11 @@ export const HASH_STRATEGIES = ['mtime-size', 'sha256']  // 枚举顺序无关�
 export const DEFAULT_HASH_STRATEGY = 'sha256'             // 内容哈希（D2 裁决）
 export const DEFAULT_MAX_INSPECT_COLUMNS = 500
 export function resolveDshHome(env = process.env): string
-export function defaultRoots(env = process.env, owner = 'hydrosystem'): {dataRoot, stateRoot, cacheRoot}
+export function defaultRoots(env = process.env, owner = 'hydrosystem'):
+  // 插件空间（可重建）
+  {dataRoot, stateRoot, cacheRoot,
+  // 静态仓库（持久用户资产，不随卸载消失）
+   hydrosystemRoot, datasetsDir, registryDir, calibrateDir, artifactsDir}
 export function normalizeConfig(raw, env = process.env): ResolvedConfig
 
 // src/config.js —— 只做 schema 声明与再导出
@@ -36,9 +40,15 @@ export * from './config.normalize.js'
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| dataRoot | string | `$DSH_HOME/data/hydrosystem` | venv + artifacts |
-| stateRoot | string | `$DSH_HOME/state/hydrosystem` | runtime.json / logs / locks |
+| dataRoot | string | `$DSH_HOME/data/hydrosystem` | **仅 venv**（插件空间：装错可重建）。产物已迁至 `artifactsDir` |
+| stateRoot | string | `$DSH_HOME/state/hydrosystem` | runtime.json / locations.json / 锁 / 日志 / 下载进度 |
 | cacheRoot | string | `$DSH_HOME/cache/hydrosystem` | 临时请求与中间文件 |
+| hydrosystemRoot | string | `$DSH_HOME/hydrosystem` | **静态仓库根**：数据集/产物/率定结果/登记表。**不随插件卸载消失** |
+| datasetsDir | string | `<hydrosystemRoot>/dataset` | 数据集根；同时是 `hydro_setting.yml` 的 `storage.local.root` |
+| registryDir | string | `<hydrosystemRoot>/registry` | 数据集登记表 `datasets/<id>.json` |
+| calibrateDir | string | `<hydrosystemRoot>/calibrate` | 率定结果 `<basin>/<model>/<run-id>/`（P11） |
+| artifactsDir | string | `<hydrosystemRoot>/artifacts` | 产物库根。未配置时 `artifactRoot()` 回退 `<dataRoot>/artifacts`（向后兼容） |
+| maxSeriesCells | number | `100000000` | `hydro_series` 规模守卫：`流域数 × 时间步数 × 变量数` 上限 |
 | pythonPath | string\|null | null | 非空则跳过自管环境 |
 | allowBundledPythonOnDarwin | boolean | false | darwin 上是否允许用 DSH 自带（hardened）解释器作 venv 基底；默认禁用，因为其无法加载 pip wheel |
 | autoProvision | boolean | true | 插件激活即后台准备环境，无需对话指令 |
@@ -51,7 +61,7 @@ export * from './config.normalize.js'
 | hashStrategy | `'sha256'\|'mtime-size'` | `'sha256'` | 输入指纹策略。**默认内容哈希**：数据工具正确性优先于毫秒级开销；`'mtime-size'` 仅作为超大文件的显式选项（跳过读文件，但可能把"内容改了、大小与 mtime 没变"误判为同一输入） |
 | mirrorPlots | boolean | true | 图类镜像到工作区 |
 | mirrorDir | string\|null | null → `<ws>/.dsh-hydrosystem` | 镜像根 |
-| retention.plot/diagnose/convert | number | 30/90/7 | 天；0 = 永不删 |
+| retention.plot/diagnose/convert/series | number | 30/90/7/30 | 天；0 = 永不删 |
 | enabledPackages | string[] | `['hydroutils']` | 启用水文包 |
 | enabledTools | string[] | `[]` | 空 = 全部 |
 
@@ -61,6 +71,7 @@ export * from './config.normalize.js'
 |---|---|
 | R1 | `raw` 为 null/undefined 时按 `{}` 处理，不抛错 |
 | R2 | 路径字段：patch 给出非空值 → 采用；空串/空白/非字符串 → 回退到 `defaultRoots(env)` |
+| R2a | `hydrosystemRoot` 与 4 个派生目录（`datasetsDir`/`registryDir`/`calibrateDir`/`artifactsDir`）独立归一：各自可显式覆盖；未覆盖时**按归一后的 `hydrosystemRoot` 现算**（不是按默认的 `$DSH_HOME/hydrosystem`），否则用户设了 `hydrosystemRoot:'/data/hydro'` 而子目录还指向 `~/.dsh/hydrosystem/...` |
 | R3 | `$DSH_HOME`：去空白后非空则用，否则 `join(homedir(), '.dsh')`；**空白串按未设置处理**（避免解析成 cwd） |
 | R4 | `pythonPath` / `pipIndexUrl` / `mirrorDir`：空串→null |
 | R5 | `hashStrategy` 非法值 → **抛错**（配置错误应尽早暴露，不做静默回退）。缺省取默认值 `'sha256'`（内容哈希） |
@@ -106,10 +117,16 @@ export * from './config.normalize.js'
 | TC-02-18 | raw `{}` | `normalizeConfig` | `hashStrategy==='sha256'`（**默认内容哈希**）、`maxInspectColumns===500` |
 | TC-02-19 | raw `{hashStrategy:'mtime-size'}` | 同上 | 原样保留（显式选项仍然可用） |
 | TC-02-20 | raw `{maxInspectColumns:0}` / `{-1}` / `{'abc'}` | 同上 | 一律回退 500（正整数约束） |
+| TC-02-21 | `defaultRoots(env)` | — | 除 data/state/cache 外还返回 `hydrosystemRoot=~/.dsh/hydrosystem` 与 `datasetsDir/registryDir/calibrateDir/artifactsDir` 四个子目录 |
+| TC-02-22 | raw `{}` | `normalizeConfig` | `artifactsDir` 以 `hydrosystemRoot` 为前缀，**不含** `data` 段（产物已从插件空间迁出） |
+| TC-02-23 | raw `{hydrosystemRoot:'/data/hydro'}` | 同上 | 4 个派生目录全部前缀为 `/data/hydro`（R2a：按归一后的根现算） |
+| TC-02-24 | raw `{hydrosystemRoot:'/data/hydro', datasetsDir:'/mnt/big/ds'}` | 同上 | `datasetsDir='/mnt/big/ds'`；其余 3 个仍为 `/data/hydro/*`（可单点覆盖） |
+| TC-02-25 | raw `{maxSeriesCells:0}` / `{-1}` | 同上 | 回退 1e8（非负约束） |
+| TC-02-26 | raw `{retentionSeriesDays:0}` | 同上 | `retention.series===0`（永不删，不回退 30） |
 
 TC-02-14/15 属回归保护，可留在静态测试文件里。
 
 ## 7. 未决问题
 
 - **Q1（已决定）**：`config.js` 直接 import `@deepseek-ai/schemastery`，导致零依赖环境下无法 import，无法 TDD。处理：拆出 `config.normalize.js` 纯逻辑，`config.js` 只保留 schema。P2 第一批改动即执行。
-- Q2：是否允许用户配置 `artifactsRoot` 独立于 `dataRoot`？当前不支持，若未来需要再加字段（不影响已有布局）。
+- Q2（已决定，rev2）：**支持**独立配置 `artifactsDir`（来自 10-env-data 的双空间裁决）。默认 `<hydrosystemRoot>/artifacts`；未配置时 `artifactRoot()` 回退 `<dataRoot>/artifacts` 以兼容旧布局与旧测试。旧产物不自动迁移，只给 hint。

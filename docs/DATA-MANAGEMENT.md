@@ -54,23 +54,26 @@ $DSH_HOME/hydrosystem/
 │   └── <selfmade-station-1>/           ← 自制：站点（reader="station"）
 │
 ├── artifacts/                          ← 图表与指标产物
-└── calibrate/                          ← 率定结果（P11）
+├── calibrate/                          ← 率定结果（P11）
+└── registry/datasets/<id>.json         ← 每数据集一份登记表（用户意图，卸载不能丢）
 
-# 插件空间 —— 登记表 + 运行时（可重建）
-$DSH_HOME/state/hydrosystem/datasets/<id>.json    ← 每数据集一份登记表
+# 插件空间 —— 运行时状态（可重建）
 $DSH_HOME/state/hydrosystem/locations.json        ← 所有路径的唯一权威表
+$DSH_HOME/state/hydrosystem/runtime.json          ← venv 解释器与状态
+$DSH_HOME/data/hydrosystem/venv/                  ← 自管环境（装错可重建）
 
 # 缓存（上游 nc 缓存，可重建）
 ~/.cache/hydrodataset/
 ```
 
-**三个根，三种性质**：
+**四个根，三种性质**：
 
 | 根 | 位置 | 性质 | 会不会丢 |
 |---|---|---|---|
 | `datasetsDir` | `$DSH_HOME/hydrosystem/dataset` | 用户数据（共享、可超大） | **不随插件卸载消失** |
-| `stateRoot`/datasets/ | `$DSH_HOME/state/hydrosystem` | 登记表（可重建） | 可重建 |
+| `registryDir` | `$DSH_HOME/hydrosystem/registry` | 数据集登记表（用户意图） | **不随插件卸载消失**；丢了无法从目录名推回 reader/timeUnit |
 | `artifactsDir` | `$DSH_HOME/hydrosystem/artifacts` | 图表/指标产物（可 prune） | 可重算 |
+| `stateRoot` / `dataRoot` | `$DSH_HOME/{state,data}/hydrosystem` | locations/runtime/venv | 可重建 |
 
 ---
 
@@ -104,7 +107,7 @@ $DSH_HOME/state/hydrosystem/locations.json        ← 所有路径的唯一权�
 
 ```
 插件工具 hydro_series / hydro_catalog
-   │ 输入 dataset_id + basin + variable + t_range
+   │ 输入 dataset_id + basinId + variable + timeRange
    ▼
 Python 侧（一次启动构造好 ctx）
    1. 读登记表目录 → 生成 extra_registry_dicts
@@ -162,7 +165,7 @@ Python 侧（一次启动构造好 ctx）
 |---|---|---|
 | **hydro_dataset** | 管理登记（register/list/status/remove + download + create-template） | 登记本地目录 / 下载公开数据 / 生成骨架 / 列出已登记 / 查看状态 / 移除登记 |
 | **hydro_catalog** | 查元数据（"有哪些流域、属性是什么"） | read_object_ids / read_attr_xrdataset / read_area / read_mean_prcp / station / tg / crd |
-| **hydro_series** | 取时序（"某流域某时段流量/降水"） | read_ts_xrdataset / read_timeseries / MultiDatasetReader / forecast / station / grdc / rsvrinflow |
+| **hydro_series** | 取时序（"某流域某时段流量/降水"） | read_ts_xrdataset / read_station_ts / read_grdc / read_forecast / rsvrinflow；`read_multi` 自实现（不用上游 `MultiDatasetReader.read_data`，见 `docs/UPSTREAM-API.md` §1.2 的已知缺陷） |
 
 > `hydro_qc`（清洗）和 `hydro_events`（事件切分）延后，用户裁定"数据清洗之后再说，事件切分后续再加入"。
 

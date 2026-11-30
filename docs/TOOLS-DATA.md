@@ -1,8 +1,9 @@
 # 数据工具接口详表（hydro_dataset / hydro_catalog / hydro_series）
 
 > 本文是三个数据工具的完整参数表。工具描述（给 agent 看的那段话）会从这里精简。
-> 所有数据工具的输出都落产物库（`$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/`），
-> 可被 `hydro_inspect`/`diagnose`/`plot`/`convert` 直接食用。
+> **`hydro_catalog` 只读、不落产物**（返回元数据本身）；**`hydro_series` 落产物库**
+> （`$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/series/`），产物可被
+> `hydro_inspect`/`diagnose`/`plot`/`convert` 直接食用。
 >
 > 上游接口对应：`docs/UPSTREAM-API.md`。
 
@@ -12,7 +13,7 @@
 
 **一句话**：登记、查看、移除数据集的注册信息。数据本身不动。
 
-### 1.1 register（登记一个数据集）
+### 1.1 register_local（登记一个数据集）
 
 三种子模式，由 `action` 参数决定：
 
@@ -162,13 +163,16 @@ dataset: string         # 必填
 
 ```yaml
 dataset: string         # 必填
-gage_ids: string[]      # 必填，要读取的流域/站点 ID
-t_range: string[]       # 必填，[起始日, 结束日]，YYYY-MM-DD
-variables: string[]     # 可选，默认全部可用变量
+gage_ids: string[]      # 必填非空（没有"空=全部"，要全部先调 hydro_catalog object_ids）
+timeRange: string[]       # 必填，[起始日, 结束日]，YYYY-MM-DD
+variables: string[]     # 必填非空（上游 var_lst=None 会返回 None，静默变空结果）
+timeUnit: string        # 数据集有多个时间步长时必填（1h/3h/1D/8D/1M）
 ```
 
 - 适用于绝大多数数据集（CAMELS/Caravan/自制/长序列/GRDC/gages 等）。
-- 内部调 `reader.read_ts_xrdataset()` 或 `reader.read_timeseries()`（视 reader 类型自动选）。
+- 内部调 `reader.read_ts_xrdataset()`；`floodevent` 类走 `read_ts_xrdataset_augmented()`。
+- **不用 `read_timeseries()`**：它返回 `dict[unit, ndarray]` 且带隐式清洗，语义与产物 meta 不一致。
+- 规模守卫：`流域数 × 时间步数 × 变量数 > 1e8` 直接拒绝（CAMELS 全量会 OOM）。
 - 产物可直喂 `hydro_diagnose`、`hydro_plot`、`hydro_convert`。
 
 ### 3.2 read_multi（跨多数据集批量取）
@@ -176,11 +180,12 @@ variables: string[]     # 可选，默认全部可用变量
 ```yaml
 datasets: string[]      # 必填，多个数据集 id
 gage_ids: string[]      # 必填
-t_range: string[]       # 必填
+timeRange: string[]       # 必填
 variables: string[]     # 可选
 ```
 
-- 内部调 `MultiDatasetReader.read_data()`。
+- **自实现**：逐个已登记数据集调 `read_ts_xrdataset`，再按 `basin` 维 concat，basin 标签写成 `{id}@{dataset}` 避免撞名。
+- **不调上游 `MultiDatasetReader.read_data`**：0.3.0 里该方法把 `read_ts_xrdataset` 返回的 `dict[unit, Dataset]` 当 Dataset 用（`.sel` 必抛 AttributeError），异常又被 `except: print` 吞掉，**恒返回 `{}`**。详见 `docs/UPSTREAM-API.md` §1.2。
 - 适合"同一个流域在 CAMELS 和 Caravan 里都有，我想一起看"的场景。
 
 ### 3.3 read_forecast（预报数据——仅 forecast 类数据集）
@@ -188,7 +193,7 @@ variables: string[]     # 可选
 ```yaml
 dataset: string         # 必填
 gage_ids: string[]      # 必填
-t_range: string[]       # 必填（预报发布时间的范围）
+timeRange: string[]       # 必填（预报发布时间的范围）
 ```
 
 ### 3.4 read_station_ts（站点时序——仅 station 类数据集）
@@ -196,7 +201,7 @@ t_range: string[]       # 必填（预报发布时间的范围）
 ```yaml
 dataset: string         # 必填
 station_ids: string[]   # 必填，站点 ID（不是流域 ID）
-t_range: string[]       # 必填
+timeRange: string[]       # 必填
 variables: string[]     # 可选
 ```
 
@@ -205,7 +210,7 @@ variables: string[]     # 可选
 ```yaml
 dataset: string         # 必填
 gage_ids: string[]      # 必填
-t_range: string[]       # 必填
+timeRange: string[]       # 必填
 ```
 
 ### 3.6 read_rsvr_inflow（水库入流——仅 rsvrinflow 类数据集）
@@ -213,7 +218,7 @@ t_range: string[]       # 必填
 ```yaml
 dataset: string         # 必填
 rsvr_ids: string[]      # 必填，水库 ID
-t_range: string[]       # 必填
+timeRange: string[]       # 必填
 ```
 
 ---
@@ -227,8 +232,8 @@ t_range: string[]       # 必填
 { "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }
 
 // 新：数据集引用——从已登记数据集直接取，不用先导出 CSV
-{ "dataset": "camels_us", "basin": "01013500", "variable": "streamflow",
-  "t_range": ["2000-01-01", "2010-12-31"] }
+{ "dataset": "camels_us", "basinId": "01013500", "variable": "streamflow",
+  "tRange": ["2000-01-01", "2010-12-31"] }
 ```
 
 这样 agent 的一条典型工作流变成：
@@ -253,17 +258,17 @@ hydro_dataset register → hydro_catalog object_ids → hydro_series read_ts
 | | status | id | — | 全部 |
 | | remove | id | — | 全部 |
 | **hydro_catalog** | object_ids | dataset | limit | 全部 |
-| | attributes | dataset | gage_ids, variables | 全部 |
-| | area | dataset | gage_ids | 全部 |
-| | mean_prcp | dataset | gage_ids, unit | 全部 |
+| | attributes | dataset, variables | gage_ids | 有属性表 |
+| | area | dataset | gage_ids | 属性表含 area |
+| | mean_prcp | dataset | gage_ids, unit | 属性表含 pre_mm_syr |
 | | station_info | dataset | — | station |
 | | tg_info | dataset | — | tghydro |
 | | crd_info | dataset | — | crd |
-| **hydro_series** | read_ts | dataset, gage_ids, t_range | variables | 大部分 |
-| | read_multi | datasets, gage_ids, t_range | variables | 跨数据集 |
-| | read_forecast | dataset, gage_ids, t_range | — | forecast |
-| | read_station_ts | dataset, station_ids, t_range | variables | station |
-| | read_grdc | dataset, gage_ids, t_range | — | grdc |
-| | read_rsvr_inflow | dataset, rsvr_ids, t_range | — | rsvrinflow |
+| **hydro_series** | read_ts | dataset, gage_ids, timeRange, variables | timeUnit | 大部分 |
+| | read_multi | datasets, gage_ids, timeRange, variables | timeUnit | 跨数据集 |
+| | read_forecast | dataset, gage_ids, timeRange, variables | timeUnit | forecast |
+| | read_station_ts | dataset, station_ids, timeRange, variables | timeUnit | station |
+| | read_grdc | dataset, station_ids, timeRange, variables | — | grdc |
+| | read_rsvr_inflow | dataset | basins | rsvrinflow |
 
 > 大多数 action 只在特定 reader 类型下可用。用错时工具返回 `INVALID_INPUT` + "此数据集不支持该操作，可用操作：xxx"。

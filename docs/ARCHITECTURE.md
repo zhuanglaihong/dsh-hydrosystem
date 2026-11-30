@@ -259,8 +259,8 @@ hydro_dataset register --id camels_us --path /Volumes/Data/CAMELS_US
 
 详见 `docs/DATA-MANAGEMENT.md`，要点：
 
-- **DataSpec 三形态**：`{path}` / `{inline}` / `{dataset, basin, variable}` —— 第三种让 `hydro_inspect/diagnose/plot/convert` 直接吃数据集。
-- **登记表**：`$DSH_HOME/state/hydrosystem/datasets/<id>.json`（kind/reader/path/variables(原始单位)/basins/timeRange/license/ready）。
+- **DataSpec 三形态**：`{path}` / `{inline}` / `{dataset, basinId, variable, tRange?}` —— 第三种让 `hydro_inspect/diagnose/plot/convert` 直接吃数据集。
+- **登记表**：`$DSH_HOME/hydrosystem/registry/datasets/<id>.json`（**静态仓库**——记录的是用户意图，卸载插件不能丢；kind/reader/path/timeUnits/variables(原始单位)/basinCount/timeRange/license/ready）。
 - **统一 resolver 接入**：自制数据集经 `extra_registry_dicts` 注入，`open_dataset(id)` 对公开与自制零分支。
 - **单位**：读时记录原始单位到产物 meta，不换算。
 

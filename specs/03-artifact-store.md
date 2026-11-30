@@ -69,7 +69,7 @@
 <dataRoot>/artifacts/
 └── <dataset>/                        数据集段（1 或 2 级）
     ├── <basin>/                      流域段；跨流域聚合固定为 _multi
-    │   └── <class>/                  产物类（plot / diagnose / convert）
+    │   └── <class>/                  产物类（plot / diagnose / convert / series）
     │       └── <kind>-<key8>/       统一槽位：一个产物 = 一个目录
     │           ├── figure.png       载荷（名字由生产者决定）
     │           └── meta.json        固定记录
@@ -104,7 +104,7 @@
 
 ```
 contentKey = "sha256:" + sha256([
-  toolName,                       // 由 class 推导：plot→hydro_plot、diagnose→hydro_diagnose、convert→hydro_convert
+  toolName,                       // 由 class 推导：plot→hydro_plot、diagnose→hydro_diagnose、convert→hydro_convert、series→hydro_series
   toolVersion,                    // = 插件版本（工具行为随插件发布变化）
   kind,                           // 产物种类
   canonicalJson(normalizedParams),
@@ -222,6 +222,17 @@ const artifacts = createArtifactStore({ config, io, pluginVersion?, envFingerpri
   `meta.json`（磁盘记录必须与位置无关），只用于"提交后立刻拼载荷 path"：
   `force:true` / `reuse:false` 时没有 `find` 返回的 location，调用方（如 convert）
   必须靠 `meta.dir + files[0].name` 得到 `path`（边界条款 B5）。
+
+### 2.8 产物类注册表（唯一来源 `src/artifacts/classes.js` 的 `ARTIFACT_CLASSES`）
+
+| class | mirror | ttlDays | keepPerKey | 配置覆盖 | 用途 |
+|---|---|---|---|---|---|
+| `plot` | true | 30 | 2 | `retentionPlotDays` | 图（唯一镜像类） |
+| `diagnose` | false | 90 | 5 | `retentionDiagnoseDays` | 指标 |
+| `convert` | false | 7 | 2 | `retentionConvertDays` | 量纲换算中间产物 |
+| **`series`** | false | 30 | 5 | `retentionSeriesDays` | **时序数据（`data.nc`）；不镜像（体积大，且用户真实数据在数据集目录，产物只是切片）** |
+
+规则（rev2 强调）：`classPolicy()` 对**未注册的类抛错**，所以新增 `series` 必须同步改 `classes.js`，否则 `hydro_series` 第一次落盘就会 `INTERNAL`。这是审阅抓到的 P0。载荷类型：`series` 落 `data.nc` + `meta.json`，**不参与** §3.4 的「只复制图片类载荷」——因为 `mirror:false` 直接跳过镜像。
 
 ## 3. 行为规则
 
@@ -364,8 +375,8 @@ staging/<payload files>            ← 由工具层 + Python 写好
 
 ## 5. 配置项
 
-`dataRoot` · `stateRoot` · `cacheRoot` · `hashStrategy`（`mtime-size`|`sha256`） ·
-`mirrorPlots` · `mirrorDir` · `retention.{plot,diagnose,convert}`（`0` = 永不删）。
+`artifactsDir`（默认 `<hydrosystemRoot>/artifacts`，回退 `<dataRoot>/artifacts`） · `dataRoot` · `stateRoot` · `cacheRoot` · `hashStrategy`（`mtime-size`|`sha256`） ·
+`mirrorPlots` · `mirrorDir` · `retention.{plot,diagnose,convert,series}`（`0` = 永不删）。
 
 ## 6. 验收用例
 
@@ -419,11 +430,19 @@ staging/<payload files>            ← 由工具层 + Python 写好
 > TC-03-13…18 中一并覆盖；`plot` 的工具级串联（staging → Python → commit → mirror）在
 > [08-tool-plot](08-tool-plot.md) 的 TC-08-16…18 覆盖。
 
+### F. 产物类注册表（`test/unit/artifacts.classes.test.mjs`）
+
+| ID | 前置 | 动作 | 期望 |
+|---|---|---|---|
+| TC-03-21 | — | `classPolicy('series')` | 返回 `{mirror:false, ttlDays:30, keepPerKey:5}`（rev2 新增：不注册会让 hydro_series 首次落盘就 INTERNAL） |
+| TC-03-22 | — | `classPolicy('no-such-class')` | 抛错，message 含已注册类列表（含 `series`） |
+| TC-03-23 | `retention.series=0` | `pruneArtifacts` 对 series 产物 | 永不删除（`0` 语义与其它类一致） |
+
 ## 7. 未决问题
 
 - **Q1**：`_adhoc/<hash8>` 两级 dataset 目前**只在布局层支持**（`parseArtifactId`/`resolveArtifactDir`），
   工具路径统一产出 `auto-<parent>-<hash8>` 单级形态。是否要切回两级，待数据集注册表
-  （[10-datasets-registry](10-datasets-registry.md)）定稿时再定。
+  （[11-tool-dataset](11-tool-dataset.md)）定稿时再定。
 - **Q2**：`sha256` 策略在缺少 `io.fs.readFileBytes` 时对 `.npz` 退化为 UTF-8 文本指纹
   （内容哈希仍稳定，但理论上存在碰撞）。默认策略 `sha256` 在正常 CSV/JSON 上不受影响。修法：给
   `src/bridge/node-io.js` 加 `readFileBytes`（属接线层写作用域）。
