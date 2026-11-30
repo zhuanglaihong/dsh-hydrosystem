@@ -407,7 +407,9 @@ const CLASSES = {
 
 产物按 `dataset` 组织，因此 `dataset` 必须是一等公民而非临时字符串。
 
-**位置**：`$DSH_HOME/data/hydrosystem/datasets/<dataset_id>/dataset.json`
+**位置**：`$DSH_HOME/state/hydrosystem/datasets/<dataset_id>.json`（state 分类，登记表可重建）
+
+> 注意：这里是**登记表**（元数据，可重建），不是数据集本身。数据集在 `$DSH_HOME/data/hydrosystem/dataset/`（用户资产，登记不复制）。勿混。
 
 ```json
 {
@@ -1202,7 +1204,7 @@ pandas 2.3.3 · numpy 2.5.5 · xarray 2026.9.0 · hydroutils 0.2.0
 
 ### 16.5 数据组织（详见 `docs/DATA-MANAGEMENT.md`）
 
-核心：**一个数据根 + 登记表 + 统一 resolver**，公开与自制混放在同一根下、不复制、不按物理分区区分，靠 `kind` 字段区分语义。三个根三种性质：`datasetsRoot`（用户数据，可共享可超大）、`stateRoot/datasets/`（登记表，可重建）、`dataRoot/artifacts`（产物，可 prune）。访问统一走 `open_dataset(id)`，自制数据集经 `extra_registry_dicts` 注入注册表。
+核心：**一个数据根 + 登记表 + 统一 resolver**，公开与自制混放在同一根下、不复制、不按物理分区区分，靠 `kind` 字段区分语义。三个根三种性质：`datasetsDir`（用户数据，可共享可超大）、`stateRoot/datasets/`（登记表，可重建）、`dataRoot/artifacts`（产物，可 prune）。访问统一走 `open_dataset(id)`，自制数据集经 `extra_registry_dicts` 注入注册表。
 
 ```
 ① 上游数据（不复制）：CAMELS_US/ · CARAVAN/Caravan/Caravan/ · 自建 <uri>/{attributes,timeseries/<unit>,shapes}
@@ -1243,7 +1245,7 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 
 1. **全量装**：✅ ≈118 MB，环境总量约 373 MB
 2. **pandas 钉版**：✅ `pandas==2.3.3`（aqua_fetch 唯一交集）
-3. **数据根**：✅ `$DSH_HOME/data/hydrodatasets`（带 hydro 标记，独立于插件软件/产物）
+3. **数据根**：✅ `$DSH_HOME/data/hydrosystem/dataset`（带 hydro 标记，独立于插件软件/产物）
 4. **缓存**：✅ `$DSH_HOME/cache/hydrodataset`，经 `~/hydro_setting.yml` 的 `storage.cache` 指向（不写死、不 symlink）
 5. **settings**：✅ 接管 `~/hydro_setting.yml`（不存在则生成、存在则尊重），插件侧另存 `stateRoot/locations.json` 视图
 6. **工具数量**：✅ 数据侧 **5 个**（dataset / catalog / series / qc / events），总数 10；「工具=agent 可变操作面」与「规则=写死约束」见 §18.5
@@ -1386,7 +1388,7 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 数据与模型**独立**于插件软件，带 hydro 标记；配置表在用户 home，天然不随 DSH 卸载消失。
 
 ```
-$DSH_HOME/data/{hydrosystem(软件+产物) , hydrodatasets(数据) , hydromodels(权重)}
+$DSH_HOME/data/{hydrosystem(软件+产物) , datasetsDir(数据) , calibrateDir(权重)}
 $DSH_HOME/state/hydrosystem/（runtime.json · locations.json · datasets/登记表 · 日志 · 锁）
 $DSH_HOME/cache/hydrodataset/（上游 nc 缓存，可重建）
 ~/hydro_setting.yml（生态统一配置表：local.root/cache/s3）
@@ -1403,7 +1405,7 @@ $DSH_HOME/cache/hydrodataset/（上游 nc 缓存，可重建）
 
 ### 18.5 分阶段 P8–P12（SDD/TDD 门禁贯穿）
 
-P8-1 环境与锁（datasetsRoot + locations + 接管 hydro_setting.yml + doctor + 全量装 + pandas 2.3.3 回归）
+P8-1 环境与锁（datasetsDir + locations + 接管 hydro_setting.yml + doctor + 全量装 + pandas 2.3.3 回归）
 → P8-2 数据集管理 → P8-3 读取 → P8-4 公开数据集 → P8-5 清洗 → P8-6 事件
 → P9 下载（联网，需授权）→ P10 发布打磨 → P11 hydromodel → P12 torchhydro。
 
