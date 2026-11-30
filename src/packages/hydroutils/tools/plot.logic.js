@@ -28,6 +28,8 @@ import {
   DEFAULT_MAX_INPUT_BYTES,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
+import { prepareDataSpec, prepareDataSpecList } from '../../../data/series-resolver.js'
+import { isSpecPathAllowed } from './dataspec-roots.js'
 import { artifactRoot } from '../../../artifacts/layout.js'
 // 单位表以 convert 为**单一事实来源**（specs/08 §2.4 / 边界条款 B9）：
 // plot 不再维护自己的别名表，避免"convert 认得 mm/h、plot 不认得"这类漂移。
@@ -200,6 +202,11 @@ export async function handlePlot(args, deps) {
   const allowOutside = normalizeAllow(config.allowDataOutsideWorkspace)
   const maxInputBytes = normalizeMaxInputBytes(config.maxInputBytes)
 
+  // 0. DataSpec 第三形态（specs/12 §2.4）：先把数据集物化成 CSV，再走原有校验。
+  const preparedRainfall = await prepareDataSpec(input.rainfall, d)
+  const preparedFlows = await prepareDataSpecList(input.flows, d)
+  const preparedSeries = await prepareDataSpecList(input.series, d)
+
   // 1. 参数形状
   const kind = assertKind(input.kind)
   const layout = assertLayout(input.layout)
@@ -230,10 +237,10 @@ export async function handlePlot(args, deps) {
     if (input.flows === undefined || input.flows === null) {
       throw invalidField('flows', 'kind=rainfall_runoff 需要 flows（一条或多条径流序列 DataSpec）。')
     }
-    rainfallSpec = assertDataSpec(input.rainfall, 'rainfall', maxInlineSamples)
-    flowItems = normalizeSeriesList(input.flows, 'flows', maxInlineSamples)
+    rainfallSpec = assertDataSpec(preparedRainfall, 'rainfall', maxInlineSamples)
+    flowItems = normalizeSeriesList(preparedFlows, 'flows', maxInlineSamples)
   } else {
-    items = normalizeSeriesList(input.series, 'series', maxInlineSamples)
+    items = normalizeSeriesList(preparedSeries, 'series', maxInlineSamples)
     if (kind === 'scatter' && items.length < 2) {
       throw new HydroToolError(
         ERROR_CODES.INVALID_INPUT,
@@ -285,9 +292,9 @@ export async function handlePlot(args, deps) {
     )
   }
   if (workspaceRoot !== null) {
-    items = items.map((item, index) => ({ ...item, spec: resolveSpecPath(item.spec, `series[${index}]`, workspaceRoot, allowOutside) }))
-    flowItems = flowItems.map((item, index) => ({ ...item, spec: resolveSpecPath(item.spec, `flows[${index}]`, workspaceRoot, allowOutside) }))
-    if (rainfallSpec !== undefined) rainfallSpec = resolveSpecPath(rainfallSpec, 'rainfall', workspaceRoot, allowOutside)
+    items = items.map((item, index) => ({ ...item, spec: resolveSpecPath(item.spec, `series[${index}]`, workspaceRoot, allowOutside, config) }))
+    flowItems = flowItems.map((item, index) => ({ ...item, spec: resolveSpecPath(item.spec, `flows[${index}]`, workspaceRoot, allowOutside, config) }))
+    if (rainfallSpec !== undefined) rainfallSpec = resolveSpecPath(rainfallSpec, 'rainfall', workspaceRoot, allowOutside, config)
   }
 
   // 4. 单位一致性 + 布局预判
@@ -834,10 +841,10 @@ function assertInline(raw, side, maxInlineSamples) {
  * @returns {Record<string, any>}
  * @throws {HydroToolError} `INVALID_INPUT`（越界）。
  */
-function resolveSpecPath(spec, side, workspaceRoot, allowOutside) {
+function resolveSpecPath(spec, side, workspaceRoot, allowOutside, config) {
   if (typeof spec.path !== 'string') return spec
   const absolute = isAbsolute(spec.path) ? resolvePath(spec.path) : resolvePath(workspaceRoot, spec.path)
-  if (!allowOutside && !isWithin(workspaceRoot, absolute)) {
+  if (!isSpecPathAllowed(absolute, { workspaceRoot, allowOutside, config })) {
     throw new HydroToolError(
       ERROR_CODES.INVALID_INPUT,
       `${side}.path 越界：${spec.path} 解析为 ${absolute}，不在会话工作区 ${workspaceRoot} 内。`,

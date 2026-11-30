@@ -29,6 +29,7 @@ import {
   SUPPORTED_METRICS,
   handleDiagnose,
 } from './diagnose.logic.js'
+import { datasetSpecParameters } from './dataspec-params.js'
 
 /**
  * 注入依赖：环境层、桥接层与路径（形状见 `diagnose.logic.js` 的 `DiagnoseDeps`）。
@@ -49,6 +50,7 @@ import {
  */
 function dataSpecParameters() {
   return {
+    ...datasetSpecParameters(),
     path: {
       type: 'string',
       description:

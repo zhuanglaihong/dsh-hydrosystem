@@ -26,6 +26,7 @@ import {
   SUPPORTED_UNITS,
   handleConvert,
 } from './convert.logic.js'
+import { datasetSpecParameters } from './dataspec-params.js'
 
 /**
  * 注入依赖：环境层、桥接层、产物层与路径（形状见 `convert.logic.js` 的 `ConvertDeps`）。
@@ -45,6 +46,7 @@ import {
  */
 function dataSpecParameters() {
   return {
+    ...datasetSpecParameters(),
     path: {
       type: 'string',
       description:

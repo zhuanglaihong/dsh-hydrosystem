@@ -79,7 +79,9 @@ function writeSelfMadeDataset(dir) {
     const flow = (12 + 6 * Math.sin((2 * Math.PI * i) / 120)).toFixed(3)
     return `${date},${flow}`
   })
-  const series = 'time,flow(mm/d)\n' + rows.join('\n') + '\n'
+  // 列名必须与 units_info 的键完全一致（单位为 mm/d 写在 json 里，不写进列名）：
+  // 上游会把不在 units_info 里的列静默丢掉，只带单位的列名会直接读成空数据集。
+  const series = 'time,flow\n' + rows.join('\n') + '\n'
   writeFileSync(join(dir, 'attributes', 'attributes.csv'), header + 'smoke-a,1200\nsmoke-b,900\n', 'utf8')
   writeFileSync(join(dir, 'timeseries', '1D', 'smoke-a.csv'), series, 'utf8')
   writeFileSync(join(dir, 'timeseries', '1D', 'smoke-b.csv'), series, 'utf8')

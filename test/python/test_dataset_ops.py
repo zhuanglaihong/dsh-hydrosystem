@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""`dataset_ops.py` 的单元测试（specs/12）。
+
+两条运行方式都要能跑：
+- 系统 python3（可能没有 numpy/pandas/xarray）——只跑参数校验与源码卫生；
+- 插件 venv（有完整依赖）——额外跑形状归一、CSV、stdout 卫生。
+依赖第三方库的用例统一用 ``skipUnless`` 守卫，这样 CI 在两个解释器上都有意义。
+"""
+
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PKG_PYTHON = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'src', 'packages', 'hydrodataset', 'python')
+OPS_PATH = os.path.join(PKG_PYTHON, 'dataset_ops.py')
+
+if PKG_PYTHON not in sys.path:
+    sys.path.insert(0, PKG_PYTHON)
+
+import dataset_ops  # noqa: E402
+
+
+def _has(*modules):
+    try:
+        for name in modules:
+            __import__(name)
+    except Exception:
+        return False
+    return True
+
+
+HAVE_DATA_LIBS = _has('numpy', 'pandas', 'xarray')
+
+
+def _write_request(directory, payload):
+    path = os.path.join(directory, 'request.json')
+    with open(path, 'w', encoding='utf-8') as handle:
+        json.dump(payload, handle)
+    return path
+
+
+class ModuleHygieneTest(unittest.TestCase):
+    """信封脚本必须能在没有上游依赖的解释器上被导入（用于参数校验与语法检查）。"""
+
+    def test_no_toplevel_third_party_imports(self):
+        with open(OPS_PATH, 'r', encoding='utf-8') as handle:
+            source = handle.read()
+        for module in ('numpy', 'pandas', 'xarray', 'hydrodataset', 'hydrodatasource', 'aqua_fetch'):
+            pattern = re.compile(r'^import\s+%s' % re.escape(module), re.MULTILINE)
+            self.assertIsNone(
+                pattern.search(source),
+                'dataset_ops.py 顶层不得 import %s（会让参数校验也依赖上游包）' % module,
+            )
+
+    def test_reader_map_matches_js_side(self):
+        """Python 侧 11 个别名必须与 JS 侧 SELFMADE_READERS 完全一致。"""
+        repo_root = os.path.dirname(os.path.dirname(HERE))
+        js_path = os.path.join(repo_root, 'src', 'data', 'readers.js')
+        self.assertTrue(os.path.isfile(js_path), '找不到 JS 侧 readers.js：%s' % js_path)
+        with open(js_path, 'r', encoding='utf-8') as handle:
+            text = handle.read()
+        match = re.search(r'SELFMADE_READERS\s*=\s*Object\.freeze\(\[(.*?)\]\)', text, re.DOTALL)
+        self.assertIsNotNone(match, 'readers.js 里找不到 SELFMADE_READERS 定义')
+        js_readers = set(re.findall(r"'([a-z]+)'", match.group(1)))
+        py_readers = set(dataset_ops.SELFMADE_READER_CLASSES)
+        self.assertEqual(py_readers, js_readers)
+
+
+class ParameterValidationTest(unittest.TestCase):
+    """参数错误必须在任何第三方 import 之前就被拦下（退出码 2）。"""
+
+    def setUp(self):
+        self._tmp = tempfile.mkdtemp(prefix='ops-test-')
+        self._stdout = sys.stdout
+
+    def tearDown(self):
+        sys.stdout = self._stdout
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def _run(self, payload, argv_override=None):
+        """跑 main() 并捕获它写给真正 stdout 的信封。"""
+        buffer = io.StringIO()
+        sys.stdout = buffer
+        if argv_override is None:
+            path = _write_request(self._tmp, payload)
+            code = dataset_ops.main(['dataset_ops.py', path])
+        else:
+            code = dataset_ops.main(argv_override)
+        captured = buffer.getvalue()
+        sys.stdout = self._stdout
+        return code, captured
+
+    def test_missing_request_file(self):
+        code, out = self._run({}, argv_override=['dataset_ops.py'])
+        self.assertEqual(code, 2)
+        payload = json.loads(out)
+        self.assertFalse(payload['ok'])
+        self.assertEqual(payload['error']['code'], 'INVALID_INPUT')
+
+    def test_request_file_not_found(self):
+        code, out = self._run({}, argv_override=['dataset_ops.py', os.path.join(self._tmp, 'nope.json')])
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out)['error']['code'], 'INVALID_INPUT')
+
+    def test_request_file_bad_json(self):
+        path = os.path.join(self._tmp, 'bad.json')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('{not json')
+        code, out = self._run({}, argv_override=['dataset_ops.py', path])
+        self.assertEqual(code, 2)
+        self.assertIn('不是合法 JSON', json.loads(out)['error']['message'])
+
+    def test_missing_op(self):
+        code, out = self._run({'schemaVersion': 1, 'params': {}})
+        self.assertEqual(code, 2)
+        self.assertIn('params.op', json.loads(out)['error']['message'])
+
+    def test_unknown_op_lists_available(self):
+        code, out = self._run({'schemaVersion': 1, 'params': {'op': 'nope'}})
+        self.assertEqual(code, 2)
+        error = json.loads(out)['error']
+        self.assertEqual(error['code'], 'INVALID_INPUT')
+        self.assertIn('catalog_object_ids', error['details']['hint'])
+
+    def test_series_requires_artifact_dir(self):
+        code, out = self._run({'schemaVersion': 1, 'params': {'op': 'series_read', 'action': 'read_ts'}})
+        self.assertEqual(code, 2)
+        self.assertIn('artifactDir', json.loads(out)['error']['message'])
+
+    def test_params_must_be_object(self):
+        code, out = self._run({'schemaVersion': 1, 'params': [1, 2]})
+        self.assertEqual(code, 2)
+        self.assertIn('params 必须是对象', json.loads(out)['error']['message'])
+
+
+@unittest.skipUnless(HAVE_DATA_LIBS, '需要 numpy/pandas/xarray（在插件 venv 下才具备）')
+class ShapeNormalizationTest(unittest.TestCase):
+    """上游返回形状千差万别（dict / 单 Dataset / None），归一必须稳。"""
+
+    def _dataset(self, variables=('flow',), objects=('a', 'b'), length=3):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        times = pd.date_range('2024-01-01', periods=length, freq='D')
+        data = {}
+        for index, name in enumerate(variables):
+            values = np.arange(len(objects) * length, dtype='float64').reshape(len(objects), length)
+            data[name] = (('basin', 'time'), values + index)
+        dataset = xr.Dataset(data, coords={'basin': list(objects), 'time': times})
+        for name in variables:
+            dataset[name].attrs['units'] = 'mm/d'
+        return dataset
+
+    def test_as_unit_map_dict(self):
+        dataset = self._dataset()
+        mapped = dataset_ops._as_unit_map({'1D': dataset}, '1D')
+        self.assertEqual(list(mapped), ['1D'])
+        self.assertIs(mapped['1D'], dataset)
+
+    def test_as_unit_map_single_dataset_uses_hint(self):
+        dataset = self._dataset()
+        self.assertEqual(list(dataset_ops._as_unit_map(dataset, '3h')), ['3h'])
+        self.assertEqual(list(dataset_ops._as_unit_map(dataset, None)), ['unknown'])
+
+    def test_as_unit_map_none(self):
+        self.assertEqual(dataset_ops._as_unit_map(None, '1D'), {})
+
+    def test_object_and_time_dim_detection(self):
+        dataset = self._dataset()
+        self.assertEqual(dataset_ops._object_dim(dataset), 'basin')
+        self.assertEqual(dataset_ops._time_dim(dataset), 'time')
+
+    def test_object_dim_station(self):
+        import xarray as xr
+        import numpy as np
+        import pandas as pd
+
+        dataset = xr.Dataset(
+            {'flow': (('station', 'time'), np.zeros((2, 3)))},
+            coords={'station': ['s1', 's2'], 'time': pd.date_range('2024-01-01', periods=3)},
+        )
+        self.assertEqual(dataset_ops._object_dim(dataset), 'station')
+
+    def test_flatten_plain(self):
+        dataset = self._dataset()
+        frame = dataset_ops._flatten_frame(dataset, 'basin', 'time')
+        self.assertEqual(list(frame.columns), ['basin', 'time', 'flow'])
+        self.assertEqual(len(frame), 6)
+
+    def test_flatten_expands_spare_dim_into_columns(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        dataset = xr.Dataset(
+            {'flow': (('basin', 'time', 'lead_step'), np.arange(2 * 2 * 3, dtype='float64').reshape(2, 2, 3))},
+            coords={
+                'basin': ['a', 'b'],
+                'time': pd.date_range('2024-01-01', periods=2),
+                'lead_step': [0, 1, 2],
+            },
+        )
+        frame = dataset_ops._flatten_frame(dataset, 'basin', 'time')
+        for column in ('flow_lead_step0', 'flow_lead_step1', 'flow_lead_step2'):
+            self.assertIn(column, frame.columns)
+        self.assertEqual(len(frame), 4)
+
+    def test_frame_stats_all_missing_is_100_percent(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        dataset = xr.Dataset(
+            {'flow': (('basin', 'time'), np.full((1, 4), np.nan))},
+            coords={'basin': ['a'], 'time': pd.date_range('2024-01-01', periods=4)},
+        )
+        frame = dataset_ops._flatten_frame(dataset, 'basin', 'time')
+        stats = dataset_ops._frame_stats(frame, 'basin', 'time', dataset)
+        self.assertEqual(stats['objects'], 1)
+        self.assertEqual(stats['timeSteps'], 4)
+        self.assertIsNone(stats['variables'][0]['min'])
+        self.assertEqual(stats['variables'][0]['missingPct'], 100.0)
+
+    def test_frame_stats_partial_missing(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        values = np.array([[1.0, np.nan], [3.0, 4.0]])
+        dataset = xr.Dataset(
+            {'flow': (('basin', 'time'), values)},
+            coords={'basin': ['a', 'b'], 'time': pd.date_range('2024-01-01', periods=2)},
+        )
+        frame = dataset_ops._flatten_frame(dataset, 'basin', 'time')
+        stats = dataset_ops._frame_stats(frame, 'basin', 'time', dataset)
+        self.assertEqual(stats['variables'][0]['missingPct'], 25.0)
+        self.assertEqual(stats['variables'][0]['min'], 1.0)
+        self.assertEqual(stats['variables'][0]['max'], 4.0)
+
+    def test_write_csv_column_order_and_format(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        dataset = xr.Dataset(
+            {'flow': (('basin', 'time'), np.array([[1.5, 2.5]]))},
+            coords={'basin': ['a'], 'time': pd.date_range('2024-01-01', periods=2)},
+        )
+        frame = dataset_ops._flatten_frame(dataset, 'basin', 'time')
+        target = os.path.join(tempfile.mkdtemp(prefix='ops-csv-'), 'data.csv')
+        size, rows = dataset_ops._write_csv(frame, 'basin', 'time', target)
+        self.assertEqual(rows, 2)
+        self.assertGreater(size, 0)
+        with open(target, 'r', encoding='utf-8') as handle:
+            lines = handle.read().strip().splitlines()
+        self.assertEqual(lines[0], 'basin,time,flow')
+        self.assertEqual(lines[1], 'a,2024-01-01,1.5')
+        shutil.rmtree(os.path.dirname(target), ignore_errors=True)
+
+
+class TimeFormattingTest(unittest.TestCase):
+    """`_format_times_series` 必须返回 list，且日期/日期时间两种粒度都要对。
+
+    真机事故：原来直接 `return parsed.strftime(fmt)`，对 DatetimeIndex 返回的是 Index，
+    调用方 `if times:` 立刻抛「The truth value of a Index is ambiguous」，
+    整个 DataSpec 第三形态（dataset → 物化 CSV）在 diagnose 里必崩。
+    """
+
+    @unittest.skipUnless(HAVE_DATA_LIBS, '需要 pandas')
+    def test_returns_plain_list_of_dates(self):
+        import pandas as pd
+
+        series = pd.Series(pd.to_datetime(['2024-01-01', '2024-01-02']))
+        formatted = dataset_ops._format_times_series(series)
+        self.assertIsInstance(formatted, list)
+        self.assertEqual(formatted, ['2024-01-01', '2024-01-02'])
+
+    @unittest.skipUnless(HAVE_DATA_LIBS, '需要 pandas')
+    def test_returns_plain_list_from_index(self):
+        import pandas as pd
+
+        index = pd.DatetimeIndex(pd.to_datetime(['2024-01-01 00:00', '2024-01-02 00:00']))
+        self.assertEqual(dataset_ops._format_times_series(index), ['2024-01-01', '2024-01-02'])
+
+    @unittest.skipUnless(HAVE_DATA_LIBS, '需要 pandas')
+    def test_keeps_time_of_day_when_not_midnight(self):
+        import pandas as pd
+
+        index = pd.DatetimeIndex(pd.to_datetime(['2024-01-01 06:00', '2024-01-01 12:00']))
+        self.assertEqual(
+            dataset_ops._format_times_series(index),
+            ['2024-01-01 06:00:00', '2024-01-01 12:00:00'],
+        )
+
+    @unittest.skipUnless(HAVE_DATA_LIBS, '需要 pandas')
+    def test_empty_series_does_not_raise(self):
+        import pandas as pd
+
+        self.assertEqual(dataset_ops._format_times_series(pd.Series(pd.to_datetime([]))), [])
+
+
+@unittest.skipUnless(HAVE_DATA_LIBS, '需要 numpy/pandas/xarray（在插件 venv 下才具备）')
+class MaterializeVectorTest(unittest.TestCase):
+    """DataSpec 第三形态的物化：一个 id + 一个变量 → 两列 CSV。"""
+
+    def _params(self, target, **overrides):
+        params = {
+            'op': 'materialize_vector',
+            'reader': 'selfmade',
+            'uri': '/tmp/whatever',
+            'basinId': 'a',
+            'variable': 'flow',
+            'timeRange': ['2024-01-01', '2024-01-03'],
+            'outPath': target,
+        }
+        params.update(overrides)
+        return params
+
+    def _patched(self, dataset, captured):
+        class FakeReader:
+            def __init__(self, **kwargs):
+                captured['kwargs'] = kwargs
+
+            def read_ts_xrdataset(self, gage_ids, time_range, var_lst):
+                captured['gage_ids'] = gage_ids
+                captured['time_range'] = time_range
+                captured['var_lst'] = var_lst
+                return {'1D': dataset}
+
+        original = dataset_ops._construct_reader
+        dataset_ops._construct_reader = lambda params: FakeReader(
+            uri=params.get('uri'), time_unit=params.get('timeUnits')
+        )
+        self.addCleanup(setattr, dataset_ops, '_construct_reader', original)
+
+    def test_writes_two_column_csv(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        captured = {}
+        dataset = xr.Dataset(
+            {'flow': (('basin', 'time'), np.array([[1.5, np.nan, 3.5]]))},
+            coords={'basin': ['a'], 'time': pd.date_range('2024-01-01', periods=3)},
+        )
+        dataset['flow'].attrs['units'] = 'mm/d'
+        self._patched(dataset, captured)
+
+        directory = tempfile.mkdtemp(prefix='ops-mat-')
+        target = os.path.join(directory, 'vec.csv')
+        data, warnings = dataset_ops.materialize_vector(self._params(target), directory)
+
+        self.assertEqual(warnings, [])
+        self.assertEqual(data['rows'], 3)
+        self.assertEqual(data['unit'], 'mm/d')
+        self.assertEqual(data['timeRange'], ['2024-01-01', '2024-01-03'])
+        self.assertAlmostEqual(data['missingPct'], 33.333333, places=4)
+        self.assertEqual(data['min'], 1.5)
+        self.assertEqual(data['max'], 3.5)
+        with open(target, 'r', encoding='utf-8') as handle:
+            lines = handle.read().strip().splitlines()
+        self.assertEqual(lines[0], 'time,value')
+        self.assertEqual(lines[1], '2024-01-01,1.5')
+        self.assertEqual(lines[2], '2024-01-02,')  # 缺测写空单元格
+        self.assertEqual(lines[3], '2024-01-03,3.5')
+        self.assertEqual(captured['gage_ids'], ['a'])
+        self.assertEqual(captured['var_lst'], ['flow'])
+        shutil.rmtree(directory, ignore_errors=True)
+
+    def test_unknown_basin_lists_available_ids(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        dataset = xr.Dataset(
+            {'flow': (('basin', 'time'), np.zeros((2, 2)))},
+            coords={'basin': ['a', 'b'], 'time': pd.date_range('2024-01-01', periods=2)},
+        )
+        self._patched(dataset, {})
+        directory = tempfile.mkdtemp(prefix='ops-mat-')
+        with self.assertRaises(dataset_ops.HydroError) as caught:
+            dataset_ops.materialize_vector(
+                self._params(os.path.join(directory, 'x.csv'), basinId='zzz'), directory
+            )
+        self.assertEqual(caught.exception.code, 'INVALID_INPUT')
+        self.assertIn('a', caught.exception.details.get('hint', ''))
+        shutil.rmtree(directory, ignore_errors=True)
+
+    def test_unknown_variable_lists_available_names(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        dataset = xr.Dataset(
+            {'flow': (('basin', 'time'), np.zeros((1, 2)))},
+            coords={'basin': ['a'], 'time': pd.date_range('2024-01-01', periods=2)},
+        )
+        self._patched(dataset, {})
+        directory = tempfile.mkdtemp(prefix='ops-mat-')
+        with self.assertRaises(dataset_ops.HydroError) as caught:
+            dataset_ops.materialize_vector(
+                self._params(os.path.join(directory, 'x.csv'), variable='sediment'), directory
+            )
+        self.assertEqual(caught.exception.code, 'INVALID_INPUT')
+        self.assertIn('flow', caught.exception.details.get('hint', ''))
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+@unittest.skipUnless(HAVE_DATA_LIBS, '需要 numpy/pandas/xarray（在插件 venv 下才具备）')
+class ReaderInteractionTest(unittest.TestCase):
+    """用假 reader 验证"省略 gageIds 要物化"等与上游的交互约定。"""
+
+    def setUp(self):
+        self._original = dataset_ops._construct_reader
+        self.calls = []
+
+    def tearDown(self):
+        dataset_ops._construct_reader = self._original
+        dataset_ops.CATALOG_OPS.pop('__fake__', None)
+        dataset_ops.SERIES_OPS.pop('__fake_series__', None)
+
+    def _fake_reader(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        outer = self
+
+        class Fake(object):
+            def read_object_ids(self):
+                outer.calls.append('read_object_ids')
+                return ['live_a', 'live_b']
+
+            def read_area(self, ids):
+                import numpy as np
+                import pandas as pd
+                import xarray as xr
+
+                outer.calls.append(('read_area', list(ids)))
+                return xr.Dataset(
+                    {'area': ('basin', np.arange(1.0, len(ids) + 1.0))},
+                    coords={'basin': list(ids)},
+                )
+
+            def read_ts_xrdataset(self, ids, t_range, var_lst, **kwargs):
+                outer.calls.append(('read_ts', list(ids), list(t_range), list(var_lst)))
+                return {
+                    '1D': xr.Dataset(
+                        {'flow': (('basin', 'time'), np.ones((len(ids), 2)))},
+                        coords={'basin': list(ids), 'time': pd.date_range('2024-01-01', periods=2)},
+                    )
+                }
+
+            def read_rsvr_inflow(self):
+                outer.calls.append('read_rsvr_inflow')
+                return xr.Dataset(
+                    {'inflow': (('STCD', 'time'), np.ones((2, 2)))},
+                    coords={
+                        'STCD': ['r1', 'r2'],
+                        'time': pd.date_range('1980-01-01', periods=2),
+                    },
+                )
+
+            def data_source_dir(self):
+                return '/tmp/fake'
+
+        return Fake()
+
+    def test_area_materializes_ids_when_omitted(self):
+        dataset_ops._construct_reader = lambda params: self._fake_reader()
+        data, warnings = dataset_ops.catalog_area({'reader': 'selfmade', 'uri': '/x'})
+        self.assertEqual(data['data'][0]['basinId'], 'live_a')
+        self.assertIn('read_object_ids', self.calls)
+        self.assertIn(('read_area', ['live_a', 'live_b']), self.calls)
+        self.assertEqual(warnings, [])
+
+    def test_area_does_not_materialize_when_ids_given(self):
+        dataset_ops._construct_reader = lambda params: self._fake_reader()
+        dataset_ops.catalog_area({'reader': 'selfmade', 'uri': '/x', 'gageIds': ['live_a']})
+        self.assertNotIn('read_object_ids', self.calls)
+
+    def test_series_read_returns_file_info(self):
+        dataset_ops._construct_reader = lambda params: self._fake_reader()
+        directory = tempfile.mkdtemp(prefix='ops-series-')
+        try:
+            data, warnings = dataset_ops.series_read(
+                {
+                    'reader': 'selfmade',
+                    'uri': '/x',
+                    'gageIds': ['live_a', 'live_b'],
+                    'timeRange': ['2024-01-01', '2024-01-02'],
+                    'variables': ['flow'],
+                },
+                directory,
+            )
+            self.assertEqual(data['summary']['basins'], 2)
+            self.assertEqual(data['files'][0]['name'], 'data.csv')
+            self.assertTrue(os.path.isfile(os.path.join(directory, 'data.csv')))
+            self.assertEqual(warnings, [])
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_rsvr_truncation_flag(self):
+        dataset_ops._construct_reader = lambda params: self._fake_reader()
+        directory = tempfile.mkdtemp(prefix='ops-rsvr-')
+        try:
+            data, warnings = dataset_ops.series_read(
+                {'reader': 'rsvrinflow', 'uri': '/x', 'action': 'read_rsvr_inflow'},
+                directory,
+            )
+            self.assertTrue(data['summary']['truncatedBefore1980'])
+            self.assertTrue(any('1980' in item for item in warnings))
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+@unittest.skipUnless(HAVE_DATA_LIBS, '需要 numpy/pandas/xarray（在插件 venv 下才具备）')
+class StdoutHygieneTest(unittest.TestCase):
+    """上游会往 stdout print，信封必须仍然只有一行 JSON。"""
+
+    def setUp(self):
+        self._tmp = tempfile.mkdtemp(prefix='ops-stdout-')
+        self._stdout = sys.stdout
+        self._stderr = sys.stderr
+
+    def tearDown(self):
+        sys.stdout = self._stdout
+        sys.stderr = self._stderr
+        dataset_ops.CATALOG_OPS.pop('__noisy__', None)
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def test_upstream_print_does_not_pollute_envelope(self):
+        def noisy(params):
+            print('Successfully read from data cache: /tmp/x.nc')
+            sys.stderr.write('diagnostic line\n')
+            return {'ok': True}, []
+
+        dataset_ops.CATALOG_OPS['__noisy__'] = noisy
+        path = _write_request(self._tmp, {'schemaVersion': 1, 'params': {'op': '__noisy__'}})
+
+        out_buffer = io.StringIO()
+        err_buffer = io.StringIO()
+        sys.stdout = out_buffer
+        sys.stderr = err_buffer
+        try:
+            code = dataset_ops.main(['dataset_ops.py', path])
+        finally:
+            sys.stdout = self._stdout
+            sys.stderr = self._stderr
+
+        self.assertEqual(code, 0)
+        lines = [line for line in out_buffer.getvalue().splitlines() if line.strip() != '']
+        self.assertEqual(len(lines), 1, 'stdout 必须只有一行信封，实际：%r' % lines)
+        self.assertTrue(json.loads(lines[0])['ok'])
+        self.assertIn('Successfully read from data cache', err_buffer.getvalue())
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

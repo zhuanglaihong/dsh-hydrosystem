@@ -32,6 +32,7 @@ import {
   PLOT_LAYOUTS,
   handlePlot,
 } from './plot.logic.js'
+import { datasetSpecParameters } from './dataspec-params.js'
 
 /**
  * 注入依赖：环境层、桥接层、产物库与会话工作区
@@ -54,6 +55,7 @@ import {
  */
 function dataSpecParameters() {
   return {
+    ...datasetSpecParameters(),
     path: {
       type: 'string',
       description:

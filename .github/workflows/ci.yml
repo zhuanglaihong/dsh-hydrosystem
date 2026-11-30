@@ -42,7 +42,7 @@ jobs:
           node-version: '22'
 
       - name: Run JS tests
-        run: node --test test/
+        run: npm test
 
       - name: Set up Python (minimum supported)
         uses: actions/setup-python@v5

@@ -28,6 +28,8 @@ import {
   DEFAULT_MAX_INPUT_BYTES,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
+import { prepareDataSpec } from '../../../data/series-resolver.js'
+import { isSpecPathAllowed } from './dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
  * 常量（单一事实来源：diagnose.js 从这里取值）
@@ -185,9 +187,13 @@ export async function handleDiagnose(args, deps) {
   const allowOutside = normalizeAllowDataOutsideWorkspace(safeDeps.config?.allowDataOutsideWorkspace)
   const maxInputBytes = normalizeMaxInputBytes(safeDeps.config?.maxInputBytes)
 
+  // 0. DataSpec 第三形态（specs/12 §2.4）：先把两种序列各自物化成 CSV。
+  const preparedObserved = await prepareDataSpec(input.observed, safeDeps)
+  const preparedSimulated = await prepareDataSpec(input.simulated, safeDeps)
+
   // 1. 参数形状（R1 / R2 / R3 / R10、spec §2.1）
-  const rawObserved = assertDataSpec(input.observed, 'observed', maxInlineSamples)
-  const rawSimulated = assertDataSpec(input.simulated, 'simulated', maxInlineSamples)
+  const rawObserved = assertDataSpec(preparedObserved, 'observed', maxInlineSamples)
+  const rawSimulated = assertDataSpec(preparedSimulated, 'simulated', maxInlineSamples)
   const metrics = assertMetrics(input.metrics)
   const missingPolicy = assertMissingPolicy(input.missingPolicy)
   const timeRange = assertTimeRange(input.timeRange)
@@ -207,8 +213,8 @@ export async function handleDiagnose(args, deps) {
   let simulated = rawSimulated
   if (usesPath) {
     workspaceRoot = await resolveWorkspaceRoot(safeDeps)
-    observed = resolveSpecPath(rawObserved, 'observed', workspaceRoot, allowOutside)
-    simulated = resolveSpecPath(rawSimulated, 'simulated', workspaceRoot, allowOutside)
+    observed = resolveSpecPath(rawObserved, 'observed', workspaceRoot, allowOutside, safeDeps.config)
+    simulated = resolveSpecPath(rawSimulated, 'simulated', workspaceRoot, allowOutside, safeDeps.config)
   }
 
   // 4. 环境就绪（R11）：未就绪时绝不让 Python 去装环境
@@ -311,10 +317,10 @@ async function resolveWorkspaceRoot(deps) {
  * @returns {Record<string, any>} 复制后的 DataSpec（path 为绝对路径）。
  * @throws {HydroToolError} `INVALID_INPUT`（越界）。
  */
-function resolveSpecPath(spec, side, workspaceRoot, allowOutside) {
+function resolveSpecPath(spec, side, workspaceRoot, allowOutside, config) {
   if (typeof spec.path !== 'string') return spec
   const absolute = isAbsolute(spec.path) ? resolvePath(spec.path) : resolvePath(workspaceRoot, spec.path)
-  if (!allowOutside && !isWithin(workspaceRoot, absolute)) {
+  if (!isSpecPathAllowed(absolute, { workspaceRoot, allowOutside, config })) {
     throw new HydroToolError(
       ERROR_CODES.INVALID_INPUT,
       `${side}.path 越界：${spec.path} 解析为 ${absolute}，不在会话工作区 ${workspaceRoot} 内。`,

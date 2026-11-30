@@ -30,6 +30,8 @@ import {
   DEFAULT_MAX_INSPECT_COLUMNS,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
+import { prepareDataSpec } from '../../../data/series-resolver.js'
+import { isSpecPathAllowed } from './dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
  * 常量（单一事实来源：inspect.js 从这里取值）
@@ -192,8 +194,11 @@ export async function handleInspect(args, deps) {
   const allowOutside = normalizeAllowDataOutsideWorkspace(safeDeps.config?.allowDataOutsideWorkspace)
   const maxInputBytes = normalizeMaxInputBytes(safeDeps.config?.maxInputBytes)
 
+  // 0. DataSpec 第三形态（specs/12 §2.4）：先把数据集物化成 CSV，再走原有校验。
+  const preparedInput = await prepareDataSpec(input.input, safeDeps)
+
   // 1. 参数形状（R1–R5）
-  const spec = assertInputSpec(input.input, maxInlineSamples)
+  const spec = assertInputSpec(preparedInput, maxInlineSamples)
   const usesInline = Array.isArray(spec.inline)
   const format = assertFormat(input.format, usesInline)
   // R3：format:'auto' 时按扩展名推断；不受支持的扩展名必须尽早拒绝
@@ -210,7 +215,7 @@ export async function handleInspect(args, deps) {
   let workspaceRoot
   if (typeof spec.path === 'string') {
     workspaceRoot = await resolveWorkspaceRoot(safeDeps)
-    resolved = resolveSpecPath(spec, workspaceRoot, allowOutside)
+    resolved = resolveSpecPath(spec, workspaceRoot, allowOutside, safeDeps.config)
   }
 
   // 3. 环境就绪（R17）
@@ -307,10 +312,10 @@ async function resolveWorkspaceRoot(deps) {
  * @returns {Record<string, any>}
  * @throws {HydroToolError} `INVALID_INPUT`（越界）。
  */
-function resolveSpecPath(spec, workspaceRoot, allowOutside) {
+function resolveSpecPath(spec, workspaceRoot, allowOutside, config) {
   if (typeof spec.path !== 'string') return spec
   const absolute = isAbsolute(spec.path) ? resolvePath(spec.path) : resolvePath(workspaceRoot, spec.path)
-  if (!allowOutside && !isWithin(workspaceRoot, absolute)) {
+  if (!isSpecPathAllowed(absolute, { workspaceRoot, allowOutside, config })) {
     throw new HydroToolError(
       ERROR_CODES.INVALID_INPUT,
       `input.path 越界：${spec.path} 解析为 ${absolute}，不在会话工作区 ${workspaceRoot} 内。`,

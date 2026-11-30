@@ -27,6 +27,7 @@ import {
   SUPPORTED_FORMATS,
   handleInspect,
 } from './inspect.logic.js'
+import { datasetSpecParameters } from './dataspec-params.js'
 
 /**
  * 注入依赖：环境层、桥接层与路径（形状见 `inspect.logic.js` 的 `InspectDeps`）。
@@ -49,6 +50,7 @@ import {
  */
 function inputSpecParameters() {
   return {
+    ...datasetSpecParameters(),
     path: {
       type: 'string',
       description:

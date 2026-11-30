@@ -202,8 +202,12 @@ describe('hydro_dataset.register_local：登记结果（TC-11-07…12）', () =>
     assert.equal(record.record.kind, 'selfmade')
     assert.equal(record.record.path, join(DATASETS_DIR, 'my-basins'))
     assert.equal(record.record.createdAt, '2026-01-02T03:04:05.000Z')
-    assert.equal(record.record.basinCount, null, '轻量登记不扫 basin 数')
-    assert.equal(record.record.timeRange, null, '轻量登记不读时间范围')
+    // TC-11-31：登记时顺带落元信息——`timeRange` 是 DataSpec 第三形态物化时的默认时间窗，
+    // 用户省略 input.timeRange 就靠它；不扫的话物化只能报错（specs/12 §2.4）。
+    assert.equal(record.record.basinCount, 2, 'basinCount 由 attributes.csv 行数得到')
+    assert.deepEqual(record.record.timeRange, ['2020-01-01', '2020-01-02'], 'timeRange 由首个 CSV 首末行得到')
+    assert.deepEqual(record.record.variables, { flow: 'mm/d' }, 'variables 来自 units info')
+    assert.deepEqual(result.registered.timeRange, ['2020-01-01', '2020-01-02'], '返回值也带上刚扫到的范围')
   })
 
   it('attributes.csv 缺 area 列 → ready:false 且 hint 指明列名，但登记仍写入', async () => {

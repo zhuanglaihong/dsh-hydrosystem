@@ -174,6 +174,8 @@ const DEFINITION_FACTORIES = [
   ['hydroutils/plot.js', 'createPlotToolDefinition', {}],
   ['hydroutils/convert.js', 'createConvertToolDefinition', {}],
   ['hydrodataset/dataset.js', 'createDatasetToolDefinition', { config: {}, io: {} }],
+  ['hydrodataset/catalog.js', 'createCatalogToolDefinition', { config: {}, io: {}, invoke: async () => ({}) }],
+  ['hydrodataset/series.js', 'createSeriesToolDefinition', { config: {}, io: {}, artifacts: {}, invoke: async () => ({}) }],
 ]
 
 for (const [label, factoryName, deps] of DEFINITION_FACTORIES) {

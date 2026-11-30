@@ -312,6 +312,9 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | TC-11-28 | 登记缺 units info 的自制数据集 | `ready:false` + hint 点名缺哪个文件（不是"就绪"） |
 | TC-11-29 | `create_template` 传 `basins:["basin-a"]` | `INVALID_INPUT` + hint 说明上游缓存正则限制，不写任何文件 |
 | TC-11-30 | `status` 发现目录里已有非法 id 文件名 | hint 点名这些 id 会被读成空数据集 |
+| TC-11-31 | `register_local` 就地扫元信息 | 登记表与返回值都带 `basinCount` / `timeRange` / `variables` |
+| TC-11-32 | CSV 列名与 units info 交集为空 | `ready:false` + hint 说"列名改成与登记名完全一致" |
+| TC-11-33 | 上游缓存里是空变量批次 | 清理该数据集缓存、重试一次成功，`warnings` 披露清理数量 |
 
 ## 7. 未决问题
 
@@ -353,3 +356,41 @@ id 含 `-`（如 `basin-a`）时缓存文件名匹配不上，`read_ts_xrdataset
 
 - `create_template` 收到含非法字符的 `basins` → `INVALID_INPUT` + hint 建议改成下划线；
 - `status` 扫描到目录里已有这类文件名 → hint 点名（不阻断：用户数据不能替他改名）。
+
+### R18 `register_local` 要落元信息（2026-11-30 真机事故）
+
+`timeRange` 不只是给人看的：`DataSpec` 第三形态（`{dataset, basinId, variable}`）**省略
+`timeRange`** 时，物化器就用登记表里的范围当默认窗口。rev3 曾把它定成"仅 `status` 填"，
+结果真机上 `hydro_diagnose {observed:{dataset,basinId,variable}}` 直接报"没有登记时间范围，
+无法确定读哪一段"——用户按文档省略了可选参数，却撞上一个必填缺口。
+
+- `register_local` 在 `ready === true` 时**顺带扫一遍**（复用 `scanTimeseries`：每个步长只读
+  一个 CSV 的首末行 + `attributes.csv` 行数），把 `basinCount` / `timeRange` / `variables`
+  落进登记表，并在返回值里带上刚扫到的 `timeRange`。
+- 扫不到（公共数据集、目录里还没数据）不阻断登记，字段留 `null`；此时物化必须显式给
+  `input.timeRange`，否则 `INVALID_INPUT` 并提示"先跑 `hydro_dataset status`"。
+- 代价：多几次 `readFile`（不含逐文件扫描），换取"省略可选参数也能用"。
+
+### R19 CSV 列名必须与 units info 的键**完全一致**（2026-11-30 真机事故）
+
+上游 `set_data_source_describe()` 做 `vars_final = [v for v in csv_columns if v in units_info]`
+（`data_source.py:508`）：**对不上的列被静默丢掉**。用户若把单位写进列名
+（`flow(mm/d)`）而 units info 写 `flow`，交集为空，`read_ts_xrdataset` 抛的是
+`ValueError: var_lst must all be in Data variables: *empty*`——完全看不出是列名问题。
+
+- `register_local` / `status` 在 units info 与首个 CSV 表头都读得到时比对一次：数据列与
+  登记名**交集为空** → `ready: false` + hint 点名（"改成与登记名完全一致，单位写在 units info 里"）。
+- `create_template` 生成的示例 CSV 用裸变量名（`time,flow`），单位只写进
+  `timeseries/<unit>_units_info.json`；文档同步这条硬规则。
+
+### R20 上游批次缓存不校验源文件 → 插件自愈一次（2026-11-30 真机事故）
+
+上游按 `<dataset_name>_timeseries_<unit>_batch_*.nc` 缓存批处理结果，**从不校验源 CSV 是否
+变过**。用户把列名从 `flow(mm/d)` 改成 `flow` 之后，旧的空批次仍被命中，于是永远报
+`var_lst must all be in Data variables: *empty*`，看起来像数据没写好。
+
+- Python 侧（`dataset_ops.py`）捕获该错误 → 只清理**这个数据集**的派生缓存
+  （`<CACHE_DIR>/<dataset_name>_*.nc`）→ 重试一次 → 成功则 `warnings` 里如实披露
+  "已清理 N 个过期缓存文件并重试"；清理不到文件或重试仍失败则原样抛出。
+- 清理范围严格限定为 `<dataset_name>_*.nc`（派生文件，可随时重建；不动别的数据集）。
+- 该错误若发生在 `ready` 之后（例如用户手动改数据），`status` 的列名检查仍会先给出更准的提示。

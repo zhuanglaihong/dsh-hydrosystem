@@ -24,6 +24,7 @@ import { readRuntimeState } from '../../env/runtime-state.js'
 import { ensureEnvironment, readProvisioning, startAutoProvision } from '../../env/provision.js'
 import { createArtifactStore } from '../../artifacts/store.js'
 import { listDatasetRecords } from '../../data/registry.js'
+import { createDatasetResolver } from '../../data/series-resolver.js'
 import { registerConvertTool } from './tools/convert.js'
 import { registerDiagnoseTool } from './tools/diagnose.js'
 import { registerInspectTool } from './tools/inspect.js'
@@ -99,6 +100,10 @@ export function registerHydroutils(ctx, deps) {
    * 为单个工具构造 deps：绑定该工具的 Python 脚本与共享的调用器。
    * @param {string} scriptRelative - 相对本文件的脚本路径。
    */
+  // DataSpec 第三形态（`{dataset,basinId,variable}`）的物化器：四个消费工具共用。
+  // 解释器在**调用时**才解析（物化要起 Python），所以这里只传 config/io。
+  const resolveDataset = createDatasetResolver({ config, io })
+
   const toolDeps = (scriptRelative) => {
     const script = fileURLToPath(new URL(scriptRelative, import.meta.url))
     return {
@@ -106,6 +111,7 @@ export function registerHydroutils(ctx, deps) {
       env,
       workingDirectory,
       artifacts,
+      resolveDataset,
       paths: {
         get python() {
           return toolRuntime.python
@@ -131,6 +137,8 @@ export function registerHydroutils(ctx, deps) {
       // 必须复用同一个视图实例：它负责把解析到的会话目录写回 workspaceRef，
       // 产物层镜像依赖该值。另建一个不传 ref 的实例会直接抛 TypeError。
       workingDirectory,
+      // DataSpec 第三形态要物化成 CSV 再读；不传就会报「dataset 形态没有接线」。
+      resolveDataset,
     })))
   }
 
@@ -240,7 +248,7 @@ function makeInvoker({ config, io, runtime, script }) {
  * @param {{config: any, io: any, env: any, runtime: {python: string}, workingDirectory?: {ensure: Function}}} input
  * @returns {import('./tools/diagnose.logic.js').DiagnoseDeps} 工具层可直接消费的 deps。
  */
-function createDiagnoseDeps({ config, io, env, runtime, workingDirectory }) {
+function createDiagnoseDeps({ config, io, env, runtime, workingDirectory, resolveDataset }) {
   const script = fileURLToPath(new URL('./python/diagnose.py', import.meta.url))
   // diagnose 不落产物（specs/07 §1），但信封协议要求 artifactDir 是绝对路径；
   // 给 stateRoot 下一个固定槽位，Python 侧不会写入任何文件。
@@ -250,7 +258,10 @@ function createDiagnoseDeps({ config, io, env, runtime, workingDirectory }) {
       maxInlineSamples: config.maxInlineSamples,
       allowDataOutsideWorkspace: config.allowDataOutsideWorkspace === true,
       maxInputBytes: config.maxInputBytes,
+      // 物化 CSV 落在 <cacheRoot>/series 下，边界检查要认这个可信根（specs/12 §2.4）。
+      cacheRoot: config.cacheRoot,
     },
+    ...(resolveDataset === undefined ? {} : { resolveDataset }),
     env,
     // R15：path 相对会话工作目录解析；服务缺失时工具层报错（不猜 cwd）。
     ...(workingDirectory === undefined ? {} : { workingDirectory }),

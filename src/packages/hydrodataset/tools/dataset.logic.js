@@ -194,6 +194,38 @@ async function registerLocalAction(params, deps) {
   const ready = await lightweightReady(deps.io, { path, reader, publicAlias, timeUnits })
   if (ready.ok !== true) hints.push(...ready.hints)
 
+  // 登记时顺便扫一眼元信息（只读每个步长的第一个 CSV 首末行，代价很小）：
+  //   1. `timeRange` 是 DataSpec 第三形态物化时的默认时间窗——用户省略 input.timeRange
+  //      时若登记表里也没有，物化就只能报错（specs/12 §2.4）；
+  //   2. 早失败比晚失败好：列名与 units info 对不上会在这里就给出可行动的提示。
+  /** @type {[string, string]|null} */
+  let scannedTimeRange = null
+  /** @type {Record<string, string>|null} */
+  let scannedVariables = null
+  /** @type {number|null} */
+  let scannedBasinCount = null
+  if (ready.ok === true && publicAlias !== true) {
+    const attributes = join(path, 'attributes', 'attributes.csv')
+    try {
+      const text = await deps.io.fs.readFile(attributes, 'utf8')
+      const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '')
+      scannedBasinCount = Math.max(0, lines.length - 1)
+    } catch {
+      // 非 selfmade 家族可能没有 attributes.csv：不是登记失败的理由
+    }
+    const scanned = await scanTimeseries(deps.io, { path, timeUnits })
+    scannedTimeRange = scanned.timeRange
+    scannedVariables = scanned.variables
+    hints.push(...scanned.hints)
+    if (scanned.unsafeBasins.length > 0) {
+      hints.push(
+        `timeseries 里有 ${scanned.unsafeBasins.length} 个流域 id 含上游缓存正则不接受的字符` +
+          `（如 ${scanned.unsafeBasins.slice(0, 3).join(', ')}）：上游读这些流域会得到空数据集而不是报错，` +
+          '建议把文件名与 attributes.csv 里的 id 改成只用字母、数字和下划线。',
+      )
+    }
+  }
+
   const nowIso = new Date(deps.io.now()).toISOString()
   const createdAt = previous.ok === true && typeof previous.record.createdAt === 'string'
     ? previous.record.createdAt
@@ -206,9 +238,9 @@ async function registerLocalAction(params, deps) {
     reader,
     path,
     timeUnits,
-    variables: null,
-    basinCount: null,
-    timeRange: null,
+    variables: scannedVariables,
+    basinCount: scannedBasinCount,
+    timeRange: scannedTimeRange,
     license: null,
     preparedAt: null,
     createdAt,
@@ -235,8 +267,8 @@ async function registerLocalAction(params, deps) {
       path,
       timeUnits,
       ready: ready.ok,
-      basinCount: null,
-      timeRange: null,
+      basinCount: scannedBasinCount,
+      timeRange: scannedTimeRange,
     },
     warnings,
     hints,
@@ -323,8 +355,75 @@ async function lightweightReady(io, { path, reader, publicAlias, timeUnits }) {
       hints.push(unitsMissing)
       return { ok: false, hints }
     }
+    const columnsMismatch = await checkColumnNames(io, { path, timeUnits })
+    if (columnsMismatch !== null) {
+      hints.push(columnsMismatch)
+      return { ok: false, hints }
+    }
   }
   return { ok: true, hints }
+}
+
+/**
+ * 检查 CSV 列名是否与 `<unit>_units_info.json` 的键对得上。
+ *
+ * 上游 `set_data_source_describe()` 会做 `vars_final = [v for v in csv_columns if v in units_info]`
+ * （`data_source.py:508`）：**列名不在 units_info 里就被静默丢掉**。如果用户把单位写进列名
+ * （`flow(mm/d)`）而 units info 写的是 `flow`，交集为空 → `read_ts_xrdataset` 抛
+ * `ValueError: var_lst must all be in Data variables: *empty*`，报错信息完全看不出是列名问题。
+ *
+ * 这里只比对**文件名以外的第一行**，代价是一次 readFile；目的不是解析数据，而是把这条
+ * 上游契约变成可行动的提示。
+ *
+ * @param {any} io - io 契约。
+ * @param {{path: string, timeUnits: string[]|null}} input
+ * @returns {Promise<string|null>} 不匹配说明；对得上返回 null。
+ */
+async function checkColumnNames(io, { path, timeUnits }) {
+  const units = Array.isArray(timeUnits) && timeUnits.length > 0 ? timeUnits : [...TIME_UNITS]
+  for (const unit of units) {
+    const infoFile = join(path, 'timeseries', `${unit}_units_info.json`)
+    const dir = join(path, 'timeseries', unit)
+    if ((await io.fs.exists(infoFile)) !== true || (await io.fs.exists(dir)) !== true) continue
+    /** @type {Record<string, unknown>} */
+    let info
+    try {
+      info = JSON.parse(await io.fs.readFile(infoFile, 'utf8'))
+    } catch {
+      continue
+    }
+    if (!isPlainObject(info)) continue
+    const registered = Object.keys(info)
+    if (registered.length === 0) continue
+    /** @type {string[]} */
+    let files
+    try {
+      files = (await io.fs.readdir(dir)).filter((name) => name.endsWith('.csv')).sort()
+    } catch {
+      continue
+    }
+    if (files.length === 0) continue
+    /** @type {string} */
+    let head
+    try {
+      head = await io.fs.readFile(join(dir, files[0]), 'utf8')
+    } catch {
+      continue
+    }
+    const header = (head.split(/\r?\n/, 1)[0] ?? '').trim()
+    if (header === '') continue
+    const columns = header.split(',').map((cell) => cell.trim())
+    const dataColumns = columns.filter((name) => name !== 'time')
+    const matched = dataColumns.filter((name) => registered.includes(name))
+    if (matched.length > 0) continue
+    return (
+      `timeseries/${unit}/${files[0]} 的列名（${dataColumns.join(', ') || '(空)'}）`
+      + `与 timeseries/${unit}_units_info.json 登记的变量（${registered.join(', ')}）对不上：`
+      + '上游会把对不上的列静默丢掉，接着报 "var_lst must all be in Data variables: *empty*"。'
+      + `把列名改成与登记名完全一致（如 flow，而不是 flow(mm/d)），单位写在 units_info 里。`
+    )
+  }
+  return null
 }
 
 /**

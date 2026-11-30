@@ -26,7 +26,7 @@ jobs:
           node-version: '22'
 
       - name: Run tests
-        run: node --test test/
+        run: npm test
 
       - name: Pack tarball
         run: npm pack

@@ -1,0 +1,1237 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""hydrodataset / catalog + series —— 读取已登记数据集的元数据与时序（specs/12）。
+
+信封协议（specs/01-envelope §3.2，唯一锁死的 JS ↔ Python 契约）
+================================================================
+请求：``argv[1]`` 是一个 JSON 文件路径，内容形如::
+
+    {"schemaVersion": 1,
+     "operation": "dataset_ops",
+     "params": {"op": "catalog_object_ids",
+                "reader": "selfmade",
+                "uri": "/abs/dataset/my-basin-set",
+                "timeUnits": ["1D"]},
+     "artifactDir": "/abs/staging"}
+
+响应：stdout **只输出一行 JSON**::
+
+    成功 {"ok": true, "schemaVersion": 1, "data": {...}, "artifacts": [], "warnings": []}
+    失败 {"ok": false, "error": {"code": "...", "message": "...", "retryable": false,
+                                "details": {...}}}
+
+退出码：``0`` 成功 / ``2`` 输入或参数错误 / ``1`` 执行失败。
+
+为什么读数据要走"直接构造 reader"
+==============================
+``hydrodataset`` 的 ``open_dataset`` 只是"查注册表拿 (module, class) 再
+``cls(uri=...)``"（``configs/data_resolver.py:641-723``）。而注册表里 27 条公开
+数据集有 25 条 ``path`` 是 ``"."``（``:242-276``），``_resolve_local`` 恒等于
+``storage.local.root / relative_path``（``:505-548``）——用它会把
+``<datasetsDir>`` 本身当成数据目录，与"一个数据集一个子目录"的布局冲突。
+因此插件自己解析登记表里的绝对路径，再按 ``READER_ALIASES[reader]`` 构造实例，
+与 ``open_dataset`` 内部逐字等价。
+
+上游形状差异（0.3.0 wheel 实测，specs/12 §1.1）
+============================================
+- ``hydrodatasource`` 的 reader 返回 ``dict[time_unit, Dataset]``；
+  ``hydrodataset`` 的公开 reader 返回**单个 Dataset**。本脚本用
+  ``_as_unit_map()`` 统一成 dict。
+- 流域/站点维名不统一：``basin`` / ``station`` / ``STCD``。用
+  ``_object_dim()`` 探测。
+- ``read_rsvr_inflow()`` 没有任何参数，内部取全表并用全局最早日期出全时段
+  （早于 1980 就整体截到 1980-01-01），所以时间过滤是**事后**做的。
+
+语法兼容 **Python 3.9**：不用 ``X | Y`` 注解、不用 ``match``；第三方包全部惰性
+import（本文件因此在没有安装上游包的机器上仍可做语法与参数校验测试）。
+"""
+
+import json
+import glob
+import os
+import sys
+
+ENVELOPE_SCHEMA_VERSION = 1
+
+_INPUT_ERROR_CODES = ('INVALID_INPUT',)
+
+# reader 别名 → (模块, 类名)。只列插件对外暴露的 11 个自制/站点类；
+# 公开数据集别名（27 条）在运行时从 hydrodataset 的 READER_ALIASES 取，
+# 避免在此手抄一份会漂移的表。
+SELFMADE_READER_CLASSES = {
+    'selfmade': ('hydrodatasource.reader.data_source', 'SelfMadeHydroDataset', True),
+    'longterm': ('hydrodatasource.reader.data_source', 'LongTermDataset', True),
+    'forecast': ('hydrodatasource.reader.data_source', 'SelfMadeForecastDataset', True),
+    'station': ('hydrodatasource.reader.data_source', 'StationHydroDataset', True),
+    'tghydro': ('hydrodatasource.reader.data_source', 'TgHydroDatasource', True),
+    'floodevent': ('hydrodatasource.reader.floodevent', 'FloodEventDatasource', True),
+    'grdc': ('hydrodatasource.reader.grdc', 'Grdc', False),
+    'crd': ('hydrodatasource.reader.reservoir_datasets', 'Crd', False),
+    'rsvrinflow': ('hydrodatasource.reader.rsvr_inflow_reader', 'RsvrInflowReader', False),
+    'gages': ('hydrodatasource.reader.gages', 'Gages', False),
+    'rainfall': ('hydrodatasource.reader.rainfall_reader', 'RainfallReader', False),
+}
+
+# 对象维候选名（顺序即优先级）。
+_OBJECT_DIM_CANDIDATES = ('basin', 'station', 'STCD', 'gage_id', 'basin_id')
+
+# 时间维候选名。
+_TIME_DIM_CANDIDATES = ('time', 'datetime', 'date')
+
+
+class HydroError(Exception):
+    """脚本内部的分类错误；``main`` 会把它转成失败信封与对应退出码。"""
+
+    def __init__(self, code, message, details=None, retryable=False, exit_code=None):
+        super(HydroError, self).__init__(message)
+        self.code = code
+        self.message = message
+        self.details = details or {}
+        self.retryable = bool(retryable)
+        if exit_code is None:
+            exit_code = 2 if code in _INPUT_ERROR_CODES else 1
+        self.exit_code = int(exit_code)
+
+
+# ----------------------------------------------------------------------
+# 信封输出
+# ----------------------------------------------------------------------
+
+def _emit(payload, stream=None):
+    """把成功信封写到 stdout（单行 JSON）。"""
+    handle = stream if stream is not None else sys.stdout
+    handle.write(json.dumps(payload, ensure_ascii=False, default=_json_default))
+    handle.write('\n')
+    handle.flush()
+
+
+def _json_default(value):
+    """把 numpy / pandas / xarray 的标量降级成 JSON 可序列化值。"""
+    item = getattr(value, 'item', None)
+    if callable(item):
+        try:
+            return item()
+        except Exception:  # pragma: no cover - 极少数不可 item 的对象
+            pass
+    tolist = getattr(value, 'tolist', None)
+    if callable(tolist):
+        try:
+            return tolist()
+        except Exception:  # pragma: no cover
+            pass
+    return str(value)
+
+
+def _emit_failure(error, stream=None):
+    """把 HydroError / 未预期异常写成失败信封。"""
+    if isinstance(error, HydroError):
+        code, message = error.code, error.message
+        details, retryable, exit_code = error.details, error.retryable, error.exit_code
+    else:
+        code, message = 'INTERNAL', '%s: %s' % (type(error).__name__, error)
+        details, retryable, exit_code = {}, False, 1
+    payload = {
+        'ok': False,
+        'schemaVersion': ENVELOPE_SCHEMA_VERSION,
+        'error': {
+            'code': code,
+            'message': message,
+            'retryable': bool(retryable),
+            'details': details or {},
+        },
+    }
+    _emit(payload, stream)
+    return exit_code
+
+
+def _diag(message):
+    """诊断信息一律写 stderr，保持 stdout 干净。"""
+    sys.stderr.write(str(message) + '\n')
+
+
+# ----------------------------------------------------------------------
+# 请求解析
+# ----------------------------------------------------------------------
+
+def _read_request(argv):
+    if not argv or len(argv) < 2:
+        raise HydroError('INVALID_INPUT', '缺少请求文件参数（argv[1]）。')
+    path = argv[1]
+    if not os.path.isfile(path):
+        raise HydroError('INVALID_INPUT', '请求文件不存在：%s' % path)
+    try:
+        with open(path, 'r', encoding='utf-8') as handle:
+            return json.load(handle)
+    except ValueError as error:
+        raise HydroError('INVALID_INPUT', '请求文件不是合法 JSON：%s' % error)
+
+
+def _require(params, key, kind='string'):
+    """取必填参数并做类型/非空校验。"""
+    if key not in params or params[key] is None:
+        raise HydroError('INVALID_INPUT', '缺少参数 %s。' % key)
+    value = params[key]
+    if kind == 'string':
+        if not isinstance(value, str) or value.strip() == '':
+            raise HydroError('INVALID_INPUT', '参数 %s 必须是非空字符串。' % key)
+        return value
+    if kind == 'list':
+        if not isinstance(value, list) or len(value) == 0:
+            raise HydroError('INVALID_INPUT', '参数 %s 必须是非空数组。' % key)
+        return value
+    return value
+
+
+def _optional_list(params, key):
+    value = params.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise HydroError('INVALID_INPUT', '参数 %s 必须是数组。' % key)
+    return value
+
+
+# ----------------------------------------------------------------------
+# reader 构造
+# ----------------------------------------------------------------------
+
+def _reader_entry(reader):
+    """返回 (module, class, needs_time_unit)。公开别名运行时查上游表。"""
+    entry = SELFMADE_READER_CLASSES.get(reader)
+    if entry is not None:
+        return entry
+    try:
+        from hydrodataset.configs.data_resolver import READER_ALIASES
+    except Exception as error:  # pragma: no cover - 环境未就绪时由 JS 侧先拦
+        raise HydroError(
+            'ENV_NOT_READY',
+            '无法加载 hydrodataset 的 reader 注册表：%s' % error,
+            {'hint': '运行环境可能只装了旧版依赖；请让插件重建环境。'},
+        )
+    spec = READER_ALIASES.get(reader)
+    if spec is None:
+        raise HydroError(
+            'INVALID_INPUT',
+            '未知的 reader "%s"。' % reader,
+            {'hint': '可用 reader 见 hydro_dataset list 的 reader 字段。'},
+        )
+    module, cls = spec['module'], spec['class']
+    needs_time_unit = module.startswith('hydrodatasource.')
+    return module, cls, needs_time_unit
+
+
+def _construct_reader(params):
+    """按登记信息构造上游 reader 实例。"""
+    import importlib
+
+    reader = _require(params, 'reader')
+    uri = _require(params, 'uri')
+    module_name, class_name, needs_time_unit = _reader_entry(reader)
+    try:
+        module = importlib.import_module(module_name)
+    except Exception as error:
+        raise HydroError(
+            'ENV_NOT_READY',
+            '导入 %s 失败：%s' % (module_name, error),
+            {'hint': '请确认运行环境已按锁文件安装完整依赖。'},
+        )
+    cls = getattr(module, class_name, None)
+    if cls is None:
+        raise HydroError(
+            'UPSTREAM_ERROR',
+            '%s 里没有类 %s（上游接口可能已变动）。' % (module_name, class_name),
+            {'retryable': False},
+        )
+
+    kwargs = {}
+    if needs_time_unit:
+        time_units = _optional_list(params, 'timeUnits')
+        if time_units:
+            kwargs['time_unit'] = [str(unit) for unit in time_units]
+    try:
+        return cls(uri=uri, **kwargs)
+    except TypeError:
+        # 少数 reader 的构造签名是位置参数 ``(uri)``。
+        try:
+            return cls(uri)
+        except Exception as error:
+            raise _upstream_error(reader, error)
+    except HydroError:
+        raise
+    except Exception as error:
+        raise _upstream_error(reader, error)
+
+
+def _upstream_error(reader, error):
+    first_line = str(error).splitlines()[0] if str(error) else type(error).__name__
+    return HydroError(
+        'UPSTREAM_ERROR',
+        '构造 reader "%s" 失败：%s' % (reader, first_line),
+        {'reader': reader, 'retryable': True},
+    )
+
+
+# ----------------------------------------------------------------------
+# 形状归一
+# ----------------------------------------------------------------------
+
+def _as_unit_map(result, time_unit_hint):
+    """把上游返回值统一成 ``dict[unit, Dataset]``。"""
+    try:
+        import xarray as xr
+    except Exception as error:  # pragma: no cover
+        raise HydroError('ENV_NOT_READY', '导入 xarray 失败：%s' % error)
+
+    if result is None:
+        return {}
+    if isinstance(result, dict):
+        out = {}
+        for key, value in result.items():
+            if hasattr(value, 'data_vars'):
+                out[str(key)] = value
+        return out
+    if isinstance(result, xr.Dataset):
+        unit = str(time_unit_hint) if time_unit_hint else 'unknown'
+        return {unit: result}
+    return {}
+
+
+def _object_dim(dataset):
+    """探测对象维名（basin / station / STCD / ...）。"""
+    for name in _OBJECT_DIM_CANDIDATES:
+        if name in dataset.dims or name in dataset.coords:
+            return name
+    for name in dataset.dims:
+        if name not in _TIME_DIM_CANDIDATES:
+            return str(name)
+    return None
+
+
+def _time_dim(dataset):
+    for name in _TIME_DIM_CANDIDATES:
+        if name in dataset.dims or name in dataset.coords:
+            return name
+    return None
+
+
+def _flatten_frame(dataset, obj_dim, time_dim):
+    """把 Dataset 摊平成宽表：``[obj_dim, time, var...]``。
+
+    带额外维（forecast 的 ``lead_step``）时，把该维并进列名：``<var>_leadN``。
+    """
+    import pandas as pd  # noqa: F401  (to_dataframe 需要 pandas)
+
+    frame = dataset.to_dataframe().reset_index()
+    known = set(dataset.data_vars)
+    spare = [
+        name
+        for name in frame.columns
+        if name not in (obj_dim, time_dim) and name not in known
+    ]
+    if not spare:
+        return frame
+    # 有额外维：逐个变量展开成多行再透视，最后按 (obj, time) 合并。
+    frames = []
+    for var in dataset.data_vars:
+        part = frame[[obj_dim, time_dim] + spare + [var]].copy()
+        if len(spare) == 1:
+            # 单维（最常见的 lead_step）：列名 <var>_<dim><value>，例如 flow_lead0。
+            labels = str(spare[0]) + part[spare[0]].astype(str)
+        else:
+            labels = part[spare].astype(str).agg('_'.join, axis=1)
+        part['__col'] = var + '_' + labels
+        pivoted = part.pivot_table(
+            index=[obj_dim, time_dim], columns='__col', values=var, aggfunc='first'
+        ).reset_index()
+        frames.append(pivoted)
+    merged = frames[0]
+    for other in frames[1:]:
+        merged = merged.merge(other, on=[obj_dim, time_dim], how='outer')
+    return merged
+
+
+def _frame_stats(frame, obj_dim, time_dim, dataset):
+    """从摊平后的表算 summary：对象数、步数、区间、每个变量的统计。"""
+    variables = []
+    for var in dataset.data_vars:
+        columns = [name for name in frame.columns if name == var or str(name).startswith('%s_lead' % var)]
+        unit = None
+        attrs = getattr(dataset[var], 'attrs', None) or {}
+        if 'units' in attrs:
+            unit = str(attrs['units'])
+        if not columns:
+            variables.append({'name': str(var), 'unit': unit, 'min': None, 'max': None, 'missingPct': None})
+            continue
+        # 注意不能对全 NaN 的列用 DataFrame.stack()：它默认丢 NaN，会把
+        # "整段缺测"变成"没有数据"，missingPct 就成了 null 而不是 100。
+        numeric = frame[columns].apply(lambda column: column.astype('float64'))
+        total = int(numeric.shape[0] * numeric.shape[1])
+        missing = int(numeric.isna().to_numpy().sum())
+        finite = numeric.to_numpy(dtype='float64', na_value=float('nan')).ravel()
+        finite = finite[~__import__('numpy').isnan(finite)]
+        variables.append({
+            'name': str(var),
+            'unit': unit,
+            'min': None if finite.size == 0 else float(finite.min()),
+            'max': None if finite.size == 0 else float(finite.max()),
+            'missingPct': None if total == 0 else round(missing * 100.0 / total, 4),
+        })
+
+    times = frame[time_dim] if time_dim in frame.columns else None
+    if times is not None and len(times) > 0:
+        formatted = _format_times(times)
+        time_range = [formatted[0], formatted[-1]]
+    else:
+        time_range = None
+
+    objects = frame[obj_dim].dropna().unique().tolist() if obj_dim in frame.columns else []
+    steps = int(times.nunique()) if times is not None else 0
+    return {
+        'objects': len(objects),
+        'timeSteps': steps,
+        'timeRange': time_range,
+        'variables': variables,
+    }
+
+
+def _format_times(times):
+    """时间列 → 去重排序后的 ISO 字符串列表。"""
+    import pandas as pd
+
+    values = pd.to_datetime(pd.Series(times)).drop_duplicates().sort_values()
+    out = []
+    for value in values:
+        if value.hour == 0 and value.minute == 0 and value.second == 0:
+            out.append(value.strftime('%Y-%m-%d'))
+        else:
+            out.append(value.strftime('%Y-%m-%d %H:%M:%S'))
+    return out
+
+
+def _write_csv(frame, obj_dim, time_dim, target):
+    """把摊平表写成 CSV（列顺序：对象 id, time, 变量…）。"""
+    ordered = []
+    if obj_dim in frame.columns:
+        ordered.append(obj_dim)
+    if time_dim in frame.columns:
+        ordered.append(time_dim)
+    ordered.extend([name for name in frame.columns if name not in ordered])
+    out = frame[ordered].copy()
+    if time_dim in out.columns:
+        out[time_dim] = _format_times_series(out[time_dim])
+    out.to_csv(target, index=False)
+    return os.path.getsize(target), int(len(out))
+
+
+def _format_times_series(times):
+    import pandas as pd
+
+    # 统一成 DatetimeIndex：入参可能是 Series（有 `.dt` 无 `.hour`）也可能是 Index
+    # （有 `.hour` 无 `.dt`），先归一再用一套接口，避免两处漏改。
+    parsed = pd.DatetimeIndex(pd.to_datetime(times))
+    fmt = '%Y-%m-%d'
+    if not ((parsed.hour == 0) & (parsed.minute == 0) & (parsed.second == 0)).all():
+        fmt = '%Y-%m-%d %H:%M:%S'
+    # 必须返回 list：`DatetimeIndex.strftime` 返回的是 Index，`if times:` 这类判空会炸
+    # 「The truth value of a Index is ambiguous」（真机踩过）。
+    return list(parsed.strftime(fmt))
+
+
+# ----------------------------------------------------------------------
+# catalog
+# ----------------------------------------------------------------------
+
+def _all_object_ids(obj):
+    """取全部对象 id。
+
+    上游 ``read_area(None)`` / ``read_mean_prcp(None)`` 会把 None 直接交给
+    ``.sel(basin=None)``，抛 ``KeyError: not all values found in index 'basin'``。
+    所以"省略 gage_ids"必须由插件**显式物化**成 id 列表（specs/12 R14 的同一条精神）。
+    """
+    ids = obj.read_object_ids()
+    return [str(item) for item in list(ids)]
+
+
+def _id_kind_for(reader):
+    if reader in ('grdc', 'gages', 'station'):
+        return 'station'
+    if reader == 'rsvrinflow':
+        return 'reservoir'
+    return 'basin'
+
+
+def catalog_object_ids(params):
+    reader = _require(params, 'reader')
+    obj = _construct_reader(params)
+    ids = obj.read_object_ids()
+    values = [str(item) for item in list(ids)]
+    return {
+        'ids': values,
+        'total': len(values),
+        'idKind': _id_kind_for(reader),
+    }, []
+
+
+def catalog_attributes(params):
+    variables = _require(params, 'variables', 'list')
+    obj = _construct_reader(params)
+    gage_ids = _optional_list(params, 'gageIds') or _all_object_ids(obj)
+    dataset = obj.read_attr_xrdataset([str(item) for item in gage_ids], [str(v) for v in variables])
+    if dataset is None:
+        raise HydroError(
+            'INVALID_INPUT',
+            '读取属性失败：上游返回 None（通常是变量名未被 units info 登记）。',
+            {'hint': '先确认 hydro_dataset status 返回的 variables 里有哪些属性列。'},
+        )
+    obj_dim = _object_dim(dataset) or 'basin'
+    frame = _flatten_frame(dataset, obj_dim, _time_dim(dataset) or 'time')
+    units = {}
+    for var in dataset.data_vars:
+        attrs = getattr(dataset[var], 'attrs', None) or {}
+        if 'units' in attrs:
+            units[str(var)] = str(attrs['units'])
+
+    rows = []
+    ids = [str(item) for item in frame[obj_dim].tolist()] if obj_dim in frame.columns else []
+    for position, basin_id in enumerate(ids):
+        attrs_row = {}
+        for var in dataset.data_vars:
+            column = frame[var] if var in frame.columns else None
+            if column is None:
+                continue
+            value = column.iloc[position]
+            if hasattr(value, 'item'):
+                try:
+                    value = value.item()
+                except Exception:  # pragma: no cover
+                    value = str(value)
+            if isinstance(value, float) and value != value:  # NaN
+                value = None
+            attrs_row[str(var)] = value
+        rows.append({'basinId': basin_id, 'attrs': attrs_row})
+    return {
+        'gageIds': ids,
+        'variables': [str(var) for var in dataset.data_vars],
+        'data': rows,
+        'units': units,
+    }, []
+
+
+def catalog_area(params):
+    obj = _construct_reader(params)
+    gage_ids = _optional_list(params, 'gageIds') or _all_object_ids(obj)
+    dataset = obj.read_area([str(item) for item in gage_ids])
+    if dataset is None:
+        raise HydroError(
+            'INVALID_INPUT',
+            '该数据集的属性表没有 area 列，无法读取面积。',
+            {'hint': '用 hydro_catalog {action:"attributes"} 看可用属性列。'},
+        )
+    obj_dim = _object_dim(dataset) or 'basin'
+    ids = [str(item) for item in dataset[obj_dim].values.tolist()]
+    areas = dataset['area'].values.tolist()
+    data = []
+    for basin_id, area in zip(ids, areas):
+        value = float(area)
+        if value != value:  # NaN
+            value = None
+        data.append({'basinId': basin_id, 'area_km2': value})
+    return {'data': data}, []
+
+
+def catalog_mean_prcp(params):
+    unit = params.get('unit') or 'mm/d'
+    obj = _construct_reader(params)
+    gage_ids = _optional_list(params, 'gageIds') or _all_object_ids(obj)
+    columns = _attribute_columns(obj)
+    usable = [name for name in ('pre_mm_syr', 'p_mean') if name in columns]
+    if not usable:
+        raise HydroError(
+            'INVALID_INPUT',
+            '该数据集的属性表既没有 pre_mm_syr 也没有 p_mean（年均降水）列，无法计算 mean_prcp。',
+            {'hint': '可用属性列：%s' % (', '.join(columns) if columns else '(未知)')},
+        )
+    dataset = obj.read_mean_prcp([str(item) for item in gage_ids], unit)
+    if dataset is None:
+        raise HydroError(
+            'INVALID_INPUT',
+            '读取 mean_prcp 失败：上游返回 None。',
+            {'hint': '确认 unit 取值（mm/d, mm/h, mm/3h, mm/8d, mm/M）与属性表列名。'},
+        )
+    obj_dim = _object_dim(dataset) or 'basin'
+    ids = [str(item) for item in dataset[obj_dim].values.tolist()]
+    values = dataset['pre_mm_syr'].values.tolist() if 'pre_mm_syr' in dataset.data_vars else []
+    if not values:
+        var_name = list(dataset.data_vars)[0]
+        values = dataset[var_name].values.tolist()
+    data = []
+    for basin_id, value in zip(ids, values):
+        number = float(value)
+        if number != number:
+            number = None
+        data.append({'basinId': basin_id, 'mean_prcp': number})
+    # converted 必须如实：读上游写进 attrs 的单位判断，caravan 零换算恒 false。
+    attrs = getattr(dataset[list(dataset.data_vars)[0]], 'attrs', None) or {}
+    converted = bool(attrs.get('units')) or _reader_converts_mean_prcp(obj)
+    return {'unit': unit, 'data': data, 'converted': converted}, []
+
+
+def _reader_converts_mean_prcp(obj):
+    """按 reader 家族判断上游是否真的做了单位换算。"""
+    name = type(obj).__name__
+    # SelfMadeHydroDataset 家族会除 365/8760/... 并写 attrs；Caravan 明确忽略 unit。
+    return name in (
+        'SelfMadeHydroDataset',
+        'LongTermDataset',
+        'SelfMadeForecastDataset',
+        'StationHydroDataset',
+        'TgHydroDatasource',
+        'FloodEventDatasource',
+    )
+
+
+def _attribute_columns(obj):
+    """取属性列名。
+
+    ``get_attributes_cols()`` 会按 units info 过滤（未登记的属性列被丢掉），
+    所以它可能返回空数组——那种情况下退回直接读 attributes 表的列名，
+    否则 hint 里的"可用属性列"会是"(未知)"，对用户毫无帮助。
+    """
+    getter = getattr(obj, 'get_attributes_cols', None)
+    if callable(getter):
+        try:
+            columns = [str(item) for item in list(getter())]
+            if columns:
+                return columns
+        except Exception as error:  # pragma: no cover
+            _diag('get_attributes_cols 失败：%s' % error)
+    reader = getattr(obj, 'read_attributes', None)
+    if callable(reader):
+        try:
+            frame = reader()
+            if frame is not None and hasattr(frame, 'columns'):
+                return [str(item) for item in list(frame.columns)]
+        except Exception as error:  # pragma: no cover
+            _diag('read_attributes 失败：%s' % error)
+    return []
+
+
+def catalog_station_info(params):
+    obj = _construct_reader(params)
+    reader = _require(params, 'reader')
+    if reader != 'station':
+        raise HydroError(
+            'INVALID_INPUT',
+            '该数据集（reader=%s）不支持 station_info。' % reader,
+            {'hint': 'station_info 只用于 reader=station 的数据集。'},
+        )
+    result = obj.read_station_info()
+    mapping, summary = result
+    stations = []
+    if mapping is not None and hasattr(mapping, 'to_dict'):
+        records = mapping.to_dict('records')
+        summary_map = {}
+        if summary is not None and hasattr(summary, 'to_dict'):
+            for row in summary.to_dict('records'):
+                summary_map[str(row.get('basin_id'))] = row
+        for row in records:
+            basin_id = str(row.get('basin_id'))
+            extra = summary_map.get(basin_id, {})
+            stations.append({
+                'id': str(row.get('station_id')),
+                'basinId': basin_id,
+                'lat': _as_float(extra.get('lat')),
+                'lon': _as_float(extra.get('lon')),
+                'name': None if extra.get('name') is None else str(extra.get('name')),
+            })
+    return {'stations': stations, 'total': len(stations)}, []
+
+
+def _as_float(value):
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number:  # NaN
+        return None
+    return number
+
+
+def catalog_tg_info(params):
+    obj = _construct_reader(params)
+    reader = _require(params, 'reader')
+    if reader != 'tghydro':
+        raise HydroError(
+            'INVALID_INPUT',
+            '该数据集（reader=%s）不支持 tg_info。' % reader,
+            {'hint': 'tg_info 只用于 reader=tghydro 的数据集。'},
+        )
+    graph = obj.read_graph_data(as_numpy=True)
+    edges = graph.get('edge_index')
+    edge_count = int(edges.shape[1]) if edges is not None and hasattr(edges, 'shape') else 0
+    node_ids = [str(item) for item in graph.get('node_ids') or []]
+    mask = list(graph.get('node_mask') or [])
+    types = {
+        'outlet': sum(1 for flag in mask if flag is True),
+        'source': sum(1 for flag in mask if flag is not True),
+    }
+    return {
+        'nodes': {'total': len(node_ids), 'types': types, 'sample': node_ids[:5]},
+        'edges': {'total': edge_count},
+    }, []
+
+
+def catalog_crd_info(params):
+    obj = _construct_reader(params)
+    reader = _require(params, 'reader')
+    if reader != 'crd':
+        raise HydroError(
+            'INVALID_INPUT',
+            '该数据集（reader=%s）不支持 crd_info。' % reader,
+            {'hint': 'crd_info 只用于 reader=crd 的数据集。'},
+        )
+    info = obj.read_reservoir_info()
+    reservoirs = []
+    if info is not None and hasattr(info, 'to_dict'):
+        for row in info.to_dict('records'):
+            capacity = None
+            for key in ('capacity', 'Capacity', 'CAP', 'capacity_m3'):
+                if key in row:
+                    capacity = _as_float(row.get(key))
+                    break
+            reservoirs.append({
+                'id': str(row.get('res_id') or row.get('reservoir_id') or row.get('GRAND_ID') or ''),
+                'name': None if row.get('res_name') is None else str(row.get('res_name')),
+                'capacity_m3': capacity,
+            })
+    return {'reservoirs': reservoirs, 'total': len(reservoirs)}, []
+
+
+# ----------------------------------------------------------------------
+# series
+# ----------------------------------------------------------------------
+
+EMPTY_VARS_MESSAGE = 'must all be in Data variables'
+
+
+def _dataset_name(params):
+    """上游的 `dataset_name` 就是数据目录的 basename（`HydroData.__init__` 里取的）。"""
+    uri = params.get('uri')
+    if not isinstance(uri, str) or uri == '':
+        return ''
+    return os.path.basename(os.path.normpath(uri))
+
+
+def _cache_dir():
+    """上游缓存目录（`hydrodatasource.configs.config.CACHE_DIR`）；取不到返回 None。
+
+    上游把它建在 `~/hydro_setting.yml` 的 `storage.cache` 下，插件不接管那个文件，
+    所以这里只是**读**它来定位可能要清理的过期批次文件。
+    """
+    try:
+        from hydrodatasource.configs import config as conf
+        cache = getattr(conf, 'CACHE_DIR', None)
+        if isinstance(cache, str) and cache:
+            return cache
+    except Exception:  # pragma: no cover - 上游结构变动时不该让主流程失败
+        return None
+    return None
+
+
+def _clear_stale_batches(dataset_name):
+    """删掉某个数据集的批次缓存（`<dataset>_*.nc`），返回删掉的文件数。
+
+    为什么需要：上游按 `dataset_name` 前缀缓存批处理结果，**不校验源 CSV 是否变过**。
+    用户把列名从 `flow(mm/d)` 改成 `flow`（units info 未登记带单位的列名）之后，
+    旧的空批次仍会被命中，于是永远报 `var_lst must all be in Data variables: *empty*`，
+    看起来像是数据没写好。删掉这批派生缓存即可自愈——它们随时能重新生成。
+    """
+    cache = _cache_dir()
+    if cache is None or not dataset_name:
+        return 0
+    pattern = os.path.join(cache, dataset_name + '_*.nc')
+    removed = 0
+    for path in glob.glob(pattern):
+        try:
+            os.remove(path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _series_read_one(params, action, reader, obj):
+    """调对应的上游读取方法，返回原始结果。"""
+    gage_ids = _optional_list(params, 'gageIds')
+    station_ids = _optional_list(params, 'stationIds')
+    time_range = _require(params, 'timeRange', 'list')
+    variables = _optional_list(params, 'variables')
+    time_unit = params.get('timeUnit')
+
+    if action == 'read_forecast':
+        return obj.read_forecast_xrdataset(
+            [str(item) for item in gage_ids],
+            [str(item) for item in time_range],
+            [str(item) for item in variables],
+        )
+    if action == 'read_station_ts':
+        return obj.read_station_ts_xrdataset(
+            [str(item) for item in station_ids],
+            [str(item) for item in time_range],
+            [str(item) for item in variables],
+        )
+    if action == 'read_grdc':
+        return obj.read_streamflow_xrdataset(
+            [str(item) for item in station_ids],
+            [str(item) for item in time_range],
+            [str(item) for item in variables],
+        )
+    if reader == 'floodevent' and hasattr(obj, 'read_ts_xrdataset_augmented'):
+        kwargs = {}
+        if time_unit:
+            kwargs['time_unit'] = str(time_unit)
+        return obj.read_ts_xrdataset_augmented(
+            [str(item) for item in gage_ids],
+            [str(item) for item in time_range],
+            [str(item) for item in variables],
+            **kwargs
+        )
+    return obj.read_ts_xrdataset(
+        [str(item) for item in gage_ids],
+        [str(item) for item in time_range],
+        [str(item) for item in variables],
+    )
+
+
+def _series_result(params, action, artifact_dir):
+    """执行一次 series 读取，返回 (data, warnings)。"""
+    reader = _require(params, 'reader')
+    obj = _construct_reader(params)
+    warnings = []
+
+    try:
+        raw = _series_read_one(params, action, reader, obj)
+    except ValueError as error:
+        # 上游按数据集名缓存批次、不校验源文件是否变过：改过 CSV 列名后旧批次仍会被命中，
+        # 表现为 "var_lst must all be in Data variables: *empty*"。清一次派生缓存再试。
+        if EMPTY_VARS_MESSAGE not in str(error):
+            raise
+        dataset_name = _dataset_name(params)
+        removed = _clear_stale_batches(dataset_name)
+        if removed == 0:
+            raise
+        warnings.append(
+            '上游批次缓存与当前数据不一致（通常是改过 CSV 列名），已清理 %d 个过期缓存文件并重试。'
+            % removed
+        )
+        raw = _series_read_one(params, action, reader, obj)
+    unit_map = _as_unit_map(raw, params.get('timeUnit'))
+    if not unit_map:
+        raise HydroError(
+            'UPSTREAM_ERROR',
+            '上游读取没有返回可用数据集（reader=%s，action=%s）。' % (reader, action),
+            {'retryable': True, 'hint': '确认数据集目录结构完整（timeseries/<unit>/ 与 units info 文件）。'},
+        )
+    time_unit = params.get('timeUnit')
+    if time_unit and str(time_unit) in unit_map:
+        unit_map = {str(time_unit): unit_map[str(time_unit)]}
+    if len(unit_map) > 1:
+        raise HydroError(
+            'INVALID_INPUT',
+            '该数据集有多个时间步长：%s。请指定 timeUnit。' % ', '.join(sorted(unit_map)),
+            {'hint': '用 hydro_dataset status 查看 timeUnits。'},
+        )
+
+    files = []
+    summary = None
+    for unit_name, dataset in unit_map.items():
+        data, part_summary = _write_unit(dataset, unit_name, artifact_dir, len(unit_map) > 1)
+        files.append(data)
+        summary = part_summary
+    return {
+        'action': action,
+        'summary': summary,
+        'files': files,
+    }, warnings
+
+
+def _write_unit(dataset, unit_name, artifact_dir, multi):
+    """把一个时间步长的 Dataset 落成 CSV，返回 (文件信息, summary)。"""
+    obj_dim = _object_dim(dataset)
+    time_dim = _time_dim(dataset)
+    if obj_dim is None or time_dim is None:
+        raise HydroError(
+            'UPSTREAM_ERROR',
+            '上游返回的 Dataset 缺少对象维或时间维（dims=%s）。' % (list(dataset.dims),),
+            {'retryable': False},
+        )
+    frame = _flatten_frame(dataset, obj_dim, time_dim)
+    stats = _frame_stats(frame, obj_dim, time_dim, dataset)
+    name = 'data-%s.csv' % unit_name if multi else 'data.csv'
+    target = os.path.join(artifact_dir, name)
+    if not os.path.isdir(artifact_dir):
+        os.makedirs(artifact_dir)
+    size, rows = _write_csv(frame, obj_dim, time_dim, target)
+    variables = {}
+    for var in dataset.data_vars:
+        attrs = getattr(dataset[var], 'attrs', None) or {}
+        variables[str(var)] = str(attrs['units']) if 'units' in attrs else None
+
+    summary = {
+        'basins': stats['objects'],
+        'timeSteps': stats['timeSteps'],
+        'timeRange': stats['timeRange'],
+        'dim': obj_dim,
+        'variables': stats['variables'],
+    }
+    file_info = {
+        'name': name,
+        'timeUnit': unit_name,
+        'rows': rows,
+        'bytes': size,
+        'dim': obj_dim,
+        'variables': variables,
+        'upstreamReturnShape': 'dict',
+    }
+    return file_info, summary
+
+
+def series_read(params, artifact_dir):
+    action = params.get('action') or 'read_ts'
+    if action == 'read_rsvr_inflow':
+        return _series_read_rsvr(params, artifact_dir)
+    return _series_result(params, action, artifact_dir)
+
+
+def _series_read_rsvr(params, artifact_dir):
+    reader = _require(params, 'reader')
+    obj = _construct_reader(params)
+    if not hasattr(obj, 'read_rsvr_inflow'):
+        raise HydroError(
+            'INVALID_INPUT',
+            '该数据集（reader=%s）不支持 read_rsvr_inflow。' % reader,
+            {'hint': 'read_rsvr_inflow 只用于 reader=rsvrinflow 的数据集。'},
+        )
+    warnings = [
+        '上游 read_rsvr_inflow() 不接受任何参数：读全部水库、用全局最早日期出全时段'
+        '（早于 1980 会整体截到 1980-01-01）。时间过滤与水库筛选都是事后做的。'
+    ]
+    raw = obj.read_rsvr_inflow()
+    obj_dim = _object_dim(raw)
+    time_dim = _time_dim(raw)
+    if obj_dim is None or time_dim is None or not list(raw.data_vars):
+        raise HydroError(
+            'UPSTREAM_ERROR',
+            '上游 read_rsvr_inflow() 没有返回可用数据。',
+            {'retryable': True},
+        )
+    reservoirs = _optional_list(params, 'basins')
+    frame = _flatten_frame(raw, obj_dim, time_dim)
+    if reservoirs:
+        wanted = [str(item) for item in reservoirs]
+        frame = frame[frame[obj_dim].astype(str).isin(wanted)]
+        if frame.empty:
+            raise HydroError(
+                'INVALID_INPUT',
+                '指定的水库 id 在数据里都不存在：%s。' % ', '.join(wanted[:5]),
+                {'hint': '用 hydro_catalog {action:"crd_info"} 或直接看 rsvr_info.csv 确认 id。'},
+            )
+    stats = _frame_stats(frame, obj_dim, time_dim, raw)
+    target = os.path.join(artifact_dir, 'data.csv')
+    if not os.path.isdir(artifact_dir):
+        os.makedirs(artifact_dir)
+    size, rows = _write_csv(frame, obj_dim, time_dim, target)
+    start = stats['timeRange'][0] if stats['timeRange'] else None
+    truncated = bool(start == '1980-01-01')
+    variables = {}
+    for var in raw.data_vars:
+        attrs = getattr(raw[var], 'attrs', None) or {}
+        variables[str(var)] = str(attrs['units']) if 'units' in attrs else None
+    return {
+        'action': 'read_rsvr_inflow',
+        'summary': {
+            'basins': stats['objects'],
+            'timeSteps': stats['timeSteps'],
+            'timeRange': stats['timeRange'],
+            'dim': obj_dim,
+            'variables': stats['variables'],
+            'truncatedBefore1980': truncated,
+        },
+        'files': [{
+            'name': 'data.csv',
+            'timeUnit': None,
+            'rows': rows,
+            'bytes': size,
+            'dim': obj_dim,
+            'variables': variables,
+            'upstreamReturnShape': 'dataset',
+        }],
+    }, warnings
+
+
+def series_read_multi(params, artifact_dir):
+    """跨数据集读取：逐个读再按对象维拼起来（不用坏掉的 MultiDatasetReader）。"""
+    datasets = params.get('datasets')
+    if not isinstance(datasets, list) or len(datasets) == 0:
+        raise HydroError('INVALID_INPUT', '缺少参数 datasets（已登记数据集 id 数组）。')
+    variables = _optional_list(params, 'variables')
+    warnings = []
+    frames = []
+    by_dataset = {}
+    unit_name = None
+    obj_dim_used = None
+    time_dim_used = None
+
+    for entry in datasets:
+        if not isinstance(entry, dict):
+            raise HydroError('INVALID_INPUT', 'datasets 里每一项必须是 {id, reader, uri}。')
+        one = dict(params)
+        one.pop('datasets', None)
+        one['reader'] = entry.get('reader')
+        one['uri'] = entry.get('uri')
+        one['timeUnits'] = entry.get('timeUnits') or params.get('timeUnits')
+        dataset_id = str(entry.get('id'))
+        raw = _series_read_one(one, 'read_ts', one['reader'], _construct_reader(one))
+        unit_map = _as_unit_map(raw, params.get('timeUnit'))
+        if not unit_map:
+            warnings.append('数据集 %s 没有返回数据，已跳过。' % dataset_id)
+            continue
+        if unit_name is None:
+            unit_name = sorted(unit_map)[0]
+        if unit_name not in unit_map:
+            warnings.append('数据集 %s 没有时间步长 %s，已跳过。' % (dataset_id, unit_name))
+            continue
+        dataset = unit_map[unit_name]
+        obj_dim = _object_dim(dataset)
+        time_dim = _time_dim(dataset)
+        obj_dim_used = obj_dim_used or obj_dim
+        time_dim_used = time_dim_used or time_dim
+        frame = _flatten_frame(dataset, obj_dim, time_dim)
+        # 对象 id 加数据集后缀，避免跨数据集撞名
+        frame[obj_dim] = frame[obj_dim].astype(str) + '@' + dataset_id
+        frames.append(frame)
+        by_dataset[dataset_id] = {
+            'basins': int(frame[obj_dim].nunique()),
+            'timeSteps': int(frame[time_dim].nunique()),
+        }
+
+    if not frames:
+        raise HydroError(
+            'UPSTREAM_ERROR',
+            '所有数据集都没有返回数据。',
+            {'retryable': True, 'hint': '逐个用 hydro_series read_ts 确认哪个数据集有问题。'},
+        )
+
+    import pandas as pd
+
+    merged = pd.concat(frames, ignore_index=True, sort=False)
+    obj_dim = obj_dim_used or 'basin'
+    time_dim = time_dim_used or 'time'
+    target = os.path.join(artifact_dir, 'data.csv')
+    if not os.path.isdir(artifact_dir):
+        os.makedirs(target and artifact_dir)
+    size, rows = _write_csv(merged, obj_dim, time_dim, target)
+    times = merged[time_dim]
+    formatted = _format_times(times)
+    return {
+        'action': 'read_multi',
+        'summary': {
+            'basins': int(merged[obj_dim].nunique()),
+            'timeSteps': int(len(formatted)),
+            'timeRange': [formatted[0], formatted[-1]] if formatted else None,
+            'dim': obj_dim,
+            'variables': [{'name': str(name), 'unit': None, 'min': None, 'max': None, 'missingPct': None}
+                          for name in (variables or [])],
+        },
+        # 逐数据集的规模统计放在**顶层**：JS 侧 `series.logic.js` 的 shapeResult 读的是
+        # `data.byDataset`，放进 summary 会被静默丢掉（真机踩过：返回 {} 而不是空）。
+        'byDataset': by_dataset,
+        'files': [{
+            'name': 'data.csv',
+            'timeUnit': unit_name,
+            'rows': rows,
+            'bytes': size,
+            'dim': obj_dim,
+            'variables': {},
+            'upstreamReturnShape': 'concat',
+        }],
+    }, warnings
+
+
+# ----------------------------------------------------------------------
+# 入口
+# ----------------------------------------------------------------------
+
+def materialize_vector(params, artifact_dir):
+    """把「一个流域（或站点）+ 一个变量」的时序落成两列 CSV（time,value）。
+
+    这是 DataSpec 第三形态（`{dataset, basinId, variable, timeRange?}`）的唯一实现：
+    下游四个工具（inspect/diagnose/plot/convert）只认 CSV/JSON/NPZ 文件，
+    这里把数据集物化成一份标准 CSV，那四个工具就完全不用改。
+
+    只取单变量单对象：多列宽表交给 `hydro_series`（那是给人看的产物），
+    物化文件是给工具当输入用的，保持两列最不容易出错。
+    """
+    reader = _require(params, 'reader')
+    basin_id = _require(params, 'basinId')
+    variable = _require(params, 'variable')
+    time_range = _require(params, 'timeRange', 'list')
+    out_path = _require(params, 'outPath')
+
+    probe = dict(params)
+    probe['gageIds'] = [basin_id]
+    probe['stationIds'] = [basin_id]
+    probe['variables'] = [variable]
+
+    obj = _construct_reader(params)
+    raw = _series_read_one(probe, 'read_ts', reader, obj)
+    unit_map = _as_unit_map(raw, params.get('timeUnit'))
+    if not unit_map:
+        raise HydroError(
+            'UPSTREAM_ERROR',
+            '上游没有返回任何数据（数据集 %s 在 %s 区间内可能没有记录）。' % (
+                params.get('datasetId') or '',
+                time_range,
+            ),
+            {'hint': '用 hydro_dataset {action:"status"} 看该数据集的近似时间范围。'},
+        )
+
+    time_unit = params.get('timeUnit')
+    if not isinstance(time_unit, str) or time_unit == '':
+        time_unit = sorted(unit_map)[0]
+    dataset = unit_map.get(time_unit)
+    if dataset is None:
+        raise HydroError(
+            'INVALID_INPUT',
+            '数据集没有时间步长 %s 的数据。' % time_unit,
+            {'hint': '可用步长：%s' % ', '.join(sorted(unit_map))},
+        )
+
+    if variable not in dataset.data_vars:
+        raise HydroError(
+            'INVALID_INPUT',
+            '数据集没有变量 "%s"。' % variable,
+            {'hint': '可用变量：%s' % ', '.join(str(name) for name in dataset.data_vars)},
+        )
+
+    obj_dim = _object_dim(dataset)
+    time_dim = _time_dim(dataset)
+    if obj_dim is None or time_dim is None:
+        raise HydroError(
+            'UPSTREAM_ERROR',
+            '上游返回的 Dataset 缺少对象维或时间维（dims=%s）。' % (list(dataset.dims),),
+        )
+
+    obj_ids = [str(item) for item in dataset[obj_dim].values]
+    if basin_id not in obj_ids:
+        raise HydroError(
+            'INVALID_INPUT',
+            '数据集里没有 id "%s"。' % basin_id,
+            {'hint': '可用 id（最多列 20 个）：%s' % ', '.join(obj_ids[:20])},
+        )
+
+    series = dataset[variable].sel({obj_dim: basin_id})
+    frame = series.to_dataframe().reset_index()
+    times = _format_times_series(list(frame[time_dim]))
+    values = frame[variable].to_numpy(dtype='float64', na_value=float('nan'))
+
+    directory = os.path.dirname(out_path)
+    if directory and not os.path.isdir(directory):
+        os.makedirs(directory)
+    tmp_path = out_path + '.partial'
+    with open(tmp_path, 'w', encoding='utf-8', newline='') as handle:
+        handle.write('time,value\n')
+        for stamp, value in zip(times, values):
+            if value != value or value in (float('inf'), float('-inf')):
+                handle.write('%s,\n' % stamp)
+            else:
+                handle.write('%s,%s\n' % (stamp, repr(float(value))))
+    os.replace(tmp_path, out_path)
+
+    attrs = getattr(dataset[variable], 'attrs', None) or {}
+    unit = str(attrs['units']) if 'units' in attrs else None
+    finite = [float(item) for item in values if item == item and item not in (float('inf'), float('-inf'))]
+    size = os.path.getsize(out_path)
+    return {
+        'path': out_path,
+        'rows': len(times),
+        'bytes': size,
+        'timeUnit': time_unit,
+        'unit': unit,
+        'timeRange': [times[0], times[-1]] if times else None,
+        'min': min(finite) if finite else None,
+        'max': max(finite) if finite else None,
+        'missingPct': round(100.0 * (len(times) - len(finite)) / len(times), 6) if times else None,
+    }, []
+
+
+CATALOG_OPS = {
+    'catalog_object_ids': catalog_object_ids,
+    'catalog_attributes': catalog_attributes,
+    'catalog_area': catalog_area,
+    'catalog_mean_prcp': catalog_mean_prcp,
+    'catalog_station_info': catalog_station_info,
+    'catalog_tg_info': catalog_tg_info,
+    'catalog_crd_info': catalog_crd_info,
+}
+
+SERIES_OPS = {
+    'series_read': series_read,
+    'series_read_multi': series_read_multi,
+    'materialize_vector': materialize_vector,
+}
+
+
+def main(argv=None):
+    argv = list(sys.argv if argv is None else argv)
+    # 关键：上游会往 stdout `print()`（例如
+    # "Successfully read from data cache: ..."）。信封协议要求 stdout 只有一行
+    # JSON，所以执行期间把 sys.stdout 指向 stderr，真正的 stdout 留在信封上用。
+    envelope_stream = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        request = _read_request(argv)
+        params = request.get('params') or {}
+        if not isinstance(params, dict):
+            raise HydroError('INVALID_INPUT', 'params 必须是对象。')
+        op = params.get('op')
+        if not isinstance(op, str) or op == '':
+            raise HydroError('INVALID_INPUT', '缺少 params.op。')
+        artifact_dir = request.get('artifactDir') or params.get('artifactDir')
+
+        warnings = []
+        if op in CATALOG_OPS:
+            data, warnings = CATALOG_OPS[op](params)
+        elif op in SERIES_OPS:
+            if not isinstance(artifact_dir, str) or artifact_dir == '':
+                raise HydroError('INVALID_INPUT', '缺少 artifactDir（时序产物目录）。')
+            data, warnings = SERIES_OPS[op](params, artifact_dir)
+        else:
+            raise HydroError(
+                'INVALID_INPUT',
+                '未知的 op "%s"。' % op,
+                {'hint': '可用 op：%s' % ', '.join(sorted(list(CATALOG_OPS) + list(SERIES_OPS)))},
+            )
+
+        payload = {
+            'ok': True,
+            'schemaVersion': ENVELOPE_SCHEMA_VERSION,
+            'data': data,
+            'artifacts': [],
+            'warnings': warnings,
+        }
+    except HydroError as error:
+        sys.stdout = envelope_stream
+        return _emit_failure(error, envelope_stream)
+    except Exception as error:  # noqa: BLE001 - 兜底：任何异常都要输出失败信封
+        sys.stdout = envelope_stream
+        return _emit_failure(error, envelope_stream)
+    sys.stdout = envelope_stream
+    _emit(payload, envelope_stream)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

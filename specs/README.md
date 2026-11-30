@@ -90,7 +90,7 @@ Python 运行脚本时会把**脚本所在目录**插入 `sys.path[0]`。因此 
 | [09-tool-convert](09-tool-convert.md) | `tools/convert` | P4 | implemented（真机验证） |
 | [10-env-data](10-env-data.md) | `env` + 数据层配置 | P8-1 | implemented（锁文件真机装 104 包） |
 | [11-tool-dataset](11-tool-dataset.md) | `tools/dataset` | P8-2 | implemented（真机冒烟） |
-| [12-catalog-series](12-catalog-series.md) | `tools/catalog` + `tools/series` | P8-3 | approved |
+| [12-catalog-series](12-catalog-series.md) | `tools/catalog` + `tools/series` | P8-3 | implemented（真机冒烟） |
 
 ## 豁免
 

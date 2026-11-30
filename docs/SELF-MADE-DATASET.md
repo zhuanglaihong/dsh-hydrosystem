@@ -68,6 +68,13 @@ time,streamflow,precipitation
   `read_attr_xrdataset` 抛 `IndexError`——数据集看着在，却完全读不了。
 - **只有登记在这里的列才会被读**：CSV 里多出来的列会被静默忽略。`area` 是例外，
   它由 `attributes.csv` 提供且固定按 km² 解释。
+- **列名必须与这里的键完全一致**（`flow`，不是 `flow(mm/d)`）：上游做的是
+  "CSV 列名 ∩ units info 键"，对不上就整列丢掉，最后报
+  `ValueError: var_lst must all be in Data variables: *empty*`——错误信息完全看不出是列名问题。
+  单位写在 units info 里，不要写进列名。
+- 改过列名/单位后如果读到空数据集：上游按数据集名缓存批次、不校验源文件是否变过。
+  插件会自动清理**该数据集**的过期缓存并重试一次（`warnings` 里会说明）；
+  也可以手工删掉上游缓存目录里 `<数据集名>_*.nc` 再试。
 - `hydro_dataset {action:"create_template"}` 会自动生成这个文件（默认
   `{"flow": "<时间步长对应的径流深单位>"}`：`1h`→`mm/h`、`3h`→`mm/3h`、`1D`→`mm/d`、
   `8D`→`mm/8d`、`1M`→`mm/M`）。
@@ -79,12 +86,12 @@ time,streamflow,precipitation
 1. **探查**：agent 用 bash/python 看原始数据长什么样（列名、时间格式、缺测值标记）。
 2. **读模板**：agent 读这份 `SELF-MADE-DATASET.md`。
 3. **转换**：agent 用 python/pandas 写脚本把原始数据变成标准布局：
-   - 列名：`time` + 英文变量名
+   - 列名：`time` + 英文变量名（变量名要与 `timeseries/<unit>_units_info.json` 的键**完全一致**）
    - 时间：`YYYY-MM-DD`
    - attributes.csv：`basin_id,area`
    - 文件名 = basin_id
 4. **校验**：agent 调 `hydro_inspect({path: "<output>/timeseries/1D/<basin>.csv", timeColumn: "time"})`，确认无报错。
-5. **登记**：agent 调 `hydro_dataset register --id <数据集名> --path <output>`。
+5. **登记**：agent 调 `hydro_dataset {action:"register_local", id, reader:"selfmade", path, timeUnit}`。
 6. **完成**：`hydro_dataset list` 可见，`hydro_catalog` 可查，`hydro_series` 可取。
 
 > 直接用 `hydro_dataset {action:"create_template"}` 生成骨架最省事：目录树、`attributes.csv`

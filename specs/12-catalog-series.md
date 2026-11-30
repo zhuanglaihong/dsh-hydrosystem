@@ -1,9 +1,9 @@
 # 12 — 工具 `hydro_catalog` + `hydro_series` + DataSpec 第三形态
 
-> 状态：approved（rev4：catalog 七个 action 与真实上游方法逐一对应、`mean_prcp` 按家族检查列名；rev3 已按两路审阅 P0/P1 修订）
+> 状态：implemented（rev5：真机冒烟 `scripts/smoke-p8-3.mjs` 通过；补 R18–R21 四条真机事故约束）
 > 阶段：P8-3
 > 依赖：10-env-data · 11-tool-dataset
-> 对应实现：`src/packages/hydrodataset/tools/{catalog,series}.{js,logic.js}` · `src/packages/hydrodataset/python/hydrodataset_ops.py`
+> 对应实现：`src/packages/hydrodataset/tools/{catalog,series}.{js,logic.js}` · `src/packages/hydrodataset/python/dataset_ops.py` · `src/data/{series-resolver,materialize}.js`
 
 ## 1. 背景与范围
 
@@ -41,7 +41,7 @@
 |---|---|---|---|---|
 | `action` | `'object_ids' \| 'attributes' \| 'area' \| 'mean_prcp' \| 'station_info' \| `tg_info` \| `crd_info`` | ✅ | — | 操作 |
 | `dataset` | string | ✅ | — | 已登记的数据集 id |
-| `gage_ids` | string[] | attributes / area / mean_prcp 可选 | 省略=全部（**由插件显式物化**） | 流域 ID |
+| `gageIds` | string[] | attributes / area / mean_prcp 可选 | 省略=全部（**由插件显式物化**） | 流域 ID |
 | `variables` | string[] | attributes **必填** | — | 属性变量名 |
 | `unit` | string | mean_prcp 可选 | `mm/d` | 目标单位（上游支持 mm/d,mm/h,mm/3h,mm/8d,mm/M） |
 | `limit` | number | object_ids 可选 | 无 | 截断数量 |
@@ -78,7 +78,7 @@
   idKind: 'basin' | 'station' | 'reservoir', hints: [] }
 
 // attributes（不落产物）
-{ action:'attributes', dataset, gage_ids: string[], variables: string[],
+{ action:'attributes', dataset, gageIds: string[], variables: string[],
   data: Array<{ basinId: string, attrs: Record<string, number|string> }>,
   units: Record<string,string>, hints: [] }
 
@@ -92,7 +92,7 @@
   hints: [] }
 
 // station_info
-{ action:'station_info', dataset, stations: Array<{id,name,lat,lon,basin_id}>, total, hints: [] }
+{ action:'station_info', dataset, stations: Array<{id,name,lat,lon,basinId}>, total, hints: [] }
 
 // tg_info
 { action:'tg_info', dataset, nodes: { total:number, types: Record<string,number> }, hints: [] }
@@ -110,8 +110,8 @@
 | `action` | `'read_ts' \| 'read_multi' \| 'read_forecast' \| 'read_station_ts' \| `read_grdc` \| `read_rsvr_inflow`` | ✅ | — | 操作 |
 | `dataset` | string | read_ts / read_forecast / read_station_ts / read_grdc / read_rsvr_inflow 必填 | — | 数据集 id |
 | `datasets` | string[] | read_multi 必填 | — | 多个数据集 id |
-| `gage_ids` | string[] | read_ts / read_multi **必填非空**；read_rsvr_inflow 忽略 | — | 流域 ID |
-| `station_ids` | string[] | read_station_ts / read_grdc **必填非空** | — | 站点 ID（内部映射为 `station_id_lst`） |
+| `gageIds` | string[] | read_ts / read_multi **必填非空**；read_rsvr_inflow 忽略 | — | 流域 ID |
+| `stationIds` | string[] | read_station_ts / read_grdc **必填非空** | — | 站点 ID（内部映射为 `station_id_lst`） |
 | `timeRange` | `[string,string]` | **除 `read_rsvr_inflow` 外全部 action 必填** | — | `[YYYY-MM-DD, YYYY-MM-DD]` |
 | `variables` | string[] | **除 read_rsvr_inflow 外必填非空** | — | 变量名 |
 | `timeUnit` | string | 数据集有多个时间步长时必填 | 单步长时自动取 | `1h/3h/1D/8D/1M` |
@@ -119,7 +119,7 @@
 
 **关键规则**：
 
-- **`timeRange` 必填、`gage_ids`/`station_ids` 必填非空。** 没有"省略=全部"的语义——那会让一次调用对 CAMELS 671×35 年做全量拉取，而上游 cache 稀疏时是"整段切片 + 逐 batch 建缓存"的密集 IO，会 OOM 或跑几十分钟。
+- **`timeRange` 必填、`gageIds`/`stationIds` 必填非空。** 没有"省略=全部"的语义——那会让一次调用对 CAMELS 671×35 年做全量拉取，而上游 cache 稀疏时是"整段切片 + 逐 batch 建缓存"的密集 IO，会 OOM 或跑几十分钟。
 - **规模守卫**：`basins × 时间步数 × 变量数 > 1e8` → `INVALID_INPUT`，message 给出实际乘积并建议缩小。阀值来自配置 `maxSeriesCells`（默认 1e8）。
 - **多时间步长**：`read_ts` 返回的是 `dict[time_unit, Dataset]`。若数据集只有 1 个 unit → 自动取；>1 个且没给 `timeUnit` → `INVALID_INPUT` 列出可用 units。
 
@@ -131,7 +131,7 @@
 // read_ts / read_station_ts / read_grdc
 {
   action: 'read_ts', dataset, timeUnit,
-  gage_ids: string[], timeRange: [string,string], variables: string[],
+  gageIds: string[], timeRange: [string,string], variables: string[],
   summary: {
     basins: number, timeSteps: number, timeRange: [string,string],
     dim: 'basin' | 'station',                 // station 类为 'station'
@@ -242,7 +242,7 @@ DataSpec{dataset,basinId,variable}
 |---|---|
 | R1 | `dataset` 未登记 → `INVALID_INPUT`（提示先 `hydro_dataset register_local`） |
 | R2 | action 不适用于该 reader → `INVALID_INPUT`，列出支持的 action |
-| R3 | `gage_ids`/`station_ids` **空数组或省略** → `INVALID_INPUT`。**不存在"空=全部"**；要全部请先调 `catalog {action:'object_ids'}` 显式取 id 列表（R14） |
+| R3 | `gageIds`/`stationIds` **空数组或省略** → `INVALID_INPUT`。**不存在"空=全部"**；要全部请先调 `catalog {action:'object_ids'}` 显式取 id 列表（R14） |
 | R4 | `timeRange` 缺失/格式错/长度≠2/起晚于止 → `INVALID_INPUT` |
 | R5 | 规模守卫：`basins × steps × vars > maxSeriesCells` → `INVALID_INPUT` |
 | R6 | `variables` 为空或省略 → `INVALID_INPUT`（上游 `var_lst=None` 会返回 None，静默变成空结果） |
@@ -257,6 +257,10 @@ DataSpec{dataset,basinId,variable}
 | R15 | **并发安全**（`isConcurrencySafe`）：catalog 全部 `true`（只读、不落产物）；series 全部 `false`（写产物） |
 | R16 | 多时间步长数据集且未给 `timeUnit` → `INVALID_INPUT` 列出可用 units（不静默取第一个） |
 | R17 | `read_multi` **自实现**：逐个已登记数据集调 `read_ts_xrdataset`，再按 `basin` 维 `xr.concat`（`compat='override'`），按 `{id}@{dataset}` 作为 basin 标签避免撞名。**不调 `MultiDatasetReader.read_data`**（0.3.0 该方法恒返回 `{}`，见 §1.1） |
+| R18 | **`read_multi` 的 `byDataset` 必须放在返回体顶层**（`{action, ..., byDataset}`），不能塞进 `summary`：JS 侧 `series.logic.js` 的 `shapeResult` 读的是 `data.byDataset`，放进 `summary` 会被静默丢掉（真机返回 `{}` 而不是空对象）。 |
+| R19 | **DataSpec 第三形态的默认时间窗**：`input.timeRange` 省略时取登记表的 `timeRange`（R18/R19 见 specs/11）；两处都没有 → `INVALID_INPUT`，不得静默读全量（CAMELS 全量会 OOM）。`materializeKey` 用**生效后**的区间参与哈希，避免"省略"与"显式给同一区间"重复物化。 |
+| R20 | 物化 CSV 落在 `<cacheRoot>/series/<key16>.csv`，同键 `.json` 副文件记 `unit`/`rows`；该目录是可信根，消费工具的边界检查必须豁免它（否则物化文件会被判越界）。 |
+| R21 | `_format_times_series` 之类的时间格式化必须返回**list**：`DatetimeIndex.strftime()` 返回 Index，`if times:` 会抛 `The truth value of a Index is ambiguous`（真机在 diagnose 里必崩）。 |
 
 ## 4. 错误与 hints
 
@@ -264,7 +268,7 @@ DataSpec{dataset,basinId,variable}
 |---|---|---|
 | 数据集未登记 | `INVALID_INPUT` | 「数据集 <id> 未登记；先调 hydro_dataset register_local，或 hydro_dataset list 查看已有」 |
 | action 不支持 | `INVALID_INPUT` | 「<dataset>（<kind>）不支持 <action>；支持：object_ids, attributes, area」 |
-| gage_ids 空/省略 | `INVALID_INPUT` | 「gage_ids 必填且不能为空。取全部请先调 hydro_catalog {action:'object_ids'}」 |
+| gageIds 空/省略 | `INVALID_INPUT` | 「gageIds 必填且不能为空。取全部请先调 hydro_catalog {action:'object_ids'}」 |
 | timeRange 缺失 | `INVALID_INPUT` | 「timeRange 必填，格式 [起始日, 结束日]，如 ["2020-01-01","2020-12-31"]」 |
 | 规模超限 | `INVALID_INPUT` | 「范围过大：<N> 个流域 × <M> 步 × <K> 变量 = <P>（上限 <max>）。请缩小时间范围或流域数」 |
 | variables 缺失 | `INVALID_INPUT` | 「variables 必填；可用变量见 hydro_dataset status 的 variables 字段」 |
@@ -286,7 +290,7 @@ DataSpec{dataset,basinId,variable}
 |---|---|---|---|
 | TC-12-01 | 已登记自制数据集（3 basin） | `object_ids {dataset}` | `ids` 3 个、`total:3`、`idKind:'basin'` |
 | TC-12-02 | 同上，`limit:2` | `object_ids` | `total:3`、`ids.length:2`、`truncated:true` |
-| TC-12-03 | 同上 | `attributes {gage_ids:['b1'], variables:['area']}` | 返回 b1 属性 + `units`；**不产生 artifactId 字段** |
+| TC-12-03 | 同上 | `attributes {gageIds:['b1'], variables:['area']}` | 返回 b1 属性 + `units`；**不产生 artifactId 字段** |
 | TC-12-04 | 同上，`variables` 省略 | `attributes` | `INVALID_INPUT`（R6） |
 | TC-12-05 | 同上 | `area` | 每 basin 一个 `area_km2` |
 | TC-12-06 | 属性表无 `area` 列 | `area` | `INVALID_INPUT`，说明缺列 |
@@ -299,13 +303,18 @@ DataSpec{dataset,basinId,variable}
 
 | ID | 前置 | 动作 | 期望 |
 |---|---|---|---|
-| TC-12-11 | 已登记（3 basin，365 天，单 unit 1D） | `read_ts {gage_ids:['b1'], timeRange:['2020-01-01','2020-01-31'], variables:['streamflow']}` | 返回 summary（31 步、dim:'basin'）+ 产物路径；meta 含 `unit` |
+| TC-12-11 | 已登记（3 basin，365 天，单 unit 1D） | `read_ts {gageIds:['b1'], timeRange:['2020-01-01','2020-01-31'], variables:['streamflow']}` | 返回 summary（31 步、dim:'basin'）+ 产物路径；meta 含 `unit` |
 | TC-12-12 | 同上 | 同参数再调 | 产物复用（无第二次落盘），`artifactId` 相同 |
 | TC-12-13 | 同上，`timeRange` 覆盖 1990 年 | `read_ts` | 不抛错；空 summary + warning |
-| TC-12-14 | 同上，`gage_ids:[]` | `read_ts` | `INVALID_INPUT`（R3），**且 0 次下游调用** |
+| TC-12-14 | 同上，`gageIds:[]` | `read_ts` | `INVALID_INPUT`（R3），**且 0 次下游调用** |
 | TC-12-15 | 同上，`timeRange` 省略 | `read_ts` | `INVALID_INPUT`（R4） |
 | TC-12-16 | 同上，`variables` 省略 | `read_ts` | `INVALID_INPUT`（R6） |
 | TC-12-17 | 数据集有 2 个 unit，未给 timeUnit | `read_ts` | `INVALID_INPUT` 列出 units（R16） |
+| TC-12-35 | 省略 `timeRange` | 物化 | 用登记表范围起 Python（断言 `params.timeRange`） |
+| TC-12-36 | 登记表也没有 `timeRange` | 物化 | `INVALID_INPUT` + hint 指 `timeRange` / `status`，且**不起子进程** |
+| TC-12-37 | `read_multi` 返回体 | schema | `byDataset` 在顶层，进 `summary` 会被丢掉 |
+| TC-12-38 | `_format_times_series` 三种入参 | 单测 | Series / DatetimeIndex / 空数组都返回 `list` |
+| TC-12-39 | 物化单 id 单变量 | 单测 | CSV 为 `time,value` 两列，缺测写空单元格 |
 | TC-12-18 | 671 basin × 35 年 × 8 变量（超 1e8） | `read_ts` | `INVALID_INPUT`；message 含乘积（R5） |
 | TC-12-19 | selfmade | `read_forecast` | `INVALID_INPUT`（R2） |
 | TC-12-20 | 已登记 grdc | `read_grdc` 缺 `time_range` | `INVALID_INPUT`（不透传 None，避免上游返回 None） |

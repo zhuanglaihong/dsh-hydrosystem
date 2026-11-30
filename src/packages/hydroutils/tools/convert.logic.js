@@ -31,6 +31,8 @@ import {
   DEFAULT_MAX_INPUT_BYTES,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
+import { prepareDataSpecList } from '../../../data/series-resolver.js'
+import { isSpecPathAllowed } from './dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
  * 单位表（单一事实来源；Python 侧有一份逐项相同的表，由 TC-09-25 静态比对）
@@ -343,8 +345,11 @@ export async function handleConvert(args, deps) {
   /** @type {string[]} */
   const warnings = []
 
+  // 0. DataSpec 第三形态（specs/12 §2.4）：先把数据集物化成 CSV，再走原有校验。
+  const preparedInput = await prepareDataSpecList(input.input, safeDeps)
+
   // 1. 参数形状
-  const specs = assertInputList(input.input, maxInlineSamples)
+  const specs = assertInputList(preparedInput, maxInlineSamples)
   const targetUnit = assertTargetUnit(input.targetUnit)
   const explicitSource = assertSourceUnit(input.sourceUnit)
   const areaUnit = assertAreaUnit(input.areaUnit)
@@ -437,9 +442,9 @@ export async function handleConvert(args, deps) {
   let resolvedArea = area
   if (usesPath) {
     workspaceRoot = await resolveWorkspaceRoot(safeDeps)
-    resolvedSpecs = specs.map((spec) => resolveSpecPath(spec, workspaceRoot, allowOutside))
+    resolvedSpecs = specs.map((spec) => resolveSpecPath(spec, workspaceRoot, allowOutside, 'input', safeDeps.config))
     if (isPlainObject(area)) {
-      resolvedArea = resolveSpecPath(area, workspaceRoot, allowOutside, 'area')
+      resolvedArea = resolveSpecPath(area, workspaceRoot, allowOutside, 'area', safeDeps.config)
     }
   }
 
@@ -1279,10 +1284,10 @@ async function resolveWorkspaceRoot(deps) {
  * @returns {Record<string, any>}
  * @throws {HydroToolError} `INVALID_INPUT`。
  */
-function resolveSpecPath(spec, workspaceRoot, allowOutside, label = 'input') {
+function resolveSpecPath(spec, workspaceRoot, allowOutside, label = 'input', config) {
   if (typeof spec.path !== 'string') return spec
   const absolute = isAbsolute(spec.path) ? resolvePath(spec.path) : resolvePath(workspaceRoot, spec.path)
-  if (!allowOutside && !isWithin(workspaceRoot, absolute)) {
+  if (!isSpecPathAllowed(absolute, { workspaceRoot, allowOutside, config })) {
     throw new HydroToolError(
       ERROR_CODES.INVALID_INPUT,
       `${label}.path 越界：${spec.path} 解析为 ${absolute}，不在会话工作区 ${workspaceRoot} 内。`,
