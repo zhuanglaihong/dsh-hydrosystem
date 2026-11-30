@@ -228,6 +228,22 @@ def _load_file(spec, root, allow_outside=False, max_bytes=None, problems=None):
     return _load_npz(path, spec, problems)
 
 
+# 请求级"额外允许根"：插件自己物化的序列放在 ``<cacheRoot>/series/``，
+# 那是插件缓存、必然在会话工作区之外。JS 侧把这个目录作为 ``allowedRoots``
+# 传进来，这里只承认**明确列出**的目录（不做前缀放宽，避免开成任意路径口子）。
+_EXTRA_ALLOWED_ROOTS = ()
+
+
+def _set_extra_allowed_roots(values):
+    """设置本次请求额外允许的根目录（JS 侧 ``allowedRoots``）。"""
+    global _EXTRA_ALLOWED_ROOTS
+    roots = []
+    for item in values or ():
+        if isinstance(item, str) and item.strip():
+            roots.append(os.path.realpath(item.strip()))
+    _EXTRA_ALLOWED_ROOTS = tuple(roots)
+
+
 def _resolve_path(path, root, allow_outside=False):
     """把 ``path`` 解析为绝对路径并校验边界（specs/07 R15）。
 
@@ -266,6 +282,8 @@ def _resolve_path(path, root, allow_outside=False):
     absolute = path if os.path.isabs(path) else os.path.join(base, path)
     resolved = os.path.realpath(absolute)
     if _is_within(resolved, base) or allow_outside:
+        return resolved
+    if any(_is_within(resolved, item) for item in _EXTRA_ALLOWED_ROOTS):
         return resolved
     raise HydroError(
         'INVALID_INPUT',
@@ -1077,6 +1095,7 @@ def _execute(argv, stat_fn):
     # （「服务缺失时降级为报错而非猜测”同样适用于 Python 侧）。
     workspace_root = _optional_text(params.get('workspaceRoot'))
     allow_outside = params.get('allowDataOutsideWorkspace') is True
+    _set_extra_allowed_roots(params.get('allowedRoots'))
     max_bytes = _normalize_max_bytes(params.get('maxInputBytes'))
     uses_path = isinstance(observed_spec.get('path'), str) or isinstance(simulated_spec.get('path'), str)
     if uses_path and workspace_root == '':

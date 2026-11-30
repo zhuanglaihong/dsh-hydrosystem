@@ -28,8 +28,8 @@ import {
   DEFAULT_MAX_INPUT_BYTES,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
-import { prepareDataSpec, prepareDataSpecList } from '../../../data/series-resolver.js'
-import { isSpecPathAllowed } from './dataspec-roots.js'
+import { prepareDataSpec, prepareDataSpecList, sharedDatasetName } from '../../../data/series-resolver.js'
+import { isSpecPathAllowed, materializedRoots } from './dataspec-roots.js'
 import { artifactRoot } from '../../../artifacts/layout.js'
 // 单位表以 convert 为**单一事实来源**（specs/08 §2.4 / 边界条款 B9）：
 // plot 不再维护自己的别名表，避免"convert 认得 mm/h、plot 不认得"这类漂移。
@@ -218,7 +218,14 @@ export async function handlePlot(args, deps) {
   const xlabel = pickString(input.xlabel)
   const ylabel = pickString(input.ylabel)
   const timeRange = assertTimeRange(input.timeRange)
+  // 数据集形态（DatasetSpec）已经指明了数据集，产物就该落进 artifacts/<dataset>/，
+  // 而不是退化成 auto-<父目录>-<hash8>（那样每个 basin 都会开一个新目录）。
   const dataset = assertOptionalDataset(input.dataset)
+    ?? sharedDatasetName([
+      preparedRainfall,
+      ...(Array.isArray(preparedFlows) ? preparedFlows : [preparedFlows]),
+      ...(Array.isArray(preparedSeries) ? preparedSeries : [preparedSeries]),
+    ])
 
   // 2. 序列（按 kind 取不同形状）
   /** @type {SeriesItem[]} */
@@ -415,6 +422,8 @@ export async function handlePlot(args, deps) {
       maxInputBytes,
       chineseFont: capabilities.chineseFont,
       group,
+      // 物化缓存要在 Python 侧也豁免，否则数据集形态一跑就报「path 越界」。
+      allowedRoots: materializedRoots(config),
     })
 
     /** @type {Record<string, any>} */
@@ -1255,6 +1264,7 @@ function buildInvokeParams({
   maxInputBytes,
   chineseFont,
   group,
+  allowedRoots,
 }) {
   /** @type {Record<string, unknown>} */
   const params = {
@@ -1268,6 +1278,9 @@ function buildInvokeParams({
     allowDataOutsideWorkspace: allowOutside,
     maxInputBytes,
   }
+  // 物化缓存（<cacheRoot>/series）也要在 Python 侧豁免，否则 DatasetSpec 形态
+  // 会死在脚本里那句「path 越界」（真机事故）。这不是内容参数，不进 reuse key。
+  if (Array.isArray(allowedRoots) && allowedRoots.length > 0) params.allowedRoots = allowedRoots
   if (title !== undefined) params.title = title
   if (xlabel !== undefined) params.xlabel = xlabel
   if (ylabel !== undefined) params.ylabel = ylabel

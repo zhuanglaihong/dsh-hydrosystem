@@ -17,6 +17,7 @@ TC-09-19 再注入一个**不对称**的假实现，验证往返自检真的能�
 """
 
 import contextlib
+import subprocess
 import importlib.util
 import io
 import json
@@ -543,8 +544,23 @@ class RobustnessTest(ConvertTestBase):
         self.assertEqual(envelope['error']['code'], 'INVALID_INPUT')
 
     def test_tc_09_22g_top_level_imports_no_third_party(self):
-        self.assertNotIn('hydroutils', sys.modules)
-        self.assertNotIn('pandas', sys.modules)
+        """模块顶层只 import 标准库。
+
+        之前这里直接断言 ``sys.modules``，而那取决于**本进程里先跑过哪些用例**
+        —— 真机换算会惰性 import hydroutils，于是这条断言变成了"看谁先跑"的
+        假绿/假红。改成新起一个解释器、只 import 本模块再检查。
+        """
+        probe = (
+            'import importlib.util, sys\n'
+            'spec = importlib.util.spec_from_file_location("conv_probe", %r)\n'
+            'mod = importlib.util.module_from_spec(spec)\n'
+            'spec.loader.exec_module(mod)\n'
+            'leaked = [n for n in ("hydroutils", "pandas", "numpy") if n in sys.modules]\n'
+            'print(",".join(leaked))\n'
+        ) % SCRIPT_PATH
+        done = subprocess.run([sys.executable, '-c', probe], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), '', '顶层 import 引入了第三方包：%s' % done.stdout.strip())
 
 
 # ----------------------------------------------------------------------

@@ -55,14 +55,14 @@ venv 是 Word 的程序文件，产物和数据集是你的文档。
 
 | 域 | 上游包 | 装什么依赖 | 提供什么（工具） | 状态 |
 |---|---|---|---|---|
-| **A 核验与可视化** | `hydroutils` 0.2.0 | 已装（numpy/pandas/xarray/scipy/matplotlib/cartopy…） | `hydro_inspect` `hydro_diagnose` `hydro_plot` `hydro_convert` `hydro_workspace` | ✅ v0.1.0 |
-| **B 数据管理** | `hydrodataset` 0.3.0 + `hydrodatasource` 0.3.0 | +约 118 MB（见 §7） | `hydro_dataset` `hydro_catalog` `hydro_series`（3，qc/events 延后） | 🔶 P8（本计划） |
+| **A 核验与可视化** | `hydroutils` 0.2.0 | 已装（numpy/pandas/xarray/scipy/matplotlib/cartopy…） | `hydro_inspect` `hydro_diagnose` `hydro_plot` `hydro_convert` `hydro_workspace`（5） | ✅ v0.1.0 |
+| **B 数据管理** | `hydrodataset` 0.3.0 + `hydrodatasource` 0.3.0 | 已装（锁文件 104 包，venv 约 420 MB；清单元数据/测试后） | `hydro_dataset` `hydro_catalog` `hydro_series`（3，qc/events 延后） | ✅ P8（P8-1/2/3 已合并） |
 | **C 模型率定** | `hydromodel`（版本待调研） | 待定 | 参数率定 / 目标函数 / 不确定性 | ⬜ P11 |
 | **D 深度学习** | `torchhydro`（版本待调研） | `torch`（**可能 1–2 GB，需单独决策**） | LSTM 训练 / 推理 / 预测 | ⬜ P12 |
 
 **域的独立性**：
 
-- 每个域 = `src/packages/<name>/`（`tools/*.js` + `python/*.py`）+ 一行注册（`src/index.js` 的 `PACKAGE_REGISTRARS`，现有 `{hydroutils}` 就是这个数组的起点）。
+- 每个域 = `src/packages/<name>/`（`tools/*.js` + `python/*.py`）+ 一行注册（`src/index.js` 的 `PACKAGE_REGISTRARS`，现有 `{hydroutils, hydrodataset}` 就是这个数组的起点）。
 - 加一个域：新建目录 + 加注册函数，**不动** bridge / artifacts / env / 发布配置。
 - 一个域卸载：从注册表删一行 + 锁文件删对应依赖。
 
@@ -303,7 +303,7 @@ hydro_dataset register --id camels_us --path /Volumes/Data/CAMELS_US
 | 域 | 上游包 | 装什么依赖 | 提供什么（工具） | 状态 |
 |---|---|---|---|---|
 | **A 核验与可视化** | `hydroutils` 0.2.0 | 已装（numpy/pandas/xarray/scipy/matplotlib/cartopy…） | `hydro_inspect` `hydro_diagnose` `hydro_plot` `hydro_convert` `hydro_workspace`（5） | ✅ v0.1.0 |
-| **B 数据管理** | `hydrodataset` 0.3.0 + `hydrodatasource` 0.3.0 | +约 118 MB | `hydro_dataset` `hydro_catalog` `hydro_series`（3） | 🔶 P8 |
+| **B 数据管理** | `hydrodataset` 0.3.0 + `hydrodatasource` 0.3.0 | 已装（104 包锁文件，venv 约 420 MB） | `hydro_dataset` `hydro_catalog` `hydro_series`（3） | ✅ P8 |
 | **C 模型率定** | `hydromodel`（版本待调研） | 待定 | 参数率定 / 目标函数 / 不确定性 | ⬜ P11 |
 | **D 深度学习** | `torchhydro`（版本待调研） | `torch`（**可能 1–2 GB，需单独决策**） | LSTM 训练 / 推理 / 预测 | ⬜ P12 |
 

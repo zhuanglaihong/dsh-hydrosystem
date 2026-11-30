@@ -259,7 +259,8 @@ DataSpec{dataset,basinId,variable}
 | R17 | `read_multi` **自实现**：逐个已登记数据集调 `read_ts_xrdataset`，再按 `basin` 维 `xr.concat`（`compat='override'`），按 `{id}@{dataset}` 作为 basin 标签避免撞名。**不调 `MultiDatasetReader.read_data`**（0.3.0 该方法恒返回 `{}`，见 §1.1） |
 | R18 | **`read_multi` 的 `byDataset` 必须放在返回体顶层**（`{action, ..., byDataset}`），不能塞进 `summary`：JS 侧 `series.logic.js` 的 `shapeResult` 读的是 `data.byDataset`，放进 `summary` 会被静默丢掉（真机返回 `{}` 而不是空对象）。 |
 | R19 | **DataSpec 第三形态的默认时间窗**：`input.timeRange` 省略时取登记表的 `timeRange`（R18/R19 见 specs/11）；两处都没有 → `INVALID_INPUT`，不得静默读全量（CAMELS 全量会 OOM）。`materializeKey` 用**生效后**的区间参与哈希，避免"省略"与"显式给同一区间"重复物化。 |
-| R20 | 物化 CSV 落在 `<cacheRoot>/series/<key16>.csv`，同键 `.json` 副文件记 `unit`/`rows`；该目录是可信根，消费工具的边界检查必须豁免它（否则物化文件会被判越界）。 |
+| R20 | 物化 CSV 落在 `<cacheRoot>/series/<key16>.csv`，同键 `.json` 副文件记 `unit`/`rows`；该目录是可信根，消费工具的边界检查必须豁免它（否则物化文件会被判越界）。豁免必须**两侧都做**：JS 侧 `isSpecPathAllowed()`，且把同一目录作为 `allowedRoots` 传给 Python（每个脚本各自 `realpath` 复核，漏传就报「path 越界」——真机事故）。白名单只认显式列出的目录，不放宽整个 `cacheRoot`。 |
+| R20b | 产物归属：数据集形态喂进来的语料，`hydro_plot` / `hydro_convert` 的产物应落在 `<artifactsDir>/<dataset>/…`。未显式给 `dataset` 参数时，若所有 DataSpec 都指向同一数据集，就取该名字；混用多个数据集则回退原派生逻辑（`auto-<父目录>-<hash8>`）。 |
 | R21 | `_format_times_series` 之类的时间格式化必须返回**list**：`DatetimeIndex.strftime()` 返回 Index，`if times:` 会抛 `The truth value of a Index is ambiguous`（真机在 diagnose 里必崩）。 |
 
 ## 4. 错误与 hints
@@ -315,6 +316,8 @@ DataSpec{dataset,basinId,variable}
 | TC-12-37 | `read_multi` 返回体 | schema | `byDataset` 在顶层，进 `summary` 会被丢掉 |
 | TC-12-38 | `_format_times_series` 三种入参 | 单测 | Series / DatetimeIndex / 空数组都返回 `list` |
 | TC-12-39 | 物化单 id 单变量 | 单测 | CSV 为 `time,value` 两列，缺测写空单元格 |
+| TC-12-40 | 物化缓存在会话工作区之外 | 四工具真机 | `allowedRoots` 同时下发给 Python；白名单内的路径通过、白名单外仍拒（R20） |
+| TC-12-41 | 数据集形态喂 plot/convert | 单测 + 真机 | 产物落在 `<artifactsDir>/<dataset>/…`；混用多数据集时回退 `auto-*`（R20b） |
 | TC-12-18 | 671 basin × 35 年 × 8 变量（超 1e8） | `read_ts` | `INVALID_INPUT`；message 含乘积（R5） |
 | TC-12-19 | selfmade | `read_forecast` | `INVALID_INPUT`（R2） |
 | TC-12-20 | 已登记 grdc | `read_grdc` 缺 `time_range` | `INVALID_INPUT`（不透传 None，避免上游返回 None） |

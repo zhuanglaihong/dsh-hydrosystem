@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { handleInspect } from '../../src/packages/hydroutils/tools/inspect.logic.js'
-import { isSpecPathAllowed, materializedRoot } from '../../src/packages/hydroutils/tools/dataspec-roots.js'
+import { isSpecPathAllowed, materializedRoot, materializedRoots } from '../../src/packages/hydroutils/tools/dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
  * 1. 行为层：inspect 端到端
@@ -178,4 +178,35 @@ test('TC-12-34 前缀相同但不同目录不算在内（/ws-evil 不在 /ws 下
   const context = { workspaceRoot: '/ws', allowOutside: false, config: { cacheRoot: '/cache/hydrosystem' } }
   assert.equal(isSpecPathAllowed('/ws-evil/q.csv', context), false)
   assert.equal(isSpecPathAllowed('/cache/hydrosystem/series-evil/q.csv', context), false)
+})
+
+test('TC-12-40 materializedRoots 返回要下发给 Python 的白名单（真机事故：只豁免 JS 侧不够）', () => {
+  assert.deepEqual(materializedRoots({ cacheRoot: '/cache/hydrosystem' }), ['/cache/hydrosystem/series'])
+  assert.deepEqual(materializedRoots({}), [])
+  assert.deepEqual(materializedRoots({ cacheRoot: 'relative/path' }), [])
+})
+
+test('TC-12-41 四个 Python 脚本都必须接受 allowedRoots 并据此放行', () => {
+  const scripts = ['diagnose.py', 'inspect_data.py', 'plot.py', 'convert.py']
+  for (const name of scripts) {
+    const source = readFileSync(new URL(`../../src/packages/hydroutils/python/${name}`, import.meta.url), 'utf8')
+    assert.match(source, /_EXTRA_ALLOWED_ROOTS = \(\)/, `${name} 缺少 _EXTRA_ALLOWED_ROOTS`)
+    assert.match(source, /def _set_extra_allowed_roots\(/, `${name} 缺少 _set_extra_allowed_roots`)
+    assert.match(source, /_set_extra_allowed_roots\(params\.get\('allowedRoots'\)\)/, `${name} 的 main 没有从请求里读 allowedRoots`)
+    assert.match(source, /any\(_is_within\(resolved, item\) for item in _EXTRA_ALLOWED_ROOTS\)/, `${name} 的 _resolve_path 没有用白名单`)
+  }
+})
+
+test('TC-12-42 四个工具的 logic 都必须把 allowedRoots 真正放进 Python 参数', () => {
+  // 真机事故：plot 只把 allowedRoots 传进了 buildInvokeParams 的形参，
+  // 忘了写进 params，于是 dataset 形态照样「path 越界」。
+  for (const [name, relative] of Object.entries(LOGIC_FILES)) {
+    const source = readFileSync(new URL(`../../${relative}`, import.meta.url), 'utf8')
+    assert.match(source, /materializedRoots\(/, `${name} 没有调用 materializedRoots`)
+    assert.match(
+      source,
+      /params\.allowedRoots = allowedRoots/,
+      `${name} 计算了 allowedRoots 却没放进 params——Python 侧照样拒收`,
+    )
+  }
 })

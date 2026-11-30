@@ -44,6 +44,32 @@ export function isDatasetSpec(spec) {
 }
 
 /**
+ * 从一组（已准备好的）DataSpec 里推出共同的 dataset 名。
+ *
+ * 用途：数据集形态喂进 `hydro_plot` / `hydro_convert` 时，产物应该落在
+ * `artifacts/<dataset>/...` 下，而不是退化成 `auto-<父目录>-<hash8>`（那样
+ * 每换一个 basin 就会开一个新目录，用户找不到自己的产物）。
+ *
+ * 只有**所有**带 `dataset` 的条目都指向同一个数据集时才返回它；混用多个
+ * 数据集或一个都没给时返回 `undefined`，把决定权交回显式 `dataset` 参数。
+ *
+ * @param {unknown} specs 单个或数组的 DataSpec（允许混入非对象元素）。
+ * @returns {string|undefined}
+ */
+export function sharedDatasetName(specs) {
+  const list = Array.isArray(specs) ? specs : [specs]
+  /** @type {Set<string>} */
+  const names = new Set()
+  for (const item of list) {
+    if (!isDatasetSpec(item)) continue
+    const name = /** @type {any} */ (item).dataset
+    if (typeof name === 'string' && name !== '') names.add(name)
+  }
+  if (names.size !== 1) return undefined
+  return [...names][0]
+}
+
+/**
  * @param {unknown} value
  * @returns {boolean}
  */

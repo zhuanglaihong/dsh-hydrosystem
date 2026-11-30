@@ -31,8 +31,8 @@ import {
   DEFAULT_MAX_INPUT_BYTES,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
-import { prepareDataSpecList } from '../../../data/series-resolver.js'
-import { isSpecPathAllowed } from './dataspec-roots.js'
+import { prepareDataSpecList, sharedDatasetName } from '../../../data/series-resolver.js'
+import { isSpecPathAllowed, materializedRoots } from './dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
  * 单位表（单一事实来源；Python 侧有一份逐项相同的表，由 TC-09-25 静态比对）
@@ -353,7 +353,9 @@ export async function handleConvert(args, deps) {
   const targetUnit = assertTargetUnit(input.targetUnit)
   const explicitSource = assertSourceUnit(input.sourceUnit)
   const areaUnit = assertAreaUnit(input.areaUnit)
-  const dataset = assertOptionalString(input.dataset, 'dataset')
+  // 数据集形态喂进来的语料，产物落 artifacts/<dataset>/ 更符合用户预期
+  // （否则会退化成一个 auto-* 目录，每次换 basin 都变）。
+  const dataset = assertOptionalString(input.dataset, 'dataset') ?? sharedDatasetName(specs)
   const reuse = input.reuse === undefined || input.reuse === null ? true : input.reuse === true
   const force = input.force === true
 
@@ -487,6 +489,7 @@ export async function handleConvert(args, deps) {
       allowOutside,
       maxInputBytes,
       maxInlineSamples,
+      allowedRoots: materializedRoots(safeDeps.config),
       warnings,
     })
     converted.push(item.item)
@@ -518,7 +521,7 @@ async function convertOne(options) {
   const {
     deps, artifacts, python, script, spec, label, sourceUnit, targetUnit,
     area, areaUnit, dataset, reuse, force, workspaceRoot, allowOutside,
-    maxInputBytes, maxInlineSamples, warnings,
+    maxInputBytes, maxInlineSamples, allowedRoots, warnings,
   } = options
 
   /** @type {Record<string, unknown>} */
@@ -619,6 +622,9 @@ async function convertOne(options) {
   if (workspaceRoot !== undefined) {
     params.workspaceRoot = workspaceRoot
     params.allowDataOutsideWorkspace = allowOutside
+    // 物化缓存（<cacheRoot>/series）必须在 Python 侧也得到豁免，否则
+    // 数据集形态一旦真跑就报「path 越界」（真机事故）。
+    if (Array.isArray(allowedRoots) && allowedRoots.length > 0) params.allowedRoots = allowedRoots
     params.maxInputBytes = maxInputBytes
   }
 

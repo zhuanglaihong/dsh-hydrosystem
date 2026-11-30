@@ -22,6 +22,7 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -800,8 +801,23 @@ class NoSideEffectTest(InspectTestBase):
         self.assertEqual(os.listdir(artifacts_dir), [], 'inspect 不得写任何产物文件')
 
     def test_tc_06_27b_script_top_level_imports_no_third_party(self):
-        self.assertNotIn('hydroutils', sys.modules)
-        self.assertNotIn('pandas', sys.modules)
+        """模块顶层只 import 标准库。
+
+        改成新起解释器单独 import 本模块再检查：原先直接断言 ``sys.modules``，
+        结果取决于本进程里先跑过哪些用例（真机体检会惰性 import pandas），
+        既可能是假绿也可能是假红。
+        """
+        probe = (
+            'import importlib.util, sys\n'
+            'spec = importlib.util.spec_from_file_location("inspect_probe", %r)\n'
+            'mod = importlib.util.module_from_spec(spec)\n'
+            'spec.loader.exec_module(mod)\n'
+            'leaked = [n for n in ("hydroutils", "pandas", "numpy") if n in sys.modules]\n'
+            'print(",".join(leaked))\n'
+        ) % SCRIPT_PATH
+        done = subprocess.run([sys.executable, '-c', probe], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), '', '顶层 import 引入了第三方包：%s' % done.stdout.strip())
 
     def test_tc_06_27c_missing_request_argument(self):
         error = self.expect_error({}, 'INVALID_INPUT', argv=[SCRIPT_PATH])

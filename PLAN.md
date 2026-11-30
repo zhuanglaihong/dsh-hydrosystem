@@ -1240,9 +1240,9 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| P8-1 环境与锁 | `hydrosystemRoot` 配置（静态仓库 `$DSH_HOME/hydrosystem/`）+ locations.json（双空间路径）+ `~/hydro_setting.yml` 接管 + 全量装（118MB）+ doctor 自检 | 全新安装后 `import hydrodataset` / `aqua_fetch` / `hydrodatasource.reader.data_source` 均成功；**现有 5 工具在 pandas 2.3.3 下回归通过** |
-| P8-2 数据集管理 | 登记表读写 + `hydro_dataset`（register/list/status/remove；register 子操作：本地目录 / download(需用户确认) / create-template） | 自建布局登记→读取→断言流域数/变量/单位 |
-| P8-3 读取 | `hydro_catalog` + `hydro_series`；`DataSpec.dataset` 支持 + `docs/SELF-MADE-DATASET.md` 模板文档 | series 产物可直喂 diagnose/plot |
+| P8-1 环境与锁 ✅ 提交 `7ee6705` | `hydrosystemRoot` 配置（静态仓库 `$DSH_HOME/hydrosystem/`）+ locations.json（双空间路径）+ `~/hydro_setting.yml` 生态桥 + 锁文件整装（104 包 / venv 420 MB）+ doctor `dataLayer` | 全新安装后 `import hydrodataset` / `aqua_fetch` / `hydrodatasource.reader.data_source` 均成功；5 个 hydroutils 工具在 pandas 2.3.3 下回归通过 |
+| P8-2 数据集管理 ✅ 提交 `4e8c4a4`/`f36c652`/`3dac760` | 登记表读写（`<hydrosystemRoot>/registry/datasets/<id>.json`）+ `hydro_dataset` 六动作（register_local/download/create_template/list/status/remove） | 自建布局登记→读取→断言流域数/变量/单位（`.live-check` 2 basin × 180 天真机通过） |
+| P8-3 读取 ✅ 提交 `f0083d8` + 收尾修复 | `hydro_catalog`（7 动作）+ `hydro_series`（6 动作）；`DataSpec.dataset` 第三形态（物化 CSV）+ `docs/SELF-MADE-DATASET.md` | series 产物可直喂 diagnose/plot；dataset 形态在 `hydro_inspect`/`hydro_diagnose`/`hydro_plot`/`hydro_convert` 真机通过 |
 
 ### 16.8 测试
 

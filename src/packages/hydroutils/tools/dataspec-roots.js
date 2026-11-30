@@ -61,3 +61,18 @@ export function isSpecPathAllowed(absolute, { workspaceRoot, allowOutside, confi
   if (cache !== null && isWithin(cache, absolute)) return true
   return false
 }
+
+/**
+ * 需要传给 Python 侧 `allowedRoots` 的目录列表（当前只有物化缓存）。
+ *
+ * Python 侧每个脚本都会独立复核 `path` 的边界（`realpath` 后判包含），
+ * 因此 JS 侧放行还不够——必须把同一份白名单传下去，否则数据集形态在真机上
+ * 会死在脚本里那句「path 越界」。
+ *
+ * @param {{cacheRoot?: string}} [config]
+ * @returns {string[]}
+ */
+export function materializedRoots(config) {
+  const root = materializedRoot(config)
+  return root === null ? [] : [root]
+}

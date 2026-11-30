@@ -481,6 +481,22 @@ def _load_inline(raw):
     return values
 
 
+# 请求级"额外允许根"：插件自己物化的序列放在 ``<cacheRoot>/series/``，
+# 那是插件缓存、必然在会话工作区之外。JS 侧把这个目录作为 ``allowedRoots``
+# 传进来，这里只承认**明确列出**的目录（不做前缀放宽，避免开成任意路径口子）。
+_EXTRA_ALLOWED_ROOTS = ()
+
+
+def _set_extra_allowed_roots(values):
+    """设置本次请求额外允许的根目录（JS 侧 ``allowedRoots``）。"""
+    global _EXTRA_ALLOWED_ROOTS
+    roots = []
+    for item in values or ():
+        if isinstance(item, str) and item.strip():
+            roots.append(os.path.realpath(item.strip()))
+    _EXTRA_ALLOWED_ROOTS = tuple(roots)
+
+
 def _resolve_path(path, root, allow_outside=False):
     """把 ``path`` 解析为绝对路径并校验边界（与 specs/07 R15 同规则）。"""
     if root is None or str(root).strip() == '':
@@ -495,6 +511,8 @@ def _resolve_path(path, root, allow_outside=False):
     absolute = path if os.path.isabs(path) else os.path.join(base, path)
     resolved = os.path.realpath(absolute)
     if _is_within(resolved, base) or allow_outside:
+        return resolved
+    if any(_is_within(resolved, item) for item in _EXTRA_ALLOWED_ROOTS):
         return resolved
     raise HydroError(
         'INVALID_INPUT',
@@ -1530,6 +1548,7 @@ def run_plot(params, artifact_dir, renderer=None, plot_lib=None):
     time_range = _normalize_time_range(params.get('timeRange'))
     root = _optional_text(params.get('workspaceRoot')) or None
     allow_outside = params.get('allowDataOutsideWorkspace') is True
+    _set_extra_allowed_roots(params.get('allowedRoots'))
     max_bytes = _normalize_max_bytes(params.get('maxInputBytes'))
     # 中文能力由 JS 侧的环境探测给出；真机渲染时再确认一次字体确实存在
     # （fake renderer 的测试环境没有 matplotlib，此时以 JS 的能力为准）。

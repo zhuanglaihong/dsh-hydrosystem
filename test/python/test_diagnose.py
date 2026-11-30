@@ -877,6 +877,44 @@ class PathBoundaryTest(DiagnoseTestBase):
         self.assertEqual(code, 0, envelope)
         self.assertEqual(envelope['data']['nValid'], 2)
 
+    def test_tc_07_25c_allowed_roots_whitelist_is_honoured(self):
+        """TC-12-40/41：插件物化缓存（<cacheRoot>/series）在会话工作区之外，
+        但作为显式白名单必须被放行；白名单之外的目录仍然拒绝。"""
+        session = self._session()
+        cache = os.path.join(self.tmpdir, 'cache', 'series')
+        if not os.path.isdir(cache):
+            os.makedirs(cache)
+        materialized = os.path.join(cache, 'abc123.csv')
+        with open(materialized, 'w', encoding='utf-8', newline='') as handle:
+            handle.write('time,value\n2020-01-01,1.0\n2020-01-02,2.0\n')
+        secret = self._write_outside_secret()
+
+        params = {
+            'observed': {'path': materialized, 'timeColumn': 'time', 'column': 'value'},
+            'simulated': {'inline': [1.0, 2.0]},
+            'workspaceRoot': session,
+        }
+        code, envelope = self.run_main(dict(params))
+        self.assertEqual(code, 2, envelope)
+        self.assertEqual(envelope['error']['code'], 'INVALID_INPUT')
+
+        allowed = dict(params)
+        allowed['allowedRoots'] = [cache]
+        code, envelope = self.run_main(allowed)
+        self.assertEqual(code, 0, envelope)
+        self.assertEqual(envelope['data']['nValid'], 2)
+
+        # 白名单只认列出的目录：别处的绝对路径仍被拒
+        not_allowed = {
+            'observed': {'path': secret, 'column': 'q'},
+            'simulated': {'inline': [9.0, 9.0]},
+            'workspaceRoot': session,
+            'allowedRoots': [cache],
+        }
+        code, envelope = self.run_main(not_allowed)
+        self.assertEqual(code, 2, envelope)
+        self.assertEqual(envelope['error']['code'], 'INVALID_INPUT')
+
     def test_tc_07_25b_absolute_path_inside_workspace_is_allowed(self):
         session = self._session()
         obs = os.path.join(session, 'obs_in.csv')

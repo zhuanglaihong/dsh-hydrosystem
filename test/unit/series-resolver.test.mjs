@@ -17,6 +17,7 @@ import {
   createDatasetResolver,
   isDatasetSpec,
   materializeKey,
+  sharedDatasetName,
   normalizeDatasetSpec,
   prepareDataSpec,
   prepareDataSpecList,
@@ -340,5 +341,30 @@ describe('createDatasetResolver：缓存与物化', () => {
       unit: 'mm/d',
     })
     assert.equal(resolved.unit, 'mm/d')
+  })
+})
+describe('sharedDatasetName：数据集形态决定产物归到哪个数据集目录', () => {
+  it('所有条目指向同一数据集时返回它', () => {
+    assert.equal(
+      sharedDatasetName([{ dataset: 'live-basin', basinId: 'a', variable: 'flow' }, { dataset: 'live-basin', basinId: 'b', variable: 'flow' }]),
+      'live-basin',
+    )
+  })
+
+  it('混用多个数据集时返回 undefined（交给显式 dataset 参数）', () => {
+    assert.equal(
+      sharedDatasetName([{ dataset: 'one', basinId: 'a', variable: 'flow' }, { dataset: 'two', basinId: 'a', variable: 'flow' }]),
+      undefined,
+    )
+  })
+
+  it('一个数据集都没给（path/inline 形态）时返回 undefined', () => {
+    assert.equal(sharedDatasetName([{ path: 'a.csv' }, { inline: [1, 2, 3] }]), undefined)
+    assert.equal(sharedDatasetName(undefined), undefined)
+    assert.equal(sharedDatasetName([null, 42, 'x']), undefined)
+  })
+
+  it('单个对象与数组两种形状都支持', () => {
+    assert.equal(sharedDatasetName({ dataset: 'solo', basinId: 'a', variable: 'flow' }), 'solo')
   })
 })
