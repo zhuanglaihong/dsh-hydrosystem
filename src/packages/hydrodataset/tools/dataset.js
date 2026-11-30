@@ -1,0 +1,369 @@
+// @ts-check
+/**
+ * tools/dataset.js — `hydro_dataset` 的**注册层**（specs/11）。
+ *
+ * | 项 | 内容 |
+ * |---|---|
+ * | 参数 | `{ action, id?, path?, reader?, timeUnit?, basins?, dataset?, confirm?, kind? }` |
+ * | 输出 | 六个分支（`oneOf`），字段与 `dataset.logic.js` 归一后的形状一一对应 |
+ * | 边界 | 只登记/建骨架/下载，**不读数据内容、不复制数据、不删数据** |
+ *
+ * 全部业务判断都在 `./dataset.logic.js`（零 DSH import，零依赖单测可跑）；本文件
+ * 只做参数 DSL、输出 JSON Schema、并发标记查表。
+ *
+ * Schema 约定（两条都是踩过坑的硬约束）：
+ *   1. **`required` 只能写在属性里或顶层数组**，绝不写进 `oneOf` 分支内部
+ *      （`test/tool-schema-dsl.test.mjs` 守着，违例会整包被 DSH 拒收）。
+ *   2. `const` 用于分支判别；每个分支都 `additionalProperties:false`，
+ *      这样分支字段漏写会立刻暴露，而不是静默放过。
+ *
+ * @module dsh-hydrosystem/packages/hydrodataset/tools/dataset
+ */
+
+import { defineTool } from '@deepseek-ai/dsh-tools'
+
+import {
+  DATASET_ACTIONS,
+  DATASET_CONCURRENCY,
+  handleDatasetAction,
+} from './dataset.logic.js'
+import { DATASET_KINDS, TIME_UNITS } from '../../../data/readers.js'
+
+/**
+ * 注入依赖（形状见 `dataset.logic.js` 的 `DatasetDeps`）。
+ * @typedef {import('./dataset.logic.js').DatasetDeps} DatasetDeps
+ */
+
+const HINTS_PROPERTY = {
+  type: 'array',
+  items: { type: 'string' },
+  required: true,
+  description: '下一步可执行的提示（中文，一句话一条）；无提示时为空数组。',
+}
+
+const WARNINGS_PROPERTY = {
+  type: 'array',
+  items: { type: 'string' },
+  required: true,
+  description: '非致命警告（覆盖了旧登记、旧登记已损坏等）；无警告时为空数组。',
+}
+
+/** 可空字符串。 */
+function nullableString() {
+  return { oneOf: [{ type: 'string' }, { type: 'null' }] }
+}
+
+/** 可空整数。 */
+function nullableInteger() {
+  return { oneOf: [{ type: 'integer' }, { type: 'null' }] }
+}
+
+/** 可空字符串数组（`timeUnits` / `missing` 之类）。 */
+function nullableStringArray() {
+  return {
+    oneOf: [
+      { type: 'array', items: { type: 'string' } },
+      { type: 'null' },
+    ],
+  }
+}
+
+/** 时间范围 `[start, end]`；未知为 null。 */
+function nullableTimeRange() {
+  return {
+    oneOf: [
+      {
+        type: 'array',
+        items: { type: 'string' },
+        minItems: 2,
+        maxItems: 2,
+      },
+      { type: 'null' },
+    ],
+  }
+}
+
+/** 变量 → 单位表的 schema（宽表键不固定，故 `additionalProperties` 放开）。 */
+function nullableVariableUnits() {
+  return {
+    oneOf: [
+      { type: 'object', additionalProperties: { type: 'string' } },
+      { type: 'null' },
+    ],
+  }
+}
+
+/**
+ * `registered` 摘要（register_local 与 download 共用同一形状）。
+ * @returns {Record<string, any>}
+ */
+function registeredSummarySchema() {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      id: { type: 'string', required: true, description: '数据集 id。' },
+      kind: { type: 'string', required: true, description: `数据集类别：${DATASET_KINDS.join(' / ')}。` },
+      reader: { type: 'string', required: true, description: '使用的 reader 别名（构造上游 reader 类用）。' },
+      path: { type: 'string', required: true, description: '数据目录绝对路径（只记录，未复制）。' },
+      timeUnits: { ...nullableStringArray(), required: true, description: '时间步长列表；不需要步长的 reader 为 null。' },
+      ready: { type: 'boolean', required: true, description: '轻量就绪检查结果（目录 + attributes 表头）；不是数据完整性保证。' },
+      basinCount: { ...nullableInteger(), required: true, description: '流域个数；登记时未知（null），status 才会填。' },
+      timeRange: { ...nullableTimeRange(), required: true, description: '时间范围（近似）；登记时未知（null）。' },
+    },
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 六个输出分支
+ * ------------------------------------------------------------------ */
+
+const REGISTER_BRANCH = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: { type: 'string', const: 'register_local', required: true },
+    registered: { ...registeredSummarySchema(), required: true, description: '刚写入的登记摘要。' },
+    warnings: WARNINGS_PROPERTY,
+    hints: HINTS_PROPERTY,
+  },
+}
+
+const CREATE_TEMPLATE_BRANCH = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: { type: 'string', const: 'create_template', required: true },
+    path: { type: 'string', required: true, description: '创建的目录绝对路径。' },
+    timeUnit: { type: 'string', required: true, description: `生成的时间步长目录名（${TIME_UNITS.join(' / ')}）。` },
+    structure: {
+      type: 'array',
+      items: { type: 'string' },
+      required: true,
+      description: '生成的骨架条目（相对路径）。',
+    },
+    rows: { type: 'integer', required: true, description: 'attributes.csv 预填的数据行数（只填 basin_id，area 留空待填）。' },
+    hints: HINTS_PROPERTY,
+  },
+}
+
+const LIST_BRANCH = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: { type: 'string', const: 'list', required: true },
+    items: {
+      type: 'array',
+      required: true,
+      description: '已登记数据集（按 id 排序）。',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', required: true, description: '数据集 id。' },
+          kind: { type: 'string', required: true, description: `数据集类别：${DATASET_KINDS.join(' / ')}。` },
+          reader: { type: 'string', required: true, description: 'reader 别名。' },
+          timeUnits: { ...nullableStringArray(), required: true, description: '时间步长列表；不需要步长的 reader 为 null。' },
+          ready: { type: 'boolean', required: true, description: '登记时记录的轻量就绪结论。' },
+          path: { type: 'string', required: true, description: '数据目录绝对路径。' },
+          hints: { type: 'array', items: { type: 'string' }, required: true, description: '该条目的提示（一般为空）。' },
+        },
+      },
+    },
+    total: { type: 'integer', required: true, description: '返回条目数（过滤后）。' },
+    skippedCorrupt: { type: 'integer', required: true, description: '损坏而跳过的登记表数量；>0 时 hints 会说明。' },
+    hints: HINTS_PROPERTY,
+  },
+}
+
+const STATUS_BRANCH = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: { type: 'string', const: 'status', required: true },
+    dataset: {
+      type: 'object',
+      additionalProperties: false,
+      required: true,
+      description: '完整就绪检查结果。',
+      properties: {
+        id: { type: 'string', required: true, description: '数据集 id。' },
+        kind: { type: 'string', required: true, description: `数据集类别：${DATASET_KINDS.join(' / ')}。` },
+        reader: { type: 'string', required: true, description: 'reader 别名。' },
+        path: { type: 'string', required: true, description: '数据目录绝对路径。' },
+        timeUnits: { ...nullableStringArray(), required: true, description: '时间步长列表；不需要步长的 reader 为 null。' },
+        variables: { ...nullableVariableUnits(), required: true, description: '变量 → 单位（读 timeseries/<unit>_units_info.json）；未知为 null。' },
+        basinCount: { ...nullableInteger(), required: true, description: 'attributes.csv 的数据行数；未知为 null。' },
+        timeRange: { ...nullableTimeRange(), required: true, description: '近似时间范围（只读每个 <unit>/ 第一个 CSV 的首末行）；未知为 null。' },
+        ready: { type: 'boolean', required: true, description: '目录与必需文件是否齐备。' },
+        missing: {
+          type: 'array',
+          items: { type: 'string' },
+          required: true,
+          description: '缺失项（数据目录 / attributes/attributes.csv / timeseries/）；空数组表示齐备。',
+        },
+        license: { ...nullableString(), required: true, description: '许可标识；未知为 null。' },
+        preparedAt: { ...nullableString(), required: true, description: '数据准备/下载完成时间（ISO8601）；未知为 null。' },
+      },
+    },
+    hints: HINTS_PROPERTY,
+  },
+}
+
+const REMOVE_BRANCH = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: { type: 'string', const: 'remove', required: true },
+    removed: { type: 'string', required: true, description: '被移除的登记 id。' },
+    dataUntouched: { type: 'boolean', required: true, description: '恒为 true：本工具只删登记表，不动数据目录。' },
+    hints: HINTS_PROPERTY,
+  },
+}
+
+const DOWNLOAD_BRANCH = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: { type: 'string', const: 'download', required: true },
+    dataset: { type: 'string', required: true, description: '要下载的公开数据集 id。' },
+    downloaded: {
+      type: 'object',
+      additionalProperties: false,
+      required: true,
+      description: '下载结果；未确认时为全零占位（不是已下载）。',
+      properties: {
+        path: { type: 'string', required: true, description: '目标目录绝对路径。' },
+        bytes: { type: 'integer', required: true, description: '写入字节数；未下载为 0。' },
+        files: { type: 'integer', required: true, description: '写入文件数；未下载为 0。' },
+        durationMs: { type: 'integer', required: true, description: '耗时毫秒；未下载为 0。' },
+      },
+    },
+    registered: {
+      oneOf: [registeredSummarySchema(), { type: 'null' }],
+      required: true,
+      description: '下载成功后写入的登记摘要；未确认或不下载时为 null。',
+    },
+    requiresUserConsent: {
+      type: 'boolean',
+      required: true,
+      description: 'true 表示还没下载：必须先向用户确认，再带 confirm:true 重新调用。',
+    },
+    estimatedBytes: { ...nullableInteger(), required: true, description: '预计下载体积（字节）；未知为 null。' },
+    hints: HINTS_PROPERTY,
+  },
+}
+
+/* ------------------------------------------------------------------ *
+ * 参数 DSL
+ * ------------------------------------------------------------------ */
+
+/**
+ * 构造 `hydro_dataset` 的 DSH 工具定义（供注册层与静态检查复用）。
+ *
+ * 六个 action 共用一份平铺参数表（`action` 之外的都可选）：DSH 参数 DSL 不支持
+ * 「按 action 条件必填」，把条件校验放在 logic 层能给出更准确的中文错误。
+ *
+ * @param {DatasetDeps} deps
+ * @returns {import('@deepseek-ai/dsh-tools').ToolDefinition}
+ */
+export function createDatasetToolDefinition(deps) {
+  return defineTool({
+    name: 'hydro_dataset',
+    description: [
+      '管理水文数据集登记（只记录路径，不复制数据）。',
+      '',
+      '六个动作（action）：',
+      '- register_local：登记已有数据目录。自制数据需给 reader（如 selfmade/longterm/station/floodevent）与 timeUnit；',
+      '  公开数据集（camels_us、caravan、lamuh_ce 等 27 个别名）可只给 id。',
+      '- create_template：生成自制数据骨架（attributes/attributes.csv + timeseries/<unit>/）。',
+      '- list / status：查看已登记数据集与就绪情况；status 会给出 basinCount 与近似时间范围。',
+      '- remove：只删登记表，数据目录原样保留。',
+      '- download：下载公开数据集（首版只 caravan）。不带 confirm:true 时不会下载，',
+      '  只返回 requiresUserConsent 与预计体积——必须先把体积告诉用户并得到同意。',
+      '',
+      '典型流程：register_local → hydro_catalog 看流域/属性 → hydro_series 取时序 → hydro_diagnose / hydro_plot。',
+    ].join('\n'),
+    parameters: {
+      action: {
+        type: 'string',
+        enum: [...DATASET_ACTIONS],
+        required: true,
+        description: '要执行的动作。',
+      },
+      id: {
+        type: 'string',
+        description: '数据集 id（小写字母/数字/点/下划线/连字符，≤64 字符，如 my-basin-set）。register_local/status/remove 用。',
+      },
+      path: {
+        type: 'string',
+        description:
+          '数据目录绝对路径（只记录，不复制、不创建）。register_local 对自制数据集必填；'
+          + '公开数据集可省（默认 <datasetsDir>/<id>，必须已存在）。create_template 用它指定要创建的目录。',
+      },
+      reader: {
+        type: 'string',
+        description:
+          'reader 别名：自制/外部数据必填（selfmade / longterm / station / tghydro / gages / grdc / '
+          + 'rainfall / crd / rsvrinflow / forecast / floodevent）；公开数据集留空（自动取 id）。',
+      },
+      timeUnit: {
+        type: 'string',
+        enum: [...TIME_UNITS],
+        description: `时间步长（注意大小写：${TIME_UNITS.join(' / ')}）。selfmade/longterm/floodevent 必填。`,
+      },
+      basins: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'create_template 用：预填到 attributes.csv 的流域 id 列表（area 列留空待填）。',
+      },
+      dataset: {
+        type: 'string',
+        description: 'download 用：要下载的公开数据集 id（首版只 caravan）。',
+      },
+      confirm: {
+        type: 'boolean',
+        description: 'download 用：必须显式 true 才会真正下载；缺省/false 只返回确认提示与预计体积。',
+      },
+      kind: {
+        type: 'string',
+        enum: [...DATASET_KINDS],
+        description: 'list 用：按类别过滤（public / selfmade / station / event / forecast / other）。',
+      },
+    },
+    output: {
+      schema: {
+        oneOf: [
+          REGISTER_BRANCH,
+          CREATE_TEMPLATE_BRANCH,
+          LIST_BRANCH,
+          STATUS_BRANCH,
+          REMOVE_BRANCH,
+          DOWNLOAD_BRANCH,
+        ],
+      },
+      render(_args, value) {
+        return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
+      },
+    },
+    // 单一事实来源：并发安全标记只在 logic 层定义，这里只查表。
+    isConcurrencySafe(args) {
+      return DATASET_CONCURRENCY[args.action] === true
+    },
+    async execute(args) {
+      return handleDatasetAction(args, deps)
+    },
+  })
+}
+
+/**
+ * 注册 `hydro_dataset` 工具。
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx
+ * @param {DatasetDeps} deps
+ * @returns {() => void} 精确 disposer（调用即卸载工具）
+ */
+export function registerDatasetTool(ctx, deps) {
+  const definition = createDatasetToolDefinition(deps)
+  return ctx.tools.register(definition)
+}

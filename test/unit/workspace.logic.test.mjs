@@ -574,12 +574,13 @@ test('TC-05-13 datasets：注册表为空时返回空数组与说明，不报错
   assert.equal(result.action, 'datasets')
   assert.deepEqual(result.items, [])
   assert.equal(result.total, 0)
-  assert.ok(result.hints.length > 0, '空注册表必须给说明')
-  // 提示语必须与实现一致：注册表是 P8 才实现的空壳，产物按 dataset 目录组织
-  // 但不会自动登记（旧文案声称"运行 diagnose/plot 会自动登记"，与事实不符）。
+  assert.ok(result.hints.length > 0, '空登记表必须给说明')
+  // 提示语必须与实现一致：datasets 读的是静态仓库里的登记表，没有登记就是空；
+  // 不得暗示"会自动登记"，也不得出现里程碑代号。
   const hintText = result.hints.join('\n')
-  assert.ok(hintText.includes('数据集注册表'), `提示应说明注册表状态，实际：${hintText}`)
+  assert.ok(hintText.includes('登记'), `提示应说明登记状态，实际：${hintText}`)
   assert.ok(hintText.includes('list'), `提示应指出可用的替代手段，实际：${hintText}`)
+  assert.ok(hintText.includes('hydro_dataset'), `提示应指出如何登记数据集，实际：${hintText}`)
   assert.equal(hintText.includes('P8'), false, `提示不得出现内部里程碑代号：${hintText}`)
   assert.equal(calls.datasets, 1)
 })
@@ -587,7 +588,16 @@ test('TC-05-13 datasets：注册表为空时返回空数组与说明，不报错
 test('TC-05-13b datasets：非空时透传字段并统计 total', async () => {
   const { deps } = makeDeps({
     datasets: async () => [
-      { id: 'demo', type: 'declared', basins: ['001', '002'], timeRange: { start: '2020-01-01', end: '2020-12-31' }, artifactCount: 7 },
+      {
+        id: 'demo',
+        kind: 'selfmade',
+        reader: 'selfmade',
+        path: '/hydro/dataset/demo',
+        basinCount: 2,
+        timeRange: ['2020-01-01', '2020-12-31'],
+        // 记录里可能还有别的字段（variables/createdAt 等），必须被丢掉
+        variables: { streamflow: 'mm/d' },
+      },
     ],
   })
 
@@ -596,10 +606,11 @@ test('TC-05-13b datasets：非空时透传字段并统计 total', async () => {
   assert.equal(result.total, 1)
   assert.deepEqual(result.items[0], {
     id: 'demo',
-    type: 'declared',
-    basins: ['001', '002'],
-    timeRange: { start: '2020-01-01', end: '2020-12-31' },
-    artifactCount: 7,
+    kind: 'selfmade',
+    reader: 'selfmade',
+    path: '/hydro/dataset/demo',
+    basinCount: 2,
+    timeRange: ['2020-01-01', '2020-12-31'],
   })
   assert.deepEqual(result.hints, [])
 })
@@ -697,14 +708,11 @@ test('TC-05-17 description：datasets 不得承诺“已登记数据集”（W7�
     .split('\n')
     .find((line) => line.startsWith('- datasets：'))
   assert.ok(datasetsLine !== undefined, 'description 必须有 datasets 一行')
+  assert.match(datasetsLine, /已登记/, `datasets 的描述必须说明读的是登记表：${datasetsLine}`)
+  assert.match(datasetsLine, /hydro_dataset|登记/, 'datasets 的描述必须指出用 hydro_dataset 登记')
   assert.ok(
-    /没有.*注册表|尚未.*注册表|当前版本/.test(datasetsLine),
-    `datasets 的描述必须说明当前版本没有注册表：${datasetsLine}`,
-  )
-  assert.match(datasetsLine, /list/, 'datasets 的描述必须建议改用 list')
-  assert.ok(
-    !/已登记数据集|列出已登记/.test(datasetsLine),
-    `不得承诺“已登记数据集”（实现恒为空）：${datasetsLine}`,
+    !/自动登记|恒返回空/.test(datasetsLine),
+    `不得声称会自动登记、也不得声称恒为空（登记表现已实现）：${datasetsLine}`,
   )
 })
 

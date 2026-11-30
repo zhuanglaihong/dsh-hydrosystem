@@ -1,0 +1,829 @@
+// @ts-check
+/**
+ * tools/dataset.logic.js — `hydro_dataset` 的**纯逻辑**（specs/11）。
+ *
+ * 分层同 `hydroutils` 的四个工具（specs/README「纯核心 + 注入 I/O」）：本文件只依赖
+ * 仓库内零依赖模块，`test/unit/dataset.logic.test.mjs` 用内存假 io 跑完全部 TC。
+ *
+ * 职责：参数校验 → 路径解析 → 登记表读写（`data/registry.js`）→ 结果整形。
+ * **不做**：下载、读 NetCDF/CSV 数据、起子进程（`download` 走 `deps.invoke`）。
+ *
+ * 关键约束（都是上游 0.3.0 源码核对后定下的，别凭直觉改）：
+ *   1. `timeUnit` 输入是**单值**，落盘与调用时转 `[unit]` —— 上游 `time_unit` 要 list，
+ *      传 str 会逐字符迭代直接 `ValueError`。
+ *   2. `kind` 是**派生字段**（`data/readers.js` 的 `kindForReader`），不接受用户输入。
+ *   3. 公开数据集用 `hydrodataset` 的 27 条别名判断；不能用 `hydrodatasource` 的合并表
+ *      （38 条，会把 grdc/selfmade/station 误判成公开数据集）。
+ *   4. `register_local` 只做**轻量就绪**检查（目录 + attributes 表头），不扫 basin 数、
+ *      不读时间范围——CAMELS 671 个流域逐个文件扫描会让登记卡几十秒。
+ *
+ * @module dsh-hydrosystem/packages/hydrodataset/tools/dataset.logic
+ */
+
+import { isAbsolute, join } from 'node:path'
+
+import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
+import {
+  DATASET_KINDS,
+  READERS_REQUIRING_TIME_UNIT,
+  SELFMADE_READERS,
+  TIME_UNITS,
+  isKnownReader,
+  isPublicReader,
+  kindForReader,
+} from '../../../data/readers.js'
+import {
+  DATASET_ID_PATTERN,
+  invalidDatasetIdReason,
+  listDatasetRecords,
+  readDatasetRecord,
+  removeDatasetRecord,
+  writeDatasetRecord,
+} from '../../../data/registry.js'
+
+/** 合法 action（顺序即文档顺序：登记 → 下载 → 建模板 → 查 → 体检 → 移除）。 */
+export const DATASET_ACTIONS = Object.freeze(
+  /** @type {const} */ (['register_local', 'download', 'create_template', 'list', 'status', 'remove']),
+)
+
+/**
+ * 并发标记（specs/11 R12）：只有纯读的 list / status 可并发。
+ * 其余四个都会写盘（登记表 / 目录 / 下载产物），必须串行。
+ */
+export const DATASET_CONCURRENCY = Object.freeze({
+  register_local: false,
+  download: false,
+  create_template: false,
+  list: true,
+  status: true,
+  remove: false,
+})
+
+/** `caravan` 是唯一能自动下载的别名（上游 `Caravan.__init__` 自带下载）。 */
+const AUTO_DOWNLOAD_READERS = Object.freeze(['caravan'])
+
+/** 下载体积提示（字节）。首版只给量级，用于"必须用户确认"的提示语。 */
+const DOWNLOAD_ESTIMATE_BYTES = Object.freeze({
+  caravan: 400 * 1024 * 1024,
+})
+
+/** `attributes.csv` 的表头必须含这两列（`SelfMadeHydroDataset` 硬性要求）。 */
+const ATTRIBUTES_HEADER = Object.freeze(['basin_id', 'area'])
+
+/* ------------------------------------------------------------------ *
+ * 入口
+ * ------------------------------------------------------------------ */
+
+/**
+ * 执行 `hydro_dataset` 的一个 action。
+ *
+ * @param {unknown} args - 工具参数（原样传入，函数内部做全部校验）。
+ * @param {DatasetDeps} deps - 配置、io、可选的 Python 调用器。
+ * @returns {Promise<Record<string, unknown>>} 按 action 分支整形的结果。
+ * @throws {HydroToolError} 参数/路径/登记表问题（错误码见 specs/11 §4）。
+ */
+export async function handleDatasetAction(args, deps) {
+  const params = isPlainObject(args) ? args : {}
+  const action = assertAction(params.action)
+
+  if (action === 'list') return listAction(params, deps)
+  if (action === 'status') return statusAction(params, deps)
+  if (action === 'remove') return removeAction(params, deps)
+  if (action === 'create_template') return createTemplateAction(params, deps)
+  if (action === 'download') return downloadAction(params, deps)
+  return registerLocalAction(params, deps)
+}
+
+/**
+ * 工具参数/依赖契约。
+ *
+ * @typedef {object} DatasetDeps
+ * @property {any} config - 归一后的配置（需要 datasetsDir / registryDir）。
+ * @property {any} io - io 契约（`io.fs.*`）。
+ * @property {(script: string, payload: unknown, options?: Record<string, unknown>) => Promise<{data: any}>} [invoke]
+ *   调用 Python 脚本（仅 `download` 用）；缺省时 `download` 报 ENV_NOT_READY。
+ */
+
+/* ------------------------------------------------------------------ *
+ * register_local
+ * ------------------------------------------------------------------ */
+
+/**
+ * 登记已有本地目录（不复制数据）。
+ *
+ * @param {Record<string, any>} params
+ * @param {DatasetDeps} deps
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function registerLocalAction(params, deps) {
+  const id = assertDatasetId(params.id)
+  const publicAlias = isPublicReader(id)
+
+  /** @type {string} */
+  let reader
+  if (publicAlias) {
+    if (typeof params.reader === 'string' && params.reader !== '' && params.reader !== id) {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        `数据集 id "${id}" 是公开数据集，reader 必须留空（会自动取 "${id}"），不能指定 "${params.reader}"。`,
+      )
+    }
+    reader = id
+  } else {
+    if (typeof params.reader !== 'string' || params.reader.trim() === '') {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        '自制/外部数据集必须指定 reader（如 selfmade / longterm / station / floodevent）。',
+        { details: { hint: `可用 reader：${[...SELFMADE_READERS].join(', ')}` } },
+      )
+    }
+    reader = params.reader.trim()
+    if (isKnownReader(reader) !== true) {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        `未知的 reader "${reader}"。`,
+        { details: { hint: `可用 reader：${[...SELFMADE_READERS].join(', ')}` } },
+      )
+    }
+  }
+
+  const path = resolveRegisterPath(params, deps, { id, publicAlias })
+  await assertDirectory(deps.io, path)
+
+  /** @type {string[]|null} */
+  let timeUnits = null
+  if (publicAlias !== true) {
+    const needsUnit = READERS_REQUIRING_TIME_UNIT.includes(reader)
+    if (needsUnit === true || (typeof params.timeUnit === 'string' && params.timeUnit !== '')) {
+      const unit = assertTimeUnit(params.timeUnit, reader)
+      timeUnits = [unit]
+    }
+  }
+
+  const warnings = []
+  /** @type {string[]} */
+  const hints = []
+  const previous = await readDatasetRecord(deps.io, deps.config.registryDir, id)
+  if (previous.ok === true) warnings.push('已更新已有登记（覆盖原登记表，数据目录未改动）。')
+  else if (previous.reason === 'corrupt') {
+    warnings.push(`原有登记表已损坏（${previous.error}），本次写入会覆盖它。`)
+  }
+
+  const ready = await lightweightReady(deps.io, { path, reader, publicAlias })
+  if (ready.ok !== true) hints.push(...ready.hints)
+
+  const nowIso = new Date(deps.io.now()).toISOString()
+  const createdAt = previous.ok === true && typeof previous.record.createdAt === 'string'
+    ? previous.record.createdAt
+    : nowIso
+
+  const record = {
+    schemaVersion: 1,
+    id,
+    kind: kindForReader(reader),
+    reader,
+    path,
+    timeUnits,
+    variables: null,
+    basinCount: null,
+    timeRange: null,
+    license: null,
+    preparedAt: null,
+    createdAt,
+    updatedAt: nowIso,
+  }
+  await writeRegistryRecord(deps, record)
+
+  if (publicAlias !== true && timeUnits !== null) {
+    hints.push(`已登记 ${id}（reader=${reader}，时间步长 ${timeUnits[0]}）；目录 ${path} 只被记录，未被复制。`)
+  } else {
+    hints.push(`已登记 ${id}（reader=${reader}）；目录 ${path} 只被记录，未被复制。`)
+  }
+  if (params.timeUnit === undefined && READERS_REQUIRING_TIME_UNIT.includes(reader)) {
+    // assertTimeUnit 已经拦下这种情况，这里只是防御性说明
+    hints.push('未提供 timeUnit。')
+  }
+
+  return {
+    action: 'register_local',
+    registered: {
+      id,
+      kind: record.kind,
+      reader,
+      path,
+      timeUnits,
+      ready: ready.ok,
+      basinCount: null,
+      timeRange: null,
+    },
+    warnings,
+    hints,
+  }
+}
+
+/**
+ * 解析登记路径：给了就校验绝对路径；没给则只允许公开别名，默认 `<datasetsDir>/<id>`。
+ *
+ * @param {Record<string, any>} params
+ * @param {DatasetDeps} deps
+ * @param {{id: string, publicAlias: boolean}} input
+ * @returns {string}
+ */
+function resolveRegisterPath(params, deps, { id, publicAlias }) {
+  const raw = params.path
+  if (raw === undefined || raw === null || raw === '') {
+    if (publicAlias !== true) {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        '登记本地数据集必须提供 path（数据目录的绝对路径）。',
+        { details: { hint: '本工具只记录路径，不复制数据；请给已有数据目录的绝对路径。' } },
+      )
+    }
+    // 公开别名默认 <datasetsDir>/<id>；**不 mkdir**（静默造空目录会让 ready:true 变谎言）
+    return join(deps.config.datasetsDir, id)
+  }
+  if (typeof raw !== 'string') {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'path 必须是字符串。')
+  }
+  const resolved = raw.trim()
+  if (isAbsolute(resolved) !== true) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `path 必须是绝对路径，收到相对路径 "${resolved}"。`,
+      { details: { hint: '相对路径会随进程工作目录漂移，登记表只记绝对路径。' } },
+    )
+  }
+  return resolved
+}
+
+/**
+ * 轻量就绪检查（specs/11 §2.2：不扫 basin 数、不读时间范围）。
+ *
+ * @param {any} io
+ * @param {{path: string, reader: string, publicAlias: boolean}} input
+ * @returns {Promise<{ok: boolean, hints: string[]}>}
+ */
+async function lightweightReady(io, { path, reader, publicAlias }) {
+  /** @type {string[]} */
+  const hints = []
+  if (publicAlias === true) {
+    // 公开数据集的目录结构由上游决定，这里只确认目录在
+    return { ok: true, hints }
+  }
+  const attributes = join(path, 'attributes', 'attributes.csv')
+  if ((await io.fs.exists(attributes)) !== true) {
+    hints.push(`未找到 ${attributes}；自制数据集需要 attributes/attributes.csv（表头含 basin_id 与 area）。`)
+    return { ok: false, hints }
+  }
+  /** @type {string} */
+  let head
+  try {
+    head = await io.fs.readFile(attributes, 'utf8')
+  } catch (error) {
+    hints.push(`attributes.csv 读不出来：${error instanceof Error ? error.message : String(error)}`)
+    return { ok: false, hints }
+  }
+  const header = head.split(/\r?\n/, 1)[0] ?? ''
+  const columns = header.split(',').map((cell) => cell.trim().toLowerCase())
+  const missing = ATTRIBUTES_HEADER.filter((name) => columns.includes(name) !== true)
+  if (missing.length > 0) {
+    hints.push(`attributes.csv 表头缺少 ${missing.join(' / ')}（当前表头：${header}）。`)
+    return { ok: false, hints }
+  }
+  if (reader === 'selfmade' || reader === 'longterm') {
+    const tsDir = join(path, 'timeseries')
+    if ((await io.fs.exists(tsDir)) !== true) {
+      hints.push(`未找到 ${tsDir}；自制数据集需要 timeseries/<时间步长>/ 目录。`)
+      return { ok: false, hints }
+    }
+  }
+  return { ok: true, hints }
+}
+
+/* ------------------------------------------------------------------ *
+ * create_template
+ * ------------------------------------------------------------------ */
+
+/**
+ * 生成自制数据骨架（specs/11 §2.2）。
+ *
+ * @param {Record<string, any>} params
+ * @param {DatasetDeps} deps
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function createTemplateAction(params, deps) {
+  const rawPath = params.path
+  if (typeof rawPath !== 'string' || rawPath.trim() === '') {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'create_template 必须提供 path（要创建的数据目录绝对路径）。')
+  }
+  const path = rawPath.trim()
+  if (isAbsolute(path) !== true) {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `path 必须是绝对路径，收到 "${path}"。`)
+  }
+  if ((await deps.io.fs.exists(path)) === true) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `目录 ${path} 已存在。`,
+      { details: { hint: '本工具不覆盖已有数据；请换一个新路径，或直接对已有目录用 register_local。' } },
+    )
+  }
+
+  const unit = assertTimeUnit(params.timeUnit, 'selfmade')
+  /** @type {string[]} */
+  const basins = Array.isArray(params.basins)
+    ? params.basins.map((item) => String(item).trim()).filter((item) => item !== '')
+    : []
+  if (basins.some((id) => DATASET_ID_PATTERN.test(id) !== true && /\s/.test(id))) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      'basins 里的流域 id 不能含空格（会同时用作文件名）。',
+    )
+  }
+
+  const attributesDir = join(path, 'attributes')
+  const timeseriesDir = join(path, 'timeseries', unit)
+  await deps.io.fs.mkdir(attributesDir)
+  await deps.io.fs.mkdir(timeseriesDir)
+
+  const rows = basins.map((basin) => `${basin},`).join('\n')
+  const csv = `${ATTRIBUTES_HEADER.join(',')}\n${rows}${rows === '' ? '' : '\n'}`
+  await deps.io.fs.writeFile(join(attributesDir, 'attributes.csv'), csv)
+
+  /** @type {string[]} */
+  const structure = ['attributes/attributes.csv', `timeseries/${unit}/`]
+  /** @type {string[]} */
+  const hints = [
+    `已生成骨架：把每个流域的时序写成 timeseries/${unit}/<流域id>.csv，首列列名必须是 "time"。`,
+    'attributes.csv 的 area 列单位是 km²；流域数不多时手填即可。',
+  ]
+  if (basins.length > 0) hints.push(`attributes.csv 已预填 ${basins.length} 行（area 列留空待填）。`)
+
+  return {
+    action: 'create_template',
+    path,
+    timeUnit: unit,
+    structure,
+    rows: basins.length,
+    hints,
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * list / status / remove
+ * ------------------------------------------------------------------ */
+
+/**
+ * 列出已登记数据集。
+ *
+ * @param {Record<string, any>} params
+ * @param {DatasetDeps} deps
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function listAction(params, deps) {
+  const kindFilter = params.kind
+  if (kindFilter !== undefined && kindFilter !== null && kindFilter !== '') {
+    if (DATASET_KINDS.includes(kindFilter) !== true) {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        `kind 只能是 ${DATASET_KINDS.join(' / ')}，收到 "${String(kindFilter)}"。`,
+      )
+    }
+  }
+
+  const listed = await listDatasetRecords(deps.io, deps.config.registryDir)
+  const filtered = kindFilter === undefined || kindFilter === null || kindFilter === ''
+    ? listed.items
+    : listed.items.filter((item) => item.kind === kindFilter)
+
+  const items = filtered.map((item) => ({
+    id: String(item.id),
+    kind: String(item.kind ?? ''),
+    reader: String(item.reader ?? ''),
+    timeUnits: Array.isArray(item.timeUnits) ? item.timeUnits.map(String) : null,
+    ready: true,
+    path: String(item.path ?? ''),
+    hints: [],
+  }))
+
+  /** @type {string[]} */
+  const hints = []
+  if (listed.skippedCorrupt > 0) {
+    hints.push(
+      `有 ${listed.skippedCorrupt} 个登记表损坏已跳过（${listed.corruptFiles.join(', ')}）；` +
+      '可用 status 逐个确认，或用 register_local 重新登记覆盖。',
+    )
+  }
+  if (items.length === 0) {
+    hints.push('还没有登记任何数据集。用 {action:"register_local"} 登记已有数据目录，或用 {action:"create_template"} 生成自制数据骨架。')
+  }
+
+  return {
+    action: 'list',
+    items,
+    total: items.length,
+    skippedCorrupt: listed.skippedCorrupt,
+    hints,
+  }
+}
+
+/**
+ * 完整就绪检查（specs/11 §2.2 status）。
+ *
+ * @param {Record<string, any>} params
+ * @param {DatasetDeps} deps
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function statusAction(params, deps) {
+  const id = assertDatasetId(params.id)
+  const found = await readDatasetRecord(deps.io, deps.config.registryDir, id)
+  if (found.ok !== true) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      found.reason === 'missing' ? `数据集 ${id} 未登记。` : `数据集 ${id} 的登记表损坏：${found.error}`,
+      { details: { hint: '用 {action:"list"} 查看可用数据集。' } },
+    )
+  }
+
+  const record = found.record
+  const path = String(record.path ?? '')
+  const reader = String(record.reader ?? '')
+  /** @type {string[]} */
+  const missing = []
+  /** @type {string[]} */
+  const hints = []
+
+  if ((await deps.io.fs.exists(path)) !== true) missing.push('数据目录')
+  else {
+    const attributes = join(path, 'attributes', 'attributes.csv')
+    if ((await deps.io.fs.exists(attributes)) !== true) missing.push('attributes/attributes.csv')
+    if ((await deps.io.fs.exists(join(path, 'timeseries'))) !== true) missing.push('timeseries/')
+  }
+
+  /** @type {number|null} */
+  let basinCount = null
+  /** @type {[string, string]|null} */
+  let timeRange = null
+  /** @type {Record<string, string>|null} */
+  let variables = null
+
+  if (missing.length === 0) {
+    const attributes = join(path, 'attributes', 'attributes.csv')
+    try {
+      const text = await deps.io.fs.readFile(attributes, 'utf8')
+      const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '')
+      basinCount = Math.max(0, lines.length - 1)
+    } catch (error) {
+      hints.push(`attributes.csv 读取失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+    const scanned = await scanTimeseries(deps.io, { path, timeUnits: record.timeUnits })
+    timeRange = scanned.timeRange
+    variables = scanned.variables
+    if (timeRange === null && scanned.hints.length === 0) {
+      hints.push('timeseries 里没有可读的 CSV，时间范围未知。')
+    }
+    hints.push(...scanned.hints)
+  }
+
+  const ready = missing.length === 0
+  return {
+    action: 'status',
+    dataset: {
+      id,
+      kind: String(record.kind ?? ''),
+      reader,
+      path,
+      timeUnits: Array.isArray(record.timeUnits) ? record.timeUnits.map(String) : null,
+      variables,
+      basinCount,
+      timeRange,
+      ready,
+      missing,
+      license: typeof record.license === 'string' ? record.license : null,
+      preparedAt: typeof record.preparedAt === 'string' ? record.preparedAt : null,
+    },
+    hints,
+  }
+}
+
+/**
+ * 扫 timeseries 首末时间与变量单位表。
+ *
+ * **近似**：只读每个 `<unit>/` 目录里**第一个** CSV 的首末行（按文件名字典序）。
+ * 逐文件扫 CAMELS 671 个流域会慢到不可接受，而"时间范围"的目的只是给 agent 一个
+ * 上界；精确区间应由具体读取动作（hydro_series）给出。
+ *
+ * @param {any} io
+ * @param {{path: string, timeUnits: unknown}} input
+ * @returns {Promise<{timeRange: [string, string]|null, variables: Record<string, string>|null, hints: string[]}>}
+ */
+async function scanTimeseries(io, { path, timeUnits }) {
+  /** @type {string[]} */
+  const hints = []
+  const root = join(path, 'timeseries')
+  /** @type {string[]} */
+  let units = []
+  if (Array.isArray(timeUnits) && timeUnits.length > 0) {
+    units = timeUnits.map(String)
+  } else {
+    try {
+      const entries = await io.fs.readdir(root)
+      units = entries.sort()
+    } catch {
+      return { timeRange: null, variables: null, hints }
+    }
+  }
+
+  /** @type {Record<string, string>} */
+  const variables = {}
+  for (const unit of units) {
+    const infoPath = join(root, `${unit}_units_info.json`)
+    if ((await io.fs.exists(infoPath)) === true) {
+      try {
+        const parsed = JSON.parse(await io.fs.readFile(infoPath, 'utf8'))
+        if (isPlainObject(parsed)) {
+          for (const [name, value] of Object.entries(parsed)) {
+            if (typeof value === 'string') variables[name] = value
+          }
+        }
+      } catch {
+        hints.push(`timeseries/${unit}_units_info.json 解析失败，变量单位未知。`)
+      }
+    }
+  }
+
+  /** @type {[string, string]|null} */
+  let timeRange = null
+  for (const unit of units) {
+    const dir = join(root, unit)
+    /** @type {string[]} */
+    let names = []
+    try {
+      names = (await io.fs.readdir(dir)).filter((name) => name.toLowerCase().endsWith('.csv')).sort()
+    } catch {
+      continue
+    }
+    if (names.length === 0) continue
+    const text = await io.fs.readFile(join(dir, names[0]), 'utf8')
+    const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '')
+    if (lines.length < 2) continue
+    const first = lines[0].split(',')[0]?.trim() ?? ''
+    // 表头必须是 time，否则说明不是合法时序（上游硬性要求）
+    if (first.toLowerCase() !== 'time') {
+      hints.push(`timeseries/${unit}/${names[0]} 的首列列名是 "${first}"，应为 "time"。`)
+      continue
+    }
+    const start = lines[1].split(',')[0]?.trim() ?? ''
+    const end = (lines[lines.length - 1].split(',')[0] ?? '').trim()
+    if (start !== '' && end !== '') {
+      timeRange = [start, end]
+      break
+    }
+  }
+  return { timeRange, variables: Object.keys(variables).length > 0 ? variables : null, hints }
+}
+
+/**
+ * 移除登记（**不动数据**，specs/11 R5）。
+ *
+ * @param {Record<string, any>} params
+ * @param {DatasetDeps} deps
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function removeAction(params, deps) {
+  const id = assertDatasetId(params.id)
+  const removed = await removeDatasetRecord(deps.io, deps.config.registryDir, id)
+  if (removed !== true) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `数据集 ${id} 未登记，无法移除。`,
+      { details: { hint: '用 {action:"list"} 查看已登记数据集。' } },
+    )
+  }
+  return {
+    action: 'remove',
+    removed: id,
+    dataUntouched: true,
+    hints: [`已移除登记 ${id}；数据目录仍保留在原处，如需彻底删除请自行操作文件系统。`],
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * download
+ * ------------------------------------------------------------------ */
+
+/**
+ * 下载公开数据集（首版只支持 caravan，且必须 `confirm:true`）。
+ *
+ * @param {Record<string, any>} params
+ * @param {DatasetDeps} deps
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function downloadAction(params, deps) {
+  const datasetId = params.dataset
+  if (typeof datasetId !== 'string' || datasetId.trim() === '') {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'download 必须提供 dataset（要下载的公开数据集 id）。')
+  }
+  const id = assertDatasetId(datasetId.trim())
+
+  if (AUTO_DOWNLOAD_READERS.includes(id) !== true) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `数据集 ${id} 不支持自动下载（首版只支持 caravan）。`,
+      {
+        details: {
+          hint: 'CAMELS 等数据集请先用 aqua-fetch 在外部下载，再用 {action:"register_local"} 登记目录——'
+            + '下载体积从数百 MB 到数 GB，且受各数据集许可约束。',
+        },
+      },
+    )
+  }
+
+  const estimatedBytes = DOWNLOAD_ESTIMATE_BYTES[id] ?? null
+  const targetPath = join(deps.config.datasetsDir, id)
+  if (params.confirm !== true) {
+    return {
+      action: 'download',
+      dataset: id,
+      downloaded: { path: targetPath, bytes: 0, files: 0, durationMs: 0 },
+      registered: null,
+      requiresUserConsent: true,
+      estimatedBytes,
+      hints: [
+        `下载 ${id} 约 ${Math.round((estimatedBytes ?? 0) / (1024 * 1024))} MB，且受该数据集许可约束：`
+        + '请先向用户确认，再带 confirm:true 调用。',
+        `目标目录：${targetPath}`,
+      ],
+    }
+  }
+
+  if (typeof deps.invoke !== 'function') {
+    throw new HydroToolError(
+      ERROR_CODES.ENV_NOT_READY,
+      '下载需要 Python 环境，但当前调用器未接线。',
+      { details: { hint: '先用 hydro_workspace {action:"ensure"} 准备环境。' } },
+    )
+  }
+
+  const startedAt = Date.now()
+  const result = await deps.invoke('python/dataset_download.py', {
+    dataset: id,
+    targetPath,
+  }, { timeoutMs: deps.config.installTimeoutMs ?? 900_000 })
+  const data = isPlainObject(result?.data) ? result.data : {}
+  const durationMs = Date.now() - startedAt
+
+  const nowIso = new Date(deps.io.now()).toISOString()
+  const record = {
+    schemaVersion: 1,
+    id,
+    kind: 'public',
+    reader: id,
+    path: targetPath,
+    timeUnits: null,
+    variables: null,
+    basinCount: typeof data.basinCount === 'number' ? data.basinCount : null,
+    timeRange: Array.isArray(data.timeRange) ? data.timeRange.map(String) : null,
+    license: typeof data.license === 'string' ? data.license : null,
+    preparedAt: nowIso,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  }
+  await writeRegistryRecord(deps, record)
+
+  return {
+    action: 'download',
+    dataset: id,
+    downloaded: {
+      path: targetPath,
+      bytes: typeof data.bytes === 'number' ? data.bytes : 0,
+      files: typeof data.files === 'number' ? data.files : 0,
+      durationMs,
+    },
+    registered: {
+      id,
+      kind: 'public',
+      reader: id,
+      path: targetPath,
+      timeUnits: null,
+      ready: true,
+      basinCount: record.basinCount,
+      timeRange: record.timeRange,
+    },
+    requiresUserConsent: false,
+    estimatedBytes,
+    hints: ['下载完成并已登记。'],
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 校验与错误
+ * ------------------------------------------------------------------ */
+
+/**
+ * @param {unknown} raw
+ * @returns {'register_local'|'download'|'create_template'|'list'|'status'|'remove'}
+ */
+function assertAction(raw) {
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
+  if (trimmed !== '' && /** @type {readonly string[]} */ (DATASET_ACTIONS).includes(trimmed)) {
+    return /** @type {any} */ (trimmed)
+  }
+  throw new HydroToolError(
+    ERROR_CODES.INVALID_INPUT,
+    `未知 action "${typeof raw === 'string' ? raw : String(raw)}"。`,
+    { details: { hint: `可用 action：${DATASET_ACTIONS.join(' / ')}` } },
+  )
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function assertDatasetId(raw) {
+  const reason = invalidDatasetIdReason(raw)
+  if (reason !== null) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, reason)
+  return /** @type {string} */ (raw)
+}
+
+/**
+ * @param {unknown} raw
+ * @param {string} reader
+ * @returns {string}
+ */
+function assertTimeUnit(raw, reader) {
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `reader=${reader} 需要指定 timeUnit（时间步长）。`,
+      { details: { hint: `可用：${[...TIME_UNITS].join(' / ')}（注意大小写：1D / 8D / 1M）` } },
+    )
+  }
+  const unit = raw.trim()
+  if (TIME_UNITS.includes(unit) !== true) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `timeUnit "${unit}" 不合法。`,
+      { details: { hint: `可用：${[...TIME_UNITS].join(' / ')}（注意大小写：1D / 8D / 1M）` } },
+    )
+  }
+  return unit
+}
+
+/**
+ * @param {any} io
+ * @param {string} path
+ * @returns {Promise<void>}
+ */
+async function assertDirectory(io, path) {
+  if ((await io.fs.exists(path)) !== true) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `路径 ${path} 不存在。`,
+      { details: { hint: '数据集登记需要一个已存在的数据目录；本工具不会创建它。' } },
+    )
+  }
+  /** @type {any} */
+  let info
+  try {
+    info = await io.fs.stat(path)
+  } catch (error) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `无法读取路径 ${path}：${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+  if (info === null || typeof info !== 'object' || info.isDirectory !== true) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `路径 ${path} 是文件，数据集登记需要一个目录。`,
+    )
+  }
+}
+
+/**
+ * 写登记表，把"目录不可写"翻译成 INTERNAL（specs/11 R11）。
+ *
+ * @param {DatasetDeps} deps
+ * @param {Record<string, unknown>} record
+ * @returns {Promise<void>}
+ */
+async function writeRegistryRecord(deps, record) {
+  try {
+    await writeDatasetRecord(deps.io, deps.config.registryDir, record)
+  } catch (error) {
+    if (isHydroToolError(error)) throw error
+    throw new HydroToolError(
+      ERROR_CODES.INTERNAL,
+      `无法写入登记表目录 ${deps.config.registryDir}：${error instanceof Error ? error.message : String(error)}`,
+      { cause: error, details: { hint: '检查磁盘权限与剩余空间。' } },
+    )
+  }
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, any>}
+ */
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}

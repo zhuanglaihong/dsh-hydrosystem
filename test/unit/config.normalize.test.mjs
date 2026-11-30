@@ -165,7 +165,8 @@ describe('normalizeConfig 默认值与形状', () => {
     assert.equal(config.hashStrategy, 'sha256')
     assert.equal(config.mirrorDir, null)
     assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 7, series: 30 })
-    assert.deepEqual(config.enabledPackages, ['hydroutils'])
+    // P8：数据域默认开启，hydro_dataset 才会注册
+    assert.deepEqual(config.enabledPackages, ['hydroutils', 'hydrodataset'])
     assert.deepEqual(config.enabledTools, [])
     // 三个根都是非空绝对路径
     for (const key of ['dataRoot', 'stateRoot', 'cacheRoot']) assertAbsolutePath(config[key], key)
@@ -279,7 +280,7 @@ describe('normalizeConfig 字符串数组（R7）', () => {
   test('R7 非数组回退默认，空白元素被丢弃', () => {
     assert.deepEqual(
       normalizeConfig({ enabledPackages: 'hydroutils' }, ENV_NO_DSH_HOME).enabledPackages,
-      ['hydroutils'],
+      ['hydroutils', 'hydrodataset'],
     )
     assert.deepEqual(
       normalizeConfig({ enabledTools: [' inspect ', '   ', 7] }, ENV_NO_DSH_HOME).enabledTools,
@@ -291,7 +292,7 @@ describe('normalizeConfig 字符串数组（R7）', () => {
     const first = normalizeConfig({}, ENV_NO_DSH_HOME)
     first.enabledPackages.push('polluted')
     const second = normalizeConfig({}, ENV_NO_DSH_HOME)
-    assert.deepEqual(second.enabledPackages, ['hydroutils'])
+    assert.deepEqual(second.enabledPackages, ['hydroutils', 'hydrodataset'])
   })
 })
 

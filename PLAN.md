@@ -177,8 +177,13 @@ dsh-hydrosystem/
 │   │   ├── mirror.js            # 工作区镜像
 │   │   └── prune.js             # 保留期清理
 │   │
-│   ├── datasets/                # 数据集注册表（为后续数据构建包预留）
-│   │   └── registry.js          # id 校验、注册、解析、自动派生
+│   ├── data/                    # 数据域控制面（P8）
+│   │   ├── locations.js         # locations.json：双空间路径权威表
+│   │   ├── settings-bridge.js   # ~/hydro_setting.yml 生态桥（只写一次，绝不覆盖）
+│   │   ├── registry.js          # 数据集登记表 <registryDir>/datasets/<id>.json
+│   │   ├── readers.js           # 27 公开别名 + 11 自制别名 + reader→kind 映射
+│   │   ├── doctor.js            # dataLayer 体检（供 hydro_workspace status）
+│   │   └── context.js           # createDataContext：装配 + 惰性就绪
 │   │
 │   ├── env/                     # 插件自有 Python 环境
 │   │   ├── locate.js            # 基底解释器探测（自带 → 系统）
@@ -186,21 +191,27 @@ dsh-hydrosystem/
 │   │   └── runtime-state.js     # runtime.json 读写
 │   │
 │   ├── packages/
-│   │   └── hydroutils/          # 适配层目录（上游包由 pip 装在 venv，不在此）
-│   │       ├── README.md        # 说明"适配层 vs 上游包"的边界
+│   │   ├── hydroutils/          # 适配层目录（上游包由 pip 装在 venv，不在此）
+│   │   │   ├── README.md        # 说明"适配层 vs 上游包"的边界
+│   │   │   ├── index.js         # register(ctx, deps)
+│   │   │   ├── tools/           # 5 个工具，一工具一文件
+│   │   │   │   ├── workspace.js
+│   │   │   │   ├── inspect.js
+│   │   │   │   ├── diagnose.js
+│   │   │   │   ├── plot.js
+│   │   │   │   └── convert.js
+│   │   │   └── python/          # 脚本与工具同名；workspace 为纯 JS 控制面，无脚本
+│   │   │       ├── probe.py     # 环境能力探测（env 层用）
+│   │   │       ├── inspect_data.py
+│   │   │       ├── diagnose.py
+│   │   │       ├── plot.py
+│   │   │       └── convert.py
+│   │   └── hydrodataset/        # B 域：数据集管理（P8）
 │   │       ├── index.js         # register(ctx, deps)
-│   │       ├── tools/           # 5 个工具，一工具一文件
-│   │       │   ├── workspace.js
-│   │       │   ├── inspect.js
-│   │       │   ├── diagnose.js
-│   │       │   ├── plot.js
-│   │       │   └── convert.js
-│   │       └── python/          # 脚本与工具同名；workspace 为纯 JS 控制面，无脚本
-│   │           ├── probe.py     # 环境能力探测（env 层用）
-│   │           ├── inspect_data.py
-│   │           ├── diagnose.py
-│   │           ├── plot.py
-│   │           └── convert.py
+│   │       ├── tools/
+│   │       │   └── dataset.js   # hydro_dataset（6 action）
+│   │       └── python/
+│   │           └── dataset_download.py
 │   │
 │   ├── presets/                 # 【后续】hydro-expert
 │   └── client/                  # 【后续】专属 UI
@@ -403,62 +414,63 @@ const CLASSES = {
 | 多会话同时触发 `ensure` | 文件锁 `$DSH_HOME/state/hydrosystem/ensure.lock`；后到者返回"安装进行中" |
 | 清理与写入并发 | 清理只处理超期目录；正在写入的目录在 tmp 下，不受影响 |
 
-### 5.9 数据集注册表（为数据构建包预留）
+### 5.9 数据集登记表（数据域 P8）
 
 产物按 `dataset` 组织，因此 `dataset` 必须是一等公民而非临时字符串。
 
-**位置**：`$DSH_HOME/state/hydrosystem/datasets/<dataset_id>.json`（state 分类，登记表可重建）
+**位置**：`<registryDir>/datasets/<dataset_id>.json`，即 `$DSH_HOME/hydrosystem/registry/datasets/<id>.json`
+（**静态仓库**，与数据集一起不随插件卸载消失）
 
-> 注意：这里是**登记表**（元数据，可重建），不是数据集本身。数据集在 `$DSH_HOME/hydrosystem/dataset/`（用户资产，登记不复制）。勿混。
+> 注意区分三样东西：**数据集本身**在 `$DSH_HOME/hydrosystem/dataset/<id>/`（用户资产，登记不复制）；
+> **登记表**在 `$DSH_HOME/hydrosystem/registry/datasets/<id>.json`（同样是静态仓库，因为
+> 「这个目录是什么数据、什么单位、什么 license」是用户的意图，无法从目录名重建）；
+> **产物**在 `$DSH_HOME/hydrosystem/artifacts/`（可 prune）。
 
 ```json
 {
   "schemaVersion": 1,
   "id": "demo-selfmade",
-  "title": "Demo self-made basins",
-  "type": "managed",
-  "source": { "kind": "local-files", "root": "/abs/path", "layout": "selfmade" },
+  "kind": "selfmade",
+  "reader": "selfmade",
+  "path": "/abs/path/to/dataset/demo-selfmade",
+  "timeUnits": ["1D"],
+  "variables": { "1D": ["q"] },
+  "basinCount": 2,
+  "timeRange": ["2000-01-01", "2004-12-31"],
+  "license": null,
+  "preparedAt": "2026-11-29T…",
   "createdAt": "2026-11-29T…",
-  "updatedAt": "2026-11-29T…",
-  "basins": ["001", "002"],
-  "variables": [{ "name": "q", "unit": "mm/d", "role": "streamflow" }],
-  "timeRange": { "start": "2000-01-01", "end": "2004-12-31" },
-  "fingerprint": "sha256:…",
-  "producer": { "package": "hydrodataset", "version": "0.3.0" }
+  "updatedAt": "2026-11-29T…"
 }
 ```
 
-**三种数据集类型**：
+**`kind` 是派生字段**（由 `reader` 决定，不手填）：`public`（27 个公开别名）/ `selfmade`（selfmade、longterm）/
+`station`（station、grdc、gages、tghydro、crd）/ `event`（floodevent）/ `forecast`（forecast）/ `other`（rainfall、rsvrinflow）。
 
-| 类型 | 来源 | 何时出现 |
-|---|---|---|
-| `managed` | 数据构建包注册（如未来的 hydrodataset/hydrodatasource 功能） | P8+ |
-| `declared` | 调用时显式传 `dataset: "campos"`，注册表无记录则自动登记 | P3 |
-| `auto` | 未传 `dataset`，由输入文件父目录名 + hash 派生（`auto:<name>-<hash8>`） | P3 |
+**id 规则**：`^[a-z0-9][a-z0-9._-]{0,63}$`，直接用上游 reader 别名（如 `camels_us`、`caravan`）。
 
-**解析顺序**：
+**读取**：不经过上游 `open_dataset()`。**一律直接构造 reader**——
+`READER_ALIASES[reader]` → `{module, class}` → `class(uri=<登记表里的绝对 path>, **kwargs)`。
+`open_dataset()` 内部逐字就是这件事，而它还会把 27 条里 25 条的 `path:"."` 解析成 `datasetsDir` 本身，与
+「一个数据集一个子目录」的布局冲突。
 
-```
-1. 显式 dataset → 查注册表
-   ├─ 命中且 type=managed → 使用，并校验 fingerprint（变化则警告）
-   └─ 未命中 → 登记为 declared（不阻塞调用）
-2. 未传 dataset → 从输入文件派生 auto 标识并登记
-3. 所有路径最终返回已登记的 dataset_id，保证目录名稳定可读
-```
+**与产物的关系**：产物目录第一级永远是 `dataset` 标识；登记表损坏或被删时产物仍可读（目录自解释），只是失去元数据。
 
-**id 规则**：`^[a-z0-9][a-z0-9._-]{0,63}$`；中文/空格等一律规范化或 hash 化。
-
-**与产物的关系**：产物目录第一级永远是已登记的 `dataset_id`；注册表被删除时产物仍可读（目录自解释），只是失去元数据。
-
-**未来数据包的接入点**（`src/datasets/registry.js` 导出，数据包只需调用）：
+**接入点**（`src/data/registry.js` 导出）：
 
 ```js
-registerDataset({ id, title, source, basins, variables, timeRange, producer })  // → managed
-assertDataset(id)        // 读取并校验
-listDatasets(filter)     // 供 hydro_workspace 使用
+readDatasetRecord(io, registryDir, id)   // → {ok:true,record} | {ok:false,reason:'missing'|'corrupt'}
+writeDatasetRecord(io, registryDir, record)   // 原子写（.tmp → rename）
+listDatasetRecords(io, registryDir)      // → {items, skippedCorrupt, corruptFiles}
+findOrphanDatasetDirs(io, {datasetsDir, registryDir})   // 有数据目录但无登记表
 ```
 
-**`hydro_workspace` 预留动作**：`action: 'datasets'`（列数据集、查看 basin 与时间范围、清理孤儿产物）。P1–P4 不实现，P8 随数据包一起落地。
+**孤儿找回**：卸载重装后 `registryDir` 在静态仓库里，登记表按理还在；若用户手动删过，
+`findOrphanDatasetDirs` 会把「有数据目录、无登记表」的目录列进 `hydro_workspace({action:'status'})` 的
+`dataLayer.orphanDirs`，用 `hydro_dataset({action:'register_local'})` 重新登记即可找回。
+
+**`hydro_workspace` 的 `datasets` 动作**（P8-2 已实现）：列已登记的数据集（`id/kind/reader/path/basinCount/timeRange`）。
+写操作在 `hydro_dataset`（register_local / download / create_template / list / status / remove）。
 
 ---
 
@@ -1196,7 +1208,7 @@ pandas 2.3.3 · numpy 2.5.5 · xarray 2026.9.0 · hydroutils 0.2.0
 |---|---|---|---|
 | 6 | `hydro_dataset` | CLI `list/info/resolve/config` + 我们的 `prepare/status/remove` | 管理面（注册、路径、就绪状态）与"读数据"是两件事 |
 | 7 | `hydro_catalog` | `read_object_ids`、`read_attr_xrdataset`、`get_available_*_features`、`read_area`、`read_mean_prcp`、`Station.read_station_info/basin_stations/basin_adjacency`、`Tg.read_graph_data`、`Crd.reservoir_info` | 上游把这些都归"非时序静态信息"，且**跨 reader 签名一致** |
-| 8 | `hydro_series` | `read_ts_xrdataset`、`read_timeseries`、`Forecast.read_forecast*`、`Station.read_station_ts_xrdataset`、`Grdc.read_streamflow_xrdataset`、`RsvrInflow.read_rsvr_inflow`、`MultiDatasetReader.read_data` | 时序是另一类：有 `t_range`、有单位、要落产物 |
+| 8 | `hydro_series` | `read_ts_xrdataset`、`Forecast.read_forecast*`、`Station.read_station_ts_xrdataset`、`Grdc.read_streamflow_xrdataset`、`RsvrInflow.read_rsvr_inflow`、跨数据集 `read_multi`（插件自实现） | 时序是另一类：有 `t_range`、有单位、要落产物。**不暴露** `read_timeseries`（隐式清洗、返回 numpy）与 `MultiDatasetReader.read_data`（0.3.0 实现损坏） |
 | 9 | `hydro_qc` | cleaner 层 5 个类 | ⏸️ 延后（用户裁定） |
 | 10 | `hydro_events` | `processor/dmca_esr.py`、`processor/basin_mean_rainfall.py` + `FloodEventDatasource` | ⏸️ 延后（用户裁定） |
 
@@ -1204,12 +1216,12 @@ pandas 2.3.3 · numpy 2.5.5 · xarray 2026.9.0 · hydroutils 0.2.0
 
 ### 16.5 数据组织（详见 `docs/DATA-MANAGEMENT.md`）
 
-核心：**一个数据根 + 登记表 + 统一 resolver**，公开与自制混放在同一根下、不复制、不按物理分区区分，靠 `kind` 字段区分语义。三个根三种性质：`datasetsDir=$DSH_HOME/hydrosystem/dataset`（用户数据，静态仓库，不随插件卸载消失）、`stateRoot/datasets/`（登记表，可重建）、`artifactsDir=$DSH_HOME/hydrosystem/artifacts`（产物，可 prune）。访问统一走 `open_dataset(id)`，自制数据集经 `extra_registry_dicts` 注入注册表。已有数据在机器别处登记时不复制（uri 直接指向原路径）。
+核心：**一个数据根 + 登记表 + 统一构造 reader**，公开与自制混放在同一根下、不复制、不按物理分区区分，靠 `kind` 字段区分语义。三个根三种性质：`datasetsDir=$DSH_HOME/hydrosystem/dataset`（用户数据，静态仓库，不随插件卸载消失）、`registryDir=$DSH_HOME/hydrosystem/registry`（登记表，同为静态仓库——用户意图无法从目录名重建）、`artifactsDir=$DSH_HOME/hydrosystem/artifacts`（产物，可 prune）。访问**不走 `open_dataset()`**：一律 `READER_ALIASES[reader]` → `class(uri=<绝对 path>, **kw)` 直接构造（`open_dataset` 内部逐字就是这个，而它会把 25/27 条 `path:"."` 解析成 datasetsDir 本身）。已有数据在机器别处登记时不复制（path 直接指向原路径）。
 
 ```
 ① 上游数据（不复制）：CAMELS_US/ · CARAVAN/Caravan/Caravan/ · 自建 <uri>/{attributes,timeseries/<unit>,shapes}
-② 登记表：$DSH_HOME/hydrosystem/datasets/<id>/dataset.json
-   { id, reader, uri, timeUnit, variables, basins, timeRange, units, source }
+② 登记表：$DSH_HOME/hydrosystem/registry/datasets/<id>.json
+   { schemaVersion, id, kind, reader, path, timeUnits, variables, basinCount, timeRange, license, preparedAt, createdAt, updatedAt }
 ③ 产物：artifacts/<dataset>/<basin>/{series|attrs|qc|events}/<key8>/…
 ```
 **单位不静默换算**：CAMELS-US 是 `m^3/s`、Caravan 是 `mm/day`；读取时把原单位记进登记表与产物 meta，换算交给 `hydro_convert`。
@@ -1217,7 +1229,7 @@ pandas 2.3.3 · numpy 2.5.5 · xarray 2026.9.0 · hydroutils 0.2.0
 ### 16.6 接口契约
 
 ```python
-reader = open_dataset(dataset_id, source='local', **reader_kwargs)   # 唯一入口
+reader = READER_ALIASES[reader]['class'](uri=record['path'], **reader_kwargs)   # 唯一入口
 basins = reader.read_object_ids()
 attrs  = reader.read_attr_xrdataset(basins, var_lst)                 # xr.Dataset(basin)
 ts     = reader.read_ts_xrdataset(basins, t_range, var_lst)          # xr.Dataset(basin,time)
@@ -1386,7 +1398,8 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 
 ```
 $DSH_HOME/hydrosystem/{dataset,artifacts,calibrate}（静态仓库，持久资产） + $DSH_HOME/{data,state,cache}/hydrosystem/（插件空间，动态）
-$DSH_HOME/state/hydrosystem/（runtime.json · locations.json · datasets/登记表 · 日志 · 锁）
+$DSH_HOME/state/hydrosystem/（runtime.json · locations.json · 日志 · 锁）
+$DSH_HOME/hydrosystem/registry/datasets/（登记表，与数据集同属静态仓库）
 $DSH_HOME/cache/hydrodataset/（上游 nc 缓存，可重建）
 ~/hydro_setting.yml（生态统一配置表：local.root/cache/s3）
 ```

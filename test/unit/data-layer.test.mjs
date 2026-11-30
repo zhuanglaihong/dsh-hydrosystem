@@ -248,7 +248,7 @@ describe('dataLayer 体检（R12 / R13）', () => {
     const io = createFakeIo({
       dirs: [path.join(DATASETS_DIR, 'camels-us'), path.join(DATASETS_DIR, 'my-catchment'), REGISTRY_DIR],
       json: {
-        [path.join(REGISTRY_DIR, 'datasets', 'camels-us.json')]: { id: 'camels-us' },
+        [path.join(REGISTRY_DIR, 'datasets', 'camels-us.json')]: { schemaVersion: 1, id: 'camels-us', reader: 'camels_us', kind: 'public' },
       },
       env: ENV,
     })

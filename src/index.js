@@ -18,6 +18,7 @@ import { defaultRoots, normalizeConfig } from './config.normalize.js'
 import { createNodeIo } from './bridge/node-io.js'
 import { startAutoProvision } from './env/provision.js'
 import { createDataContext } from './data/context.js'
+import { registerHydrodataset } from './packages/hydrodataset/index.js'
 import { registerHydroutils } from './packages/hydroutils/index.js'
 
 /**
@@ -46,7 +47,10 @@ export const inject = ['tools']
  * @type {Record<string, (ctx: any, deps: any) => Array<() => void>>}
  */
 const PACKAGE_REGISTRARS = {
+  // A 域（核验与可视化）：hydroutils 的 5 个工具
   hydroutils: registerHydroutils,
+  // B 域（数据管理）：hydro_dataset（P8-2 起；catalog/series 在 P8-3 接入）
+  hydrodataset: registerHydrodataset,
 }
 
 /**

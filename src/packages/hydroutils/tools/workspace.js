@@ -385,24 +385,26 @@ const DATASETS_BRANCH = {
         additionalProperties: false,
         properties: {
           id: { type: 'string', required: true },
-          type: { type: 'string', required: true, description: 'managed / declared / auto。' },
-          basins: { type: 'array', items: { type: 'string' }, required: true },
+          kind: {
+            type: 'string',
+            required: true,
+            description: '数据集类别（由 reader 派生）：public / selfmade / station / event / forecast / other。',
+          },
+          reader: { type: 'string', required: true, description: '上游 reader 别名。' },
+          path: { type: 'string', required: true, description: '数据目录绝对路径（登记时记录，不会被复制）。' },
+          basinCount: {
+            oneOf: [{ type: 'null' }, { type: 'number' }],
+            required: true,
+            description: '流域数；未体检过（只 register 过）为 null。',
+          },
           timeRange: {
             oneOf: [
               { type: 'null' },
-              {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                  start: { type: 'string', required: true },
-                  end: { type: 'string', required: true },
-                },
-              },
+              { type: 'array', items: { type: 'string' } },
             ],
             required: true,
-            description: '时间覆盖范围；未知为 null。',
+            description: '[起, 止]；未知为 null。',
           },
-          artifactCount: { type: 'number', required: true },
         },
       },
     },
@@ -429,7 +431,7 @@ export function createWorkspaceToolDefinition(deps) {
       action: {
         type: 'string',
         required: true,
-        description: '要执行的动作：status 查状态、ensure 装环境、list 列产物、prune 清过期、datasets 查数据集注册表（当前恒返回空列表，请改用 list）。',
+        description: '要执行的动作：status 查状态（含数据层体检）、ensure 装环境、list 列产物、prune 清过期、datasets 列已登记的数据集。',
         enum: ['status', 'ensure', 'list', 'prune', 'datasets'],
       },
       dataset: {

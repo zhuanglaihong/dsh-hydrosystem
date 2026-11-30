@@ -1,6 +1,6 @@
 # 10 — 数据层环境与配置：hydrosystemRoot + locations.json + hydro_setting.yml + 全量装
 
-> 状态：draft（rev2，已按 SDD 审阅意见修订）
+> 状态：implemented（rev3）（rev2，已按 SDD 审阅意见修订）
 > 阶段：P8-1
 > 依赖：02-config · 04-env-provision · 05-tool-workspace
 > 对应实现：`src/config.js` · `src/config.normalize.js`（新）`src/data/locations.js` · `src/data/settings-bridge.js` · `src/env/provision.js` · `src/artifacts/layout.js` · `src/artifacts/classes.js` · `src/packages/hydroutils/tools/workspace.logic.js`

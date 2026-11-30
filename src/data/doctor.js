@@ -16,6 +16,7 @@ import { join } from 'node:path'
 
 import { LOCATION_PATH_KEYS, locationsSource, validateLocations } from './locations.js'
 import { inspectSettings } from './settings-bridge.js'
+import { datasetsRegistryDir, findOrphanDatasetDirs, listDatasetRecords } from './registry.js'
 
 /**
  * 递归求目录字节数（R13：目录不存在 → `null`，不是 0）。
@@ -54,20 +55,26 @@ export async function directoryBytes(io, dir, depth = 0) {
 }
 
 /**
- * 列出 `registryDir/datasets/` 下已登记的数据集 id（不含 `.json`）。
+ * 列出 `registryDir/datasets/` 下已登记的数据集 id。
+ *
+ * 复用 `data/registry.js` 的枚举逻辑（同一份真源）：损坏的登记表会被跳过，
+ * 数量由 `skippedCorrupt` 反映——体检要能看到"有登记表坏了"，而不是当作没有。
  *
  * @param {any} io - io 契约。
  * @param {string} registryDir - 登记表根。
- * @returns {Promise<{ids: string[], readable: boolean}>} 已登记 id；目录不存在时 `readable:false`。
+ * @returns {Promise<{ids: string[], readable: boolean, skippedCorrupt: number}>}
  */
 async function listRegistered(io, registryDir) {
-  const dir = join(registryDir, 'datasets')
   try {
-    if (!(await io.fs.exists(dir))) return { ids: [], readable: true }
-    const names = await io.fs.readdir(dir)
-    return { ids: names.filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort(), readable: true }
+    if (!(await io.fs.exists(datasetsRegistryDir(registryDir)))) return { ids: [], readable: true, skippedCorrupt: 0 }
+    const listed = await listDatasetRecords(io, registryDir)
+    return {
+      ids: listed.items.map((item) => String(item.id)).sort(),
+      readable: true,
+      skippedCorrupt: listed.skippedCorrupt,
+    }
   } catch {
-    return { ids: [], readable: false }
+    return { ids: [], readable: false, skippedCorrupt: 0 }
   }
 }
 
@@ -145,26 +152,7 @@ export async function collectDataLayer({
   const registered = await listRegistered(io, config.registryDir)
   if (!registered.readable) hints.push(`无法读取登记表目录 ${join(config.registryDir, 'datasets')}。`)
 
-  /** @type {string[]} */
-  let orphanDirs = []
-  try {
-    if (await io.fs.exists(config.datasetsDir)) {
-      const entries = await io.fs.readdir(config.datasetsDir)
-      const known = new Set(registered.ids)
-      for (const name of entries.sort()) {
-        const child = join(config.datasetsDir, name)
-        let isDirectory = false
-        try {
-          isDirectory = (await io.fs.stat(child)).isDirectory
-        } catch {
-          isDirectory = false
-        }
-        if (isDirectory && !known.has(name)) orphanDirs.push(name)
-      }
-    }
-  } catch {
-    orphanDirs = []
-  }
+  const orphanDirs = await findOrphanDatasetDirs(io, { datasetsDir: config.datasetsDir, registryDir: config.registryDir })
   if (orphanDirs.length > 0) {
     hints.push(
       `数据集目录里有 ${orphanDirs.length} 个目录没有登记表（${orphanDirs.slice(0, 5).join(', ')}` +

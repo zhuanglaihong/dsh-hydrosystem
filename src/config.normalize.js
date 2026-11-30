@@ -91,7 +91,7 @@ const DEFAULT_RETENTION_CONVERT_DAYS = 7
 /** 默认的时序类产物保留天数。 */
 const DEFAULT_RETENTION_SERIES_DAYS = 30
 /** 默认的启用水文包。 */
-const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils'])
+const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils', 'hydrodataset'])
 
 /**
  * 归一后的配置：下游拿到的永远是可直接使用的形状。

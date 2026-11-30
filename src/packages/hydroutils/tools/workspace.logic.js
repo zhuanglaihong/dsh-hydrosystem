@@ -64,7 +64,7 @@ export const WORKSPACE_DESCRIPTION = [
   '- ensure：准备 Python 环境（首次约 3–8 分钟，需网络）；已就绪时立即返回、不重复安装。',
   '- list：按数据集/流域/产物类筛选历史产物，返回路径与体积，默认每页 20 条。',
   '- prune：按保留期清理过期产物，默认真删；先传 dryRun:true 可预演清单。',
-  '- datasets：查询数据集注册表；当前版本还没有注册表，恒返回空列表，请改用 list 查看实际产物。',
+  '- datasets：列出已登记的数据集（id / kind / reader / path / basinCount / timeRange）；用 hydro_dataset 登记新数据集，用 list 看产物。',
   '',
   '产物按数据集/流域组织在 $DSH_HOME 下，不在当前工作区；工作区里只有图的镜像副本。',
 ].join('\n')
@@ -767,7 +767,7 @@ async function datasetsAction(deps) {
       action: 'datasets',
       items: [],
       total: 0,
-      hints: ['数据集注册表未接线；尚无已注册数据集。'],
+      hints: ['数据集登记表未接线；尚无已登记数据集。'],
     }
   }
 
@@ -778,8 +778,8 @@ async function datasetsAction(deps) {
   } catch (error) {
     throw new HydroToolError(
       ERROR_CODES.INTERNAL,
-      `读取数据集注册表失败：${summarizeError(error)}。`,
-      { cause: error, details: { hint: '检查 dataRoot/datasets 是否可读；产物仍可按目录浏览。' } },
+      `读取数据集登记表失败：${summarizeError(error)}。`,
+      { cause: error, details: { hint: '检查 registryDir/datasets 是否可读；数据本身不受影响。' } },
     )
   }
 
@@ -789,30 +789,39 @@ async function datasetsAction(deps) {
     items,
     total: items.length,
     hints: items.length === 0
-      // 措辞必须与实现一致，且用户能懂：不出现里程碑代号/规格编号。
-      // 之前写"P8 才实现"，模型完全无从理解（用户实测 P1-c）。
-      ? ['当前版本还没有数据集注册表；产物按数据集目录存放，可用 {action:"list"} 查看。']
+      // 措辞与实现一致：这里读的是静态仓库里的登记表，没有登记就是空。
+      // 不出现里程碑代号，也不暗示"会自动登记"。
+      ? ['还没有登记任何数据集。可用 hydro_dataset 的 register_local 登记本地数据目录；产物库仍可用 {action:"list"} 浏览。']
       : [],
   }
 }
 
 /**
- * 数据集记录归一为 spec §2.2 的五个字段。
+ * 登记表记录 → `datasets` action 的对外字段（specs/05 §2.2 / specs/11 R8b）。
+ *
+ * **必须与 `hydro_dataset list` 同源**：两边都读 `data/registry.js`，字段集合一致，
+ * 否则 agent 会看到"这里没有、那里有三个"。
+ *
  * @param {unknown} item
- * @returns {{ id: string, type: string, basins: string[], timeRange: { start: string, end: string }|null, artifactCount: number }}
+ * @returns {{ id: string, kind: string, reader: string, path: string, basinCount: number|null, timeRange: [string, string]|null }}
  */
 function normalizeDatasetItem(item) {
   const value = /** @type {Record<string, any>} */ (isPlainObject(item) ? item : {})
-  const range = isPlainObject(value.timeRange)
-    ? { start: asString(value.timeRange.start), end: asString(value.timeRange.end) }
-    : null
-  const count = Number(value.artifactCount)
+  /** @type {[string, string]|null} */
+  let timeRange = null
+  if (Array.isArray(value.timeRange) && value.timeRange.length === 2) {
+    const start = asString(value.timeRange[0])
+    const end = asString(value.timeRange[1])
+    if (start !== '' && end !== '') timeRange = [start, end]
+  }
+  const basinCount = Number(value.basinCount)
   return {
     id: asString(value.id),
-    type: asString(value.type),
-    basins: asStringArray(value.basins),
-    timeRange: range,
-    artifactCount: Number.isFinite(count) ? count : 0,
+    kind: asString(value.kind),
+    reader: asString(value.reader),
+    path: asString(value.path),
+    basinCount: Number.isFinite(basinCount) ? basinCount : null,
+    timeRange,
   }
 }
 

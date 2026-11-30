@@ -23,6 +23,7 @@ import { invokePython } from '../../bridge/invoke.js'
 import { readRuntimeState } from '../../env/runtime-state.js'
 import { ensureEnvironment, readProvisioning, startAutoProvision } from '../../env/provision.js'
 import { createArtifactStore } from '../../artifacts/store.js'
+import { listDatasetRecords } from '../../data/registry.js'
 import { registerConvertTool } from './tools/convert.js'
 import { registerDiagnoseTool } from './tools/diagnose.js'
 import { registerInspectTool } from './tools/inspect.js'
@@ -86,7 +87,7 @@ export function registerHydroutils(ctx, deps) {
     config,
     env,
     artifacts,
-    datasets: createDatasetAdapter(),
+    datasets: createDatasetAdapter({ io: deps.io, config }),
     // 数据层体检（specs/10 §2.5）。解释器必须**调用时**取，否则首次 status 时
     // 环境还没就绪，imports 会被写死成 null 并一直这样报下去。
     data: {
@@ -392,11 +393,17 @@ function createArtifactAdapter() {
  *
  * @returns {{list: Function}}
  */
-function createDatasetAdapter() {
+function createDatasetAdapter(deps) {
   return {
+    /**
+     * 列出已登记数据集（specs/05 R8b：与 `hydro_dataset list` 同源）。
+     *
+     * 直接复用 `data/registry.js` 的枚举，不另建一份——两套注册表会让 agent
+     * 看到"这里没有、那里有三个"，比没有功能更有害（specs/11 §2.7）。
+     */
     async list() {
-      // TODO(P8): 扫描 $DSH_HOME/data/hydrosystem/datasets/*/dataset.json
-      return []
+      const listed = await listDatasetRecords(deps.io, deps.config.registryDir)
+      return listed.items
     },
   }
 }

@@ -1,6 +1,6 @@
 # 11 — 工具 `hydro_dataset`：数据集登记管理
 
-> 状态：draft（rev3，已按两路 SDD 审阅的 P0/P1 修订）
+> 状态：implemented（rev3，已按两路 SDD 审阅的 P0/P1 修订）
 > 阶段：P8-2
 > 依赖：10-env-data
 > 对应实现：`src/packages/hydrodataset/tools/dataset.{js,logic.js}` · `src/data/registry.js`

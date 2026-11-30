@@ -23,83 +23,9 @@ import assert from 'node:assert/strict'
 import '../../test/shims/register-dsh-tools.mjs'
 
 import { BASE_SOURCES, handleWorkspaceAction } from '../../src/packages/hydroutils/tools/workspace.logic.js'
+import { validate } from '../support/schema-validator.mjs'
 
 const { createWorkspaceToolDefinition } = await import('../../src/packages/hydroutils/tools/workspace.js')
-
-/* ------------------------------------------------------------------ *
- * 最小 JSON Schema 校验器（只覆盖本项目输出 schema 用到的关键字）
- * ------------------------------------------------------------------ */
-
-/**
- * @param {unknown} value
- * @param {any} schema
- * @param {string} path
- * @returns {string[]} 失败原因
- */
-function validate(value, schema, path = '$') {
-  if (schema === null || typeof schema !== 'object') return []
-
-  // oneOf：必须恰好命中一支
-  if (Array.isArray(schema.oneOf)) {
-    const results = schema.oneOf.map((branch) => validate(value, branch, path))
-    const passed = results.filter((errors) => errors.length === 0).length
-    if (passed !== 1) {
-      const detail = results.map((errors, index) => `[${index}] ${errors.join('; ')}`).join(' | ')
-      return [`${path}: oneOf 命中 ${passed} 支（应恰好 1 支）：${detail}`]
-    }
-    return []
-  }
-
-  if (schema.const !== undefined && value !== schema.const) {
-    return [`${path}: 期望常量 ${JSON.stringify(schema.const)}，实际 ${JSON.stringify(value)}`]
-  }
-
-  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
-    return [`${path}: ${JSON.stringify(value)} 不在枚举 ${JSON.stringify(schema.enum)} 内`]
-  }
-
-  if (schema.type !== undefined) {
-    const types = Array.isArray(schema.type) ? schema.type : [schema.type]
-    const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value
-    const ok = types.some((type) => type === actual || (type === 'integer' && Number.isInteger(value)))
-    if (!ok) return [`${path}: 期望类型 ${types.join('|')}，实际 ${actual}`]
-  }
-
-  /** @type {string[]} */
-  const errors = []
-
-  if (Array.isArray(value)) {
-    if (schema.items !== undefined) {
-      value.forEach((item, index) => {
-        errors.push(...validate(item, schema.items, `${path}[${index}]`))
-      })
-    }
-    return errors
-  }
-
-  if (value !== null && typeof value === 'object') {
-    const properties = schema.properties ?? {}
-    for (const [name, propertySchema] of Object.entries(properties)) {
-      const present = Object.hasOwn(value, name)
-      if (!present) {
-        if (/** @type {any} */ (propertySchema)?.required === true) {
-          errors.push(`${path}.${name}: 必填但缺失`)
-        }
-        continue
-      }
-      // DSH 的 required 是属性上的布尔标记，校验时忽略它本身
-      const { required: _required, ...rest } = /** @type {any} */ (propertySchema)
-      errors.push(...validate(/** @type {any} */ (value)[name], rest, `${path}.${name}`))
-    }
-    if (schema.additionalProperties === false) {
-      for (const key of Object.keys(value)) {
-        if (!Object.hasOwn(properties, key)) errors.push(`${path}.${key}: additionalProperties=false 不允许`)
-      }
-    }
-  }
-
-  return errors
-}
 
 /* ------------------------------------------------------------------ *
  * 造真实形状的 deps

@@ -1,0 +1,499 @@
+// @ts-check
+/**
+ * `hydro_dataset` 纯逻辑单测（specs/11 TC-11-*）。
+ *
+ * 全部用内存假 io（`test/support/fake-io.mjs`）跑，不碰真实文件系统、不起子进程。
+ * `download` 的 Python 调用用假的 `invoke`，只断言"传了什么、拿到什么"。
+ */
+
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import {
+  DATASET_ACTIONS,
+  DATASET_CONCURRENCY,
+  handleDatasetAction,
+} from '../../src/packages/hydrodataset/tools/dataset.logic.js'
+import { datasetRecordPath, readDatasetRecord } from '../../src/data/registry.js'
+import { createFakeIo, writeCount } from '../support/fake-io.mjs'
+
+const DATASETS_DIR = '/home/u/hydrosystem/dataset'
+const REGISTRY_DIR = '/home/u/hydrosystem/registry'
+
+/**
+ * 最小配置（只有登记动作会用到的字段）。
+ * @returns {any}
+ */
+function makeConfig() {
+  return { datasetsDir: DATASETS_DIR, registryDir: REGISTRY_DIR, installTimeoutMs: 60_000 }
+}
+
+/**
+ * 造一个「自制数据集目录已就绪」的假 io。
+ * @param {Record<string, unknown>} [extra]
+ * @returns {any}
+ */
+function selfmadeIo(extra = {}) {
+  const root = join(DATASETS_DIR, 'my-basins')
+  return createFakeIo({
+    dirs: [DATASETS_DIR, REGISTRY_DIR, root, join(root, 'attributes'), join(root, 'timeseries'), join(root, 'timeseries', '1D')],
+    files: {
+      [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,120.5\nb2,85\n',
+      [join(root, 'timeseries', '1D', 'b1.csv')]: 'time,flow\n2020-01-01,1.5\n2020-01-02,2.5\n',
+      .../** @type {Record<string, string>} */ (extra.files ?? {}),
+    },
+    json: /** @type {Record<string, unknown>} */ (extra.json ?? {}),
+    nowMs: Date.parse('2026-01-02T03:04:05.000Z'),
+  })
+}
+
+/**
+ * 统一入口，少写样板。
+ * @param {any} io
+ * @param {Record<string, unknown>} args
+ * @param {Record<string, unknown>} [extraDeps]
+ * @returns {Promise<any>}
+ */
+function run(io, args, extraDeps = {}) {
+  return handleDatasetAction(args, { config: makeConfig(), io, ...extraDeps })
+}
+
+describe('hydro_dataset：action 契约（TC-11-01）', () => {
+  it('六个 action 与并发标记齐全', () => {
+    assert.deepEqual([...DATASET_ACTIONS], ['register_local', 'download', 'create_template', 'list', 'status', 'remove'])
+    for (const action of DATASET_ACTIONS) {
+      assert.equal(typeof DATASET_CONCURRENCY[action], 'boolean', `${action} 缺并发标记`)
+    }
+  })
+
+  it('只有 list / status 可并发（其余都会写盘）', () => {
+    assert.equal(DATASET_CONCURRENCY.list, true)
+    assert.equal(DATASET_CONCURRENCY.status, true)
+    for (const action of ['register_local', 'download', 'create_template', 'remove']) {
+      assert.equal(DATASET_CONCURRENCY[action], false, `${action} 不应标可并发`)
+    }
+  })
+
+  it('未知 action 报 INVALID_INPUT 并列出可用值', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(
+      () => run(io, { action: 'register' }),
+      (error) => {
+        assert.equal(error.code, 'INVALID_INPUT')
+        assert.match(String(error.details?.hint), /register_local/, 'hint 必须列出可用 action')
+        assert.equal(io.ops.filter((op) => op.op === 'writeFile').length, 0, '校验失败不得写盘')
+        return true
+      },
+    )
+  })
+
+  it('缺 action 同样报 INVALID_INPUT', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(() => run(io, {}), /未知 action/)
+  })
+})
+
+describe('hydro_dataset.register_local：路径与参数校验（TC-11-02…06）', () => {
+  it('自制数据集缺 timeUnit → INVALID_INPUT 且提示可用步长', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins') }),
+      (error) => {
+        assert.equal(error.code, 'INVALID_INPUT')
+        assert.match(error.message, /timeUnit/)
+        assert.match(String(error.details?.hint), /1D/)
+        return true
+      },
+    )
+  })
+
+  it('timeUnit 大小写敏感（1d 不合法，必须是 1D）', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1d' }),
+      /timeUnit "1d" 不合法/,
+    )
+  })
+
+  it('相对路径 → INVALID_INPUT（登记表只记绝对路径）', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: 'my-basins', timeUnit: '1D' }),
+      /必须是绝对路径/,
+    )
+  })
+
+  it('路径不存在 → INVALID_INPUT 且不创建目录', async () => {
+    const io = selfmadeIo()
+    const ghost = join(DATASETS_DIR, 'ghost')
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'ghost', reader: 'selfmade', path: ghost, timeUnit: '1D' }),
+      /不存在/,
+    )
+    assert.equal(await io.fs.exists(ghost), false, '登记不得顺手 mkdir')
+  })
+
+  it('路径是文件 → INVALID_INPUT 说清是文件', async () => {
+    const io = selfmadeIo()
+    const file = join(DATASETS_DIR, 'a.csv')
+    io.files.set(file, 'time,flow\n')
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'a-file', reader: 'selfmade', path: file, timeUnit: '1D' }),
+      /是文件/,
+    )
+  })
+
+  it('id 不合法不静默规范化', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'My Data!', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' }),
+      (error) => {
+        assert.equal(error.code, 'INVALID_INPUT')
+        assert.match(error.message, /小写字母/)
+        return true
+      },
+    )
+  })
+
+  it('自制数据集缺 reader → INVALID_INPUT 并列出可用 reader', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'my-basins', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' }),
+      (error) => {
+        assert.match(error.message, /reader/)
+        assert.match(String(error.details?.hint), /selfmade/)
+        return true
+      },
+    )
+  })
+
+  it('未知 reader → INVALID_INPUT', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'my-basins', reader: 'nope', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' }),
+      /未知的 reader "nope"/,
+    )
+  })
+})
+
+describe('hydro_dataset.register_local：登记结果（TC-11-07…12）', () => {
+  it('登记自制数据集：写登记表、kind 派生为 selfmade、timeUnits 落数组', async () => {
+    const io = selfmadeIo()
+    const result = await run(io, {
+      action: 'register_local',
+      id: 'my-basins',
+      reader: 'selfmade',
+      path: join(DATASETS_DIR, 'my-basins'),
+      timeUnit: '1D',
+    })
+
+    assert.equal(result.action, 'register_local')
+    assert.equal(result.registered.id, 'my-basins')
+    assert.equal(result.registered.kind, 'selfmade')
+    assert.deepEqual(result.registered.timeUnits, ['1D'])
+    assert.equal(result.registered.ready, true, 'attributes 表头齐全 + timeseries 存在应算就绪')
+
+    const record = await readDatasetRecord(io, REGISTRY_DIR, 'my-basins')
+    assert.equal(record.ok, true)
+    assert.deepEqual(record.record.timeUnits, ['1D'])
+    assert.equal(record.record.kind, 'selfmade')
+    assert.equal(record.record.path, join(DATASETS_DIR, 'my-basins'))
+    assert.equal(record.record.createdAt, '2026-01-02T03:04:05.000Z')
+    assert.equal(record.record.basinCount, null, '轻量登记不扫 basin 数')
+    assert.equal(record.record.timeRange, null, '轻量登记不读时间范围')
+  })
+
+  it('attributes.csv 缺 area 列 → ready:false 且 hint 指明列名，但登记仍写入', async () => {
+    const root = join(DATASETS_DIR, 'bad')
+    const io = createFakeIo({
+      dirs: [DATASETS_DIR, REGISTRY_DIR, root, join(root, 'attributes'), join(root, 'timeseries'), join(root, 'timeseries', '1D')],
+      files: { [join(root, 'attributes', 'attributes.csv')]: 'basin_id,precip\nb1,1\n' },
+    })
+    const result = await run(io, { action: 'register_local', id: 'bad', reader: 'selfmade', path: root, timeUnit: '1D' })
+    assert.equal(result.registered.ready, false)
+    assert.ok(result.hints.some((hint) => hint.includes('area')), `hints 应提到 area，实际：${result.hints.join(' | ')}`)
+    const record = await readDatasetRecord(io, REGISTRY_DIR, 'bad')
+    assert.equal(record.ok, true, '登记仍应成功：就绪是诊断信息，不是门禁')
+  })
+
+  it('自制数据集缺 timeseries/ → ready:false', async () => {
+    const root = join(DATASETS_DIR, 'no-ts')
+    const io = createFakeIo({
+      dirs: [DATASETS_DIR, REGISTRY_DIR, root, join(root, 'attributes')],
+      files: { [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,1\n' },
+    })
+    const result = await run(io, { action: 'register_local', id: 'no-ts', reader: 'selfmade', path: root, timeUnit: '1D' })
+    assert.equal(result.registered.ready, false)
+    assert.ok(result.hints.some((hint) => hint.includes('timeseries')))
+  })
+
+  it('公开别名可省 path，默认 <datasetsDir>/<id>，且不 mkdir', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR, join(DATASETS_DIR, 'camels_us')] })
+    const result = await run(io, { action: 'register_local', id: 'camels_us' })
+    assert.equal(result.registered.path, join(DATASETS_DIR, 'camels_us'))
+    assert.equal(result.registered.kind, 'public')
+    assert.equal(result.registered.ready, true, '公开数据集目录存在即算就绪（结构由上游决定）')
+
+    const ghostIo = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    await assert.rejects(
+      () => run(ghostIo, { action: 'register_local', id: 'camels_us' }),
+      (error) => {
+        assert.match(error.message, /不存在/)
+        return true
+      },
+    )
+    assert.equal(await ghostIo.fs.exists(join(DATASETS_DIR, 'camels_us')), false, '缺目录时不得自动创建')
+  })
+
+  it('公开别名指定了别的 reader → INVALID_INPUT', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR, join(DATASETS_DIR, 'camels_us')] })
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'camels_us', reader: 'selfmade' }),
+      /reader 必须留空/,
+    )
+  })
+
+  it('重复登记 → 警告并保留 createdAt', async () => {
+    const io = selfmadeIo()
+    await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })
+    const first = await readDatasetRecord(io, REGISTRY_DIR, 'my-basins')
+
+    const laterIo = io
+    laterIo.now = () => Date.parse('2026-02-02T00:00:00.000Z')
+    const second = await run(laterIo, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })
+
+    assert.ok(second.warnings.some((warn) => warn.includes('已更新已有登记')))
+    const record = await readDatasetRecord(laterIo, REGISTRY_DIR, 'my-basins')
+    assert.equal(record.ok, true)
+    assert.equal(record.record.createdAt, first.ok === true ? first.record.createdAt : undefined, 'createdAt 必须保留')
+    assert.equal(record.record.updatedAt, '2026-02-02T00:00:00.000Z')
+  })
+
+  it('登记表损坏时警告并覆盖，而不是静默失败', async () => {
+    const io = selfmadeIo()
+    io.files.set(datasetRecordPath(REGISTRY_DIR, 'my-basins'), '{ not json')
+    const result = await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })
+    assert.ok(result.warnings.some((warn) => warn.includes('损坏')), `warnings：${result.warnings.join(' | ')}`)
+    const record = await readDatasetRecord(io, REGISTRY_DIR, 'my-basins')
+    assert.equal(record.ok, true)
+  })
+
+  it('登记表目录不可写 → INTERNAL（不是 INVALID_INPUT）', async () => {
+    const io = selfmadeIo()
+    io.fs.writeFile = async () => {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+    }
+    await assert.rejects(
+      () => run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' }),
+      (error) => {
+        assert.equal(error.code, 'INTERNAL')
+        assert.match(error.message, /registry/)
+        return true
+      },
+    )
+  })
+})
+
+describe('hydro_dataset.create_template（TC-11-13…15）', () => {
+  it('生成 attributes.csv 与 timeseries/<unit>/，预填 basins 行', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    const target = join(DATASETS_DIR, 'new-set')
+    const result = await run(io, { action: 'create_template', path: target, timeUnit: '1D', basins: ['b1', 'b2'] })
+
+    assert.equal(result.action, 'create_template')
+    assert.equal(result.rows, 2)
+    assert.ok(io.dirs.has(join(target, 'attributes')))
+    assert.ok(io.dirs.has(join(target, 'timeseries', '1D')))
+    const csv = String(io.files.get(join(target, 'attributes', 'attributes.csv')))
+    assert.equal(csv.split(/\r?\n/, 1)[0], 'basin_id,area')
+    assert.match(csv, /b1,/)
+    assert.match(csv, /b2,/)
+    assert.equal(result.registered, undefined)
+  })
+
+  it('目标已存在 → INVALID_INPUT 且不写任何文件', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(
+      () => run(io, { action: 'create_template', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' }),
+      /已存在/,
+    )
+  })
+
+  it('timeUnit 非法 / path 缺失 → INVALID_INPUT', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR] })
+    await assert.rejects(() => run(io, { action: 'create_template', timeUnit: '1D' }), /必须提供 path/)
+    await assert.rejects(
+      () => run(io, { action: 'create_template', path: join(DATASETS_DIR, 'x'), timeUnit: '2D' }),
+      /timeUnit "2D" 不合法/,
+    )
+  })
+})
+
+describe('hydro_dataset.list / status / remove（TC-11-16…22）', () => {
+  it('空登记表 → 空列表 + 引导 hint', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    const result = await run(io, { action: 'list' })
+    assert.deepEqual(result.items, [])
+    assert.equal(result.total, 0)
+    assert.ok(result.hints.some((hint) => hint.includes('register_local')))
+  })
+
+  it('list 支持 kind 过滤，非法 kind 报错', async () => {
+    const io = selfmadeIo()
+    await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })
+    const mine = await run(io, { action: 'list', kind: 'selfmade' })
+    assert.equal(mine.total, 1)
+    assert.equal(mine.items[0].kind, 'selfmade')
+
+    const none = await run(io, { action: 'list', kind: 'public' })
+    assert.equal(none.total, 0)
+
+    await assert.rejects(() => run(io, { action: 'list', kind: 'nope' }), /kind 只能是/)
+  })
+
+  it('list 跳过损坏登记表但如实报告数量', async () => {
+    const io = selfmadeIo()
+    await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })
+    io.files.set(datasetRecordPath(REGISTRY_DIR, 'broken'), '{oops')
+    const result = await run(io, { action: 'list' })
+    assert.equal(result.total, 1)
+    assert.equal(result.skippedCorrupt, 1)
+    assert.ok(result.hints.some((hint) => hint.includes('损坏')))
+  })
+
+  it('status 给出 basinCount / timeRange / variables', async () => {
+    const io = selfmadeIo()
+    await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })
+    io.files.set(join(DATASETS_DIR, 'my-basins', 'timeseries', '1D_units_info.json'), JSON.stringify({ flow: 'mm/d' }))
+
+    const result = await run(io, { action: 'status', id: 'my-basins' })
+    assert.equal(result.dataset.ready, true)
+    assert.equal(result.dataset.basinCount, 2)
+    assert.deepEqual(result.dataset.timeRange, ['2020-01-01', '2020-01-02'])
+    assert.deepEqual(result.dataset.variables, { flow: 'mm/d' })
+    assert.deepEqual(result.dataset.missing, [])
+  })
+
+  it('status 数据目录被删 → ready:false 并列出缺失项', async () => {
+    const io = selfmadeIo()
+    await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })
+    await io.fs.rm(join(DATASETS_DIR, 'my-basins'))
+
+    const result = await run(io, { action: 'status', id: 'my-basins' })
+    assert.equal(result.dataset.ready, false)
+    assert.deepEqual(result.dataset.missing, ['数据目录'])
+  })
+
+  it('status 未登记 → INVALID_INPUT 且 hint 指向 list', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    await assert.rejects(
+      () => run(io, { action: 'status', id: 'ghost' }),
+      (error) => {
+        assert.equal(error.code, 'INVALID_INPUT')
+        assert.match(error.message, /未登记/)
+        assert.match(String(error.details?.hint), /list/)
+        return true
+      },
+    )
+  })
+
+  it('首列不是 time → status 给 hint（不静默当成时序）', async () => {
+    const root = join(DATASETS_DIR, 'bad-time')
+    const io = createFakeIo({
+      dirs: [DATASETS_DIR, REGISTRY_DIR, root, join(root, 'attributes'), join(root, 'timeseries'), join(root, 'timeseries', '1D')],
+      files: {
+        [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,1\n',
+        [join(root, 'timeseries', '1D', 'b1.csv')]: 'date,flow\n2020-01-01,1\n',
+      },
+    })
+    await run(io, { action: 'register_local', id: 'bad-time', reader: 'selfmade', path: root, timeUnit: '1D' })
+    const result = await run(io, { action: 'status', id: 'bad-time' })
+    assert.equal(result.dataset.timeRange, null)
+    assert.ok(result.hints.some((hint) => hint.includes('"time"')), `hints：${result.hints.join(' | ')}`)
+  })
+
+  it('remove 只删登记，数据目录原样保留', async () => {
+    const io = selfmadeIo()
+    await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })
+    const result = await run(io, { action: 'remove', id: 'my-basins' })
+
+    assert.equal(result.removed, 'my-basins')
+    assert.equal(result.dataUntouched, true)
+    assert.equal(await io.fs.exists(datasetRecordPath(REGISTRY_DIR, 'my-basins')), false)
+    assert.equal(await io.fs.exists(join(DATASETS_DIR, 'my-basins', 'attributes', 'attributes.csv')), true, '数据不得被删')
+  })
+
+  it('remove 未登记 → INVALID_INPUT', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    await assert.rejects(() => run(io, { action: 'remove', id: 'ghost' }), /未登记，无法移除/)
+  })
+})
+
+describe('hydro_dataset.download（TC-11-23…25）', () => {
+  it('未支持的公开数据集 → INVALID_INPUT 并指向 aqua-fetch 外部下载', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    await assert.rejects(
+      () => run(io, { action: 'download', dataset: 'camels_us' }),
+      (error) => {
+        assert.equal(error.code, 'INVALID_INPUT')
+        assert.match(String(error.details?.hint), /aqua-fetch/)
+        return true
+      },
+    )
+  })
+
+  it('缺 confirm → 要求用户确认、报体积、不下载不登记', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    /** @type {unknown[]} */
+    const calls = []
+    const result = await run(io, { action: 'download', dataset: 'caravan' }, {
+      invoke: async (...args) => {
+        calls.push(args)
+        return { data: {} }
+      },
+    })
+
+    assert.equal(result.requiresUserConsent, true)
+    assert.equal(result.registered, null)
+    assert.equal(result.downloaded.bytes, 0)
+    assert.equal(result.estimatedBytes, 400 * 1024 * 1024)
+    assert.equal(calls.length, 0, '未确认不得起 Python 下载')
+    assert.equal(writeCount(io, datasetRecordPath(REGISTRY_DIR, 'caravan')), 0, '未确认不得写登记表')
+  })
+
+  it('缺 Python 调用器 → ENV_NOT_READY（不是静默失败）', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    await assert.rejects(
+      () => run(io, { action: 'download', dataset: 'caravan', confirm: true }),
+      (error) => {
+        assert.equal(error.code, 'ENV_NOT_READY')
+        return true
+      },
+    )
+  })
+
+  it('确认后调用 Python 脚本并登记结果', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    /** @type {any[]} */
+    const calls = []
+    const result = await run(io, { action: 'download', dataset: 'caravan', confirm: true }, {
+      invoke: async (script, payload) => {
+        calls.push({ script, payload })
+        return { data: { bytes: 1234, files: 7, basinCount: 12, timeRange: ['1980-01-01', '2020-12-31'] } }
+      },
+    })
+
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].script, 'python/dataset_download.py')
+    assert.equal(calls[0].payload.dataset, 'caravan')
+    assert.equal(result.requiresUserConsent, false)
+    assert.equal(result.downloaded.bytes, 1234)
+    assert.equal(result.registered.basinCount, 12)
+
+    const record = await readDatasetRecord(io, REGISTRY_DIR, 'caravan')
+    assert.equal(record.ok, true)
+    assert.deepEqual(record.record.timeRange, ['1980-01-01', '2020-12-31'])
+    assert.equal(record.record.kind, 'public')
+  })
+})

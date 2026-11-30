@@ -52,12 +52,15 @@ const REQUIRED_DIRS = [
   'src',
   'src/bridge',
   'src/artifacts',
-  'src/datasets',
+  'src/data',
   'src/env',
   'src/packages',
   'src/packages/hydroutils',
   'src/packages/hydroutils/tools',
   'src/packages/hydroutils/python',
+  'src/packages/hydrodataset',
+  'src/packages/hydrodataset/tools',
+  'src/packages/hydrodataset/python',
   'src/presets',
   'src/client',
 ]
@@ -80,6 +83,14 @@ const REQUIRED_FILES = [
   ...TOOL_NAMES.map((name) => `src/packages/hydroutils/tools/${name}.js`),
   ...PYTHON_TOOL_NAMES.map((name) => `src/packages/hydroutils/python/${name}.py`),
   'src/packages/hydroutils/python/probe.py',
+  // B 域（P8）：数据集管理
+  'src/data/locations.js',
+  'src/data/settings-bridge.js',
+  'src/data/registry.js',
+  'src/data/readers.js',
+  'src/data/doctor.js',
+  'src/packages/hydrodataset/tools/dataset.js',
+  'src/packages/hydrodataset/python/dataset_download.py',
   ...CONFIG_FILES,
 ]
 
