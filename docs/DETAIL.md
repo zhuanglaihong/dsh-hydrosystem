@@ -21,16 +21,16 @@ This release is the P1 skeleton: the package installs, shows its metadata and ic
 3. Pass data as file paths (CSV, JSON or NPZ) with an optional column name, time column and unit. Inline arrays are accepted only for small series, up to 4096 samples by default; longer series must be files.
 4. Label results with an optional dataset and basin id. When no dataset is given, it is derived from the parent directory of the input file plus a short hash and recorded in a small dataset registry, so artifact paths stay stable and readable.
 5. Results are keyed by tool, tool version, normalized parameters, input fingerprints and environment fingerprint. Calling again with the same inputs returns the existing artifact instead of recomputing it; `force: true` rebuilds, and changed inputs or dependency versions invalidate the old artifact automatically.
-6. Artifacts live in a global library at `$DSH_HOME/data/hydrosystem/artifacts/`, organized by dataset, then basin, then result type. Plot images are also copied into the workspace at `.dsh-hydrosystem/plots/` for convenient viewing; the library remains the authoritative copy.
+6. Artifacts live in a global library at `$DSH_HOME/hydrosystem/artifacts/`, organized by dataset, then basin, then result type. Plot images are also copied into the workspace at `.dsh-hydrosystem/plots/` for convenient viewing; the library remains the authoritative copy.
 
 ## Output layout
 
 | Location | Contents |
 | --- | --- |
-| `$DSH_HOME/data/hydrosystem/artifacts/<dataset>/<basin>/plot/` | Figure directory per plot, with `figure.png` and `meta.json` |
-| `$DSH_HOME/data/hydrosystem/artifacts/<dataset>/<basin>/diagnose/` | `metrics-<key>.json` per diagnosis |
-| `$DSH_HOME/data/hydrosystem/artifacts/<dataset>/<basin>/convert/` | Converted series as CSV |
-| `$DSH_HOME/data/hydrosystem/artifacts/<dataset>/_multi/` | Artifacts spanning several basins |
+| `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/plot/` | Figure directory per plot, with `figure.png` and `meta.json` |
+| `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/diagnose/` | `metrics-<key>.json` per diagnosis |
+| `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/convert/` | Converted series as CSV |
+| `$DSH_HOME/hydrosystem/artifacts/<dataset>/_multi/` | Artifacts spanning several basins |
 | `$DSH_HOME/data/hydrosystem/venv/` | The plugin's own Python environment |
 | `$DSH_HOME/state/hydrosystem/` | `runtime.json`, logs, locks, prune state |
 | `<workspace>/.dsh-hydrosystem/plots/` | Mirrored figures |

@@ -2,10 +2,14 @@
 #
 # 一行 insert 把 Host 插件挂进 DSH 插件树。
 #
-# 三个根目录按 DSH 的 $DSH_HOME 分类规范归位：
-#   $DSH_HOME/data/hydrosystem    venv + artifacts（已装软件与产物）
-#   $DSH_HOME/state/hydrosystem   runtime.json / logs / locks（状态）
-#   $DSH_HOME/cache/hydrosystem   tmp（可重建缓存）
+# 注意：这里管的是"插件空间"（动态资产 = 像 CPU/内存），三个目录：
+#   $DSH_HOME/data/hydrosystem    venv（可重建的 Python 环境）
+#   $DSH_HOME/state/hydrosystem   locations.json / runtime.json / datasets/ / logs / locks
+#   $DSH_HOME/cache/hydrosystem   tmp / matplotlib / pycache（可重建缓存）
+#
+# "静态仓库"（持久用户资产 = 像硬盘）$DSH_HOME/hydrosystem/
+# 由插件 config 的 hydrosystemRoot 管理，不在 cordis.patch.yml 里。
+# 包含 dataset/ artifacts/ calibrate/ — 不随插件卸载消失。
 #
 # 为什么用 dshHomePath(...) 而不是 dshPath(...)：
 #   实测在 0.2.2 系列 Desktop 中，patch 表达式上下文**没有** dshPath，

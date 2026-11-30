@@ -247,7 +247,7 @@ $DSH_HOME/
 |---|---|---|---|
 | 插件代码 | `profiles/<p>/node_modules/dsh-hydrosystem/` | profile 包管理器 | 不可 |
 | venv | `$DSH_HOME/data/hydrosystem/venv/` | 插件 | ✅ |
-| 产物库 | `$DSH_HOME/data/hydrosystem/artifacts/` | 插件 | ✅ |
+| 产物库 | `$DSH_HOME/hydrosystem/artifacts/` | 插件（静态仓库） | ✅ |
 | 日志/状态 | `$DSH_HOME/state/hydrosystem/` | 插件 | ✅ |
 | 镜像 | `<workspace>/.dsh-hydrosystem/` | 插件 | ✅ |
 
@@ -409,7 +409,7 @@ const CLASSES = {
 
 **位置**：`$DSH_HOME/state/hydrosystem/datasets/<dataset_id>.json`（state 分类，登记表可重建）
 
-> 注意：这里是**登记表**（元数据，可重建），不是数据集本身。数据集在 `$DSH_HOME/data/hydrosystem/dataset/`（用户资产，登记不复制）。勿混。
+> 注意：这里是**登记表**（元数据，可重建），不是数据集本身。数据集在 `$DSH_HOME/hydrosystem/dataset/`（用户资产，登记不复制）。勿混。
 
 ```json
 {
@@ -1197,18 +1197,18 @@ pandas 2.3.3 · numpy 2.5.5 · xarray 2026.9.0 · hydroutils 0.2.0
 | 6 | `hydro_dataset` | CLI `list/info/resolve/config` + 我们的 `prepare/status/remove` | 管理面（注册、路径、就绪状态）与"读数据"是两件事 |
 | 7 | `hydro_catalog` | `read_object_ids`、`read_attr_xrdataset`、`get_available_*_features`、`read_area`、`read_mean_prcp`、`Station.read_station_info/basin_stations/basin_adjacency`、`Tg.read_graph_data`、`Crd.reservoir_info` | 上游把这些都归"非时序静态信息"，且**跨 reader 签名一致** |
 | 8 | `hydro_series` | `read_ts_xrdataset`、`read_timeseries`、`Forecast.read_forecast*`、`Station.read_station_ts_xrdataset`、`Grdc.read_streamflow_xrdataset`、`RsvrInflow.read_rsvr_inflow`、`MultiDatasetReader.read_data` | 时序是另一类：有 `t_range`、有单位、要落产物 |
-| 9 | `hydro_qc` | cleaner 层 5 个类 | 上游把它们单独放在 `cleaner/` 包，是明确的能力分层 |
-| 10 | `hydro_events` | `processor/dmca_esr.py`、`processor/basin_mean_rainfall.py` + `FloodEventDatasource` | 都是"从序列派生事件/聚合量"，与清洗不同 |
+| 9 | `hydro_qc` | cleaner 层 5 个类 | ⏸️ 延后（用户裁定） |
+| 10 | `hydro_events` | `processor/dmca_esr.py`、`processor/basin_mean_rainfall.py` + `FloodEventDatasource` | ⏸️ 延后（用户裁定） |
 
 **不单独成工具**（并说明理由）：`cache_*`（内部机制）、`prepare_usgs_data`（联网下载，本期不做）、`RainfallAnalyzer.plot_*`/`plot_rr_events`（出图归 `hydro_plot`）、`access_fs.spec_path`（内部读取原语）、`utils.calculate_basin_offsets`（内部工具）、`TgHydroDatasource` 的 torch 分支（用 `as_numpy=True` 绕过，不装 torch）。
 
 ### 16.5 数据组织（详见 `docs/DATA-MANAGEMENT.md`）
 
-核心：**一个数据根 + 登记表 + 统一 resolver**，公开与自制混放在同一根下、不复制、不按物理分区区分，靠 `kind` 字段区分语义。三个根三种性质：`datasetsDir`（用户数据，可共享可超大）、`stateRoot/datasets/`（登记表，可重建）、`dataRoot/artifacts`（产物，可 prune）。访问统一走 `open_dataset(id)`，自制数据集经 `extra_registry_dicts` 注入注册表。
+核心：**一个数据根 + 登记表 + 统一 resolver**，公开与自制混放在同一根下、不复制、不按物理分区区分，靠 `kind` 字段区分语义。三个根三种性质：`datasetsDir=$DSH_HOME/hydrosystem/dataset`（用户数据，静态仓库，不随插件卸载消失）、`stateRoot/datasets/`（登记表，可重建）、`artifactsDir=$DSH_HOME/hydrosystem/artifacts`（产物，可 prune）。访问统一走 `open_dataset(id)`，自制数据集经 `extra_registry_dicts` 注入注册表。已有数据在机器别处登记时不复制（uri 直接指向原路径）。
 
 ```
 ① 上游数据（不复制）：CAMELS_US/ · CARAVAN/Caravan/Caravan/ · 自建 <uri>/{attributes,timeseries/<unit>,shapes}
-② 登记表：$DSH_HOME/data/hydrosystem/datasets/<id>/dataset.json
+② 登记表：$DSH_HOME/hydrosystem/datasets/<id>/dataset.json
    { id, reader, uri, timeUnit, variables, basins, timeRange, units, source }
 ③ 产物：artifacts/<dataset>/<basin>/{series|attrs|qc|events}/<key8>/…
 ```
@@ -1228,12 +1228,9 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| P8-1 环境与锁 | 生成 `requirements.lock.txt`（含 pandas==2.3.3）、一次装完、doctor 自检、`hydro_workspace` 报数据层状态 | 全新安装后 `import hydrodataset` / `aqua_fetch` / `hydrodatasource.reader.data_source` 均成功；**现有 5 工具在 pandas 2.3.3 下回归通过** |
-| P8-2 数据集管理 | `hydro_dataset`（list/info/resolve/prepare/status/remove） | 自建布局登记→读取 |
-| P8-3 读取 | `hydro_catalog` + `hydro_series`；`DataSpec.dataset` 支持 | series 产物可直喂 diagnose/plot |
-| P8-4 内置数据集 | CAMELS-US（含 aqua 系）+ Caravan | 小样本读取 + 单位正确 |
-| P8-5 清洗 | `hydro_qc` | 平滑/去异常前后对比 |
-| P8-6 事件与聚合 | `hydro_events` | 合成序列切事件与手算核对 |
+| P8-1 环境与锁 | `hydrosystemRoot` 配置（静态仓库 `$DSH_HOME/hydrosystem/`）+ locations.json（双空间路径）+ `~/hydro_setting.yml` 接管 + 全量装（118MB）+ doctor 自检 | 全新安装后 `import hydrodataset` / `aqua_fetch` / `hydrodatasource.reader.data_source` 均成功；**现有 5 工具在 pandas 2.3.3 下回归通过** |
+| P8-2 数据集管理 | 登记表读写 + `hydro_dataset`（register/list/status/remove；register 子操作：本地目录 / download(需用户确认) / create-template） | 自建布局登记→读取→断言流域数/变量/单位 |
+| P8-3 读取 | `hydro_catalog` + `hydro_series`；`DataSpec.dataset` 支持 + `docs/SELF-MADE-DATASET.md` 模板文档 | series 产物可直喂 diagnose/plot |
 
 ### 16.8 测试
 
@@ -1245,10 +1242,10 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 
 1. **全量装**：✅ ≈118 MB，环境总量约 373 MB
 2. **pandas 钉版**：✅ `pandas==2.3.3`（aqua_fetch 唯一交集）
-3. **数据根**：✅ `$DSH_HOME/data/hydrosystem/dataset`（带 hydro 标记，独立于插件软件/产物）
+3. **数据根**：✅ `$DSH_HOME/hydrosystem/dataset`（静态仓库，与 venv 分离，不随插件卸载消失）
 4. **缓存**：✅ `$DSH_HOME/cache/hydrodataset`，经 `~/hydro_setting.yml` 的 `storage.cache` 指向（不写死、不 symlink）
 5. **settings**：✅ 接管 `~/hydro_setting.yml`（不存在则生成、存在则尊重），插件侧另存 `stateRoot/locations.json` 视图
-6. **工具数量**：✅ 数据侧 **5 个**（dataset / catalog / series / qc / events），总数 10；「工具=agent 可变操作面」与「规则=写死约束」见 §18.5
+6. **工具数量**：✅ 数据侧 **3 个**（dataset / catalog / series），总数 8；qc 和 events 延后（用户裁定）；「工具=agent 可变操作面」与「规则=写死约束」见 §18.5
 
 
 ### 16.10 版本固定（已落地）
@@ -1388,7 +1385,7 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 数据与模型**独立**于插件软件，带 hydro 标记；配置表在用户 home，天然不随 DSH 卸载消失。
 
 ```
-$DSH_HOME/data/{hydrosystem(软件+产物) , datasetsDir(数据) , calibrateDir(权重)}
+$DSH_HOME/hydrosystem/{dataset,artifacts,calibrate}（静态仓库，持久资产） + $DSH_HOME/{data,state,cache}/hydrosystem/（插件空间，动态）
 $DSH_HOME/state/hydrosystem/（runtime.json · locations.json · datasets/登记表 · 日志 · 锁）
 $DSH_HOME/cache/hydrodataset/（上游 nc 缓存，可重建）
 ~/hydro_setting.yml（生态统一配置表：local.root/cache/s3）
@@ -1405,8 +1402,11 @@ $DSH_HOME/cache/hydrodataset/（上游 nc 缓存，可重建）
 
 ### 18.5 分阶段 P8–P12（SDD/TDD 门禁贯穿）
 
-P8-1 环境与锁（datasetsDir + locations + 接管 hydro_setting.yml + doctor + 全量装 + pandas 2.3.3 回归）
-→ P8-2 数据集管理 → P8-3 读取 → P8-4 公开数据集 → P8-5 清洗 → P8-6 事件
-→ P9 下载（联网，需授权）→ P10 发布打磨 → P11 hydromodel → P12 torchhydro。
+P8-1 环境与锁（hydrosystemRoot + locations 双空间 + 接管 hydro_setting.yml + doctor + 全量装 + pandas 2.3.3 回归）
+→ P8-2 数据集管理（register/list/status/remove + download(需用户确认) + create-template）
+→ P8-3 读取（catalog + series + SELF-MADE-DATASET 模板文档）
+→ P9 下载验证（公开数据集端到端，需用户确认）→ P10 发布打磨 → P11 hydromodel → P12 torchhydro。
+
+> 清洗 (hydro_qc) 和事件切分 (hydro_events) 延后，用户裁定。
 
 每阶段流程（已验有效）：SDD 规格→审阅→TDD 红→实现绿→模块验收→独立审阅+边界破坏→真机→提交（附缺陷→测试→规格记录）。

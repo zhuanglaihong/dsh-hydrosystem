@@ -31,7 +31,7 @@
 | 域 | 上游包 | 装什么依赖 | 提供什么（工具） | 状态 |
 |---|---|---|---|---|
 | **A 核验与可视化** | `hydroutils` 0.2.0 | 已装（numpy/pandas/xarray/scipy/matplotlib/cartopy…） | `hydro_inspect` `hydro_diagnose` `hydro_plot` `hydro_convert` `hydro_workspace` | ✅ v0.1.0 |
-| **B 数据管理** | `hydrodataset` 0.3.0 + `hydrodatasource` 0.3.0 | +约 118 MB（见 §7） | `hydro_dataset` `hydro_catalog` `hydro_series` `hydro_qc` `hydro_events` | 🔶 P8（本计划） |
+| **B 数据管理** | `hydrodataset` 0.3.0 + `hydrodatasource` 0.3.0 | +约 118 MB（见 §7） | `hydro_dataset` `hydro_catalog` `hydro_series`（3，qc/events 延后） | 🔶 P8（本计划） |
 | **C 模型率定** | `hydromodel`（版本待调研） | 待定 | 参数率定 / 目标函数 / 不确定性 | ⬜ P11 |
 | **D 深度学习** | `torchhydro`（版本待调研） | `torch`（**可能 1–2 GB，需单独决策**） | LSTM 训练 / 推理 / 预测 | ⬜ P12 |
 
@@ -72,44 +72,66 @@ src/packages/<hydro_pkg>/
 
 ---
 
-## 3. 目录与路径：统一 hydrosystem 仓库（核心修订）
+## 3. 目录与路径：插件空间（动态） + 静态仓库（持久资产）
 
-**回答"数据放哪、会不会乱、会不会随插件卸载消失"。**
+**"就像计算机的硬盘和 CPU 内存"——用户原话正是设计原则。**
 
-原则：`$DSH_HOME/data/hydrosystem` 就是**水文专属仓库**（DSH 的 data 分类 + hydrosystem 命名空间），
-所有水文资产都收在这个命名空间下，**不再**在 data 下拆出平行的 `datasetsDir`/`calibrateDir` 目录。
+| 类比 | 实际 | 路径 | 管什么 | 谁管 |
+|---|---|---|---|---|
+| 硬盘 | **静态仓库** | `$DSH_HOME/hydrosystem/` | 数据集 / 率定结果 / 产物（图表、指标）——**不随插件卸载消失的用户资产** | 插件（config + locations.json） |
+| CPU/内存 | **插件空间** | `$DSH_HOME/{data,state,cache}/hydrosystem/` | venv（软件，可重建）/ 运行时状态 / 临时缓存 ——**动态的，丢了能重来** | cordis.patch.yml（DSH 标准分类） |
 
 ```
+# ① 插件空间（cordis.patch.yml 管理 —— 动态，像 CPU/内存）
 $DSH_HOME/
-├── data/hydrosystem/            ← 水文专属仓库（一个命名空间管所有 data 属性资产）
-│   ├── venv/                    ← ① 软件（requirements.lock 重装即得）
-│   ├── artifacts/               ← ② 产物库（可 prune；按 dataset/basin/class 组织）
-│   ├── dataset/                 ← ③ 数据集（用户资产，登记不复制）
-│   │   ├── CAMELS_US/ …                    # 公开
-│   │   ├── CARAVAN/Caravan/Caravan/ …      # 公开
-│   │   └── <自制>/ …                       # 自制
-│   └── calibrate/               ← ④ 率定结果（未来 P11；按 basin/model/run 三级）
-├── state/hydrosystem/           ← state 分类：runtime.json · locations.json · 登记表 · 日志 · 锁
-└── cache/hydrosystem/           ← cache 分类：临时 + 上游 nc 缓存（可重建）
+├── data/hydrosystem/
+│   └── venv/                      ← Python 环境（requirements.lock 重装即得）
+├── state/hydrosystem/
+│   ├── locations.json             ← ⭐ 唯一权威表：记录下面所有路径
+│   ├── runtime.json               ← 解释器来源 / 状态
+│   ├── datasets/<id>.json         ← 数据集登记表（可重建）
+│   ├── logs/                      ← 日志
+│   └── locks/                     ← 并发锁
+└── cache/hydrosystem/             ← 临时文件 + matplotlib/pycache（可安全清空）
 
-~/hydro_setting.yml              ← ⭐ 生态统一配置表（用户 home，天然不随 DSH 卸载消失）
+# ② 静态仓库（插件 config 管理 —— 持久，像硬盘）
+$DSH_HOME/hydrosystem/             ← 水文专属仓库（一个命名空间管所有持久资产）
+├── artifacts/                     ← 图表和指标产物（可 prune；按 dataset/basin/class 组织）
+├── dataset/                       ← 数据集（用户资产，登记不复制）
+│   ├── CAMELS_US/ …                       # 公开（下载的）
+│   ├── CARAVAN/Caravan/Caravan/ …         # 公开（下载的）
+│   └── <自制>/ …                          # 自制（用户放的或 agent 构建的）
+└── calibrate/                     ← 率定结果（未来 P11；按 basin/model/run 三级）
+
+# ③ 生态桥
+~/hydro_setting.yml                ← ⭐ 上游包 import 时读它（用户 home，天然不随 DSH 卸载消失）
 ```
 
-**性质与"会不会消失"**：
+**"会不会消失"**：
 
-| 级 | 内容 | 会随卸载消失？ | 保障 |
+| 内容 | 位置 | 卸载后？ | 保障 |
 |---|---|---|---|
-| ③ 数据集 | `data/hydrosystem/dataset/` | 取决于 DSH 卸载器对 `$DSH_HOME/data` 的处理 | dataRoot 可配置 + 登记不复制 → 真的怕丢就指到 DSH 外 |
-| ④ 率定结果 | `data/hydrosystem/calibrate/` | 同上 | 同上；ttlDays:null 永不自动删 |
-| ①② | venv + artifacts | 会，无所谓 | lock 重装 / 可重算 |
-| ⭐ 配置表 | `~/hydro_setting.yml` | **不随 DSH 卸载消失** | 用户 home |
+| venv | 插件空间 data/ | 会消失 | lock 重装 |
+| 运行时状态 | 插件空间 state/ | 会消失 | 可重建 |
+| 缓存 | 插件空间 cache/ | 会消失 | 可重建 |
+| **数据集** | 静态仓库 dataset/ | **不会**（在 `$DSH_HOME` 而非 `data/` 下） | 登记不复制 |
+| **产物** | 静态仓库 artifacts/ | **不会** | 可重算也可保留 |
+| **率定结果** | 静态仓库 calibrate/ | **不会** | ttlDays:null 永不自动删 |
+| hydro_setting.yml | 用户 home ~/ | **不会** | 用户 home |
 
-### 3.1 率定结果的目录组织（未来 P11，原则现在定）
+### 3.1 为什么 venv 留在插件空间（data/），不移到静态仓库
 
-按**流域 → 模型 → 率定批次**三级隔离：
+1. **性质**：venv 是"软件"不是"数据"——丢了用 lock 文件重装，和 npm install 一样。
+2. **体积**：211MB，但每次上游版本升级都会变，不适合和"永不删的用户数据集"放一起。
+3. **将来 torch**（1–2GB）：更需要独立二级 venv，不污染静态仓库也不污染主 venv。
+4. **DSH 机制**：cordis.patch.yml 的 `dataRoot` 天生就是给插件放软件的地方。
+
+### 3.2 率定结果的目录组织（未来 P11，原则现在定）
+
+按**流域 → 模型 → 率定批次**三级隔离，agent 读取路径明确：
 
 ```
-data/hydrosystem/calibrate/
+$DSH_HOME/hydrosystem/calibrate/
 └── <basin>/                         # 第一维：流域
     └── <model>/                     # 第二维：模型（gr4j / xaj / ihm / lstm …）
         └── <run-id>/                # 第三维：一次率定（时间戳+目标函数或 seed）
@@ -120,45 +142,41 @@ data/hydrosystem/calibrate/
             └── figures/             # 过程图（可选）
 ```
 
-- `run-id` 形如 `<YYYYmmdd-HHMMSS>-<seed|obj>`；或复用产物库 content-key 保证同参数不重复率定。
+- `run-id` 形如 `<YYYYmmdd-HHMMSS>-<seed|obj>`，同参数不重复率定。
 - 记录进 meta.json，`ttlDays:null`（**永不自动删**——率定代价高，不是可 prune 的产物）。
 
-## 4. 统一管理表：双层（插件权威 + 生态桥）
+## 4. 统一管理表：locations.json（唯一权威，启动读一次，之后内存缓存）
 
-**回答"插件要不要自己的表，每次从外部读麻烦不麻烦"——要，且运行时只读自己的表。**
+**"插件自己要一个表，但不要每次都从外部读"——对，memory cache。**
 
-双层设计：
+`$DSH_HOME/state/hydrosystem/locations.json` 是**唯一权威表**，管理上面两个空间的所有路径：
 
+```jsonc
+{
+  // ── 静态仓库（$DSH_HOME/hydrosystem/）──
+  "hydrosystemRoot": "$DSH_HOME/hydrosystem",
+  "datasetsDir":     "$DSH_HOME/hydrosystem/dataset",
+  "calibrateDir":    "$DSH_HOME/hydrosystem/calibrate",
+  "artifactsDir":    "$DSH_HOME/hydrosystem/artifacts",
+
+  // ── 插件空间（cordis.patch.yml 管理）──
+  "dataRoot":        "$DSH_HOME/data/hydrosystem",
+  "stateRoot":       "$DSH_HOME/state/hydrosystem",
+  "cacheRoot":       "$DSH_HOME/cache/hydrosystem",
+
+  // ── 生态桥 ──
+  "settings": { "path": "~/hydro_setting.yml", "source": "generated|user", "syncedAt": "..." }
+}
 ```
-运行时权威（一等公民，只在启动/配置变更时读一次，之后内存缓存）
-  $DSH_HOME/state/hydrosystem/locations.json
-  {
-    "dataRoot":     "$DSH_HOME/data/hydrosystem",
-    "datasetsDir":  "$DSH_HOME/data/hydrosystem/dataset",
-    "calibrateDir": "$DSH_HOME/data/hydrosystem/calibrate",
-    "artifactsDir": "$DSH_HOME/data/hydrosystem/artifacts",
-    "cacheDir":     "$DSH_HOME/cache/hydrosystem",
-    "settings": { "path": "~/hydro_setting.yml", "source": "generated|user", "syncedAt": "..." }
-  }
 
-生态桥（上游包 import 时读它，我们只在启动时同步一次）
-  ~/hydro_setting.yml
-  storage:
-    local:  { root: "<datasetsDir>" }      # 指向 data/hydrosystem/dataset
-    cache:  "<cacheDir>"                    # 指向 cache/hydrosystem
-```
+**流程**：
+1. 插件启动 → 读 `locations.json`（没有就按默认生成）→ **内存缓存**，之后工具调用不重复读盘。
+2. 检查 `~/hydro_setting.yml`：不存在则按 locations 生成一份；已存在则尊重用户值、回写 `settings.source='user'`。
+3. 上游 Python 脚本 import 时读 `~/hydro_setting.yml`（它们 import 时就要），我们保证它存在且指向正确。
 
-**流程**：插件启动 → 读 `locations.json`（没有就按默认生成）→ 检查 `~/hydro_setting.yml`：
-**不存在** 则按住 locations 生成一份；**已存在** 则尊重用户值、回写 locations 的 `settings.source='user'`。
-之后工具调用**只读 locations.json**（内存缓存），不重复碰 `~/hydro_setting.yml`。
-上游 Python 脚本运行时读 `~/hydro_setting.yml`（它们 import 时就要），我们只要保证它存在且指向正确即可。
+**两个空间的关系**：静态仓库 (`$DSH_HOME/hydrosystem/`) 是数据存放地；插件空间 (`data/state/cache/hydrosystem/`) 是软件与运行时。`locations.json` 是连接两者的唯一地图——任何工具或脚本要知道"数据在哪、产物在哪、venv 在哪"，只读这一份。
 
-**为什么保留 `~/hydro_setting.yml` 而不只用 locations.json**：hydromodel / torchhydro 等上游包 import 时
-硬读 `DEFAULT_SETTING_PATH = ~/hydro_setting.yml`，我们改不了它们的源码，所以必须维护这份生态桥。
-
-> 上游目录不是硬编码死目录：`DEFAULT_SETTING_PATH` / `get_cache_dir()` 兜底 / `LOCAL_ROOT` 兜底
-> 都能经 `~/hydro_setting.yml` 覆盖。所以不 symlink（跨平台不可靠、多机同步会断），
-> "数据在别处"用登记路径（`local.root` / `SelfMadeHydroDataset(uri=…)` 指向任意目录）解决。
+> 不 symlink（跨平台不可靠），"数据在别处"用登记路径（`dataset/` 下可以是任意绝对路径的引用，不复制）。
 
 ## 5. 工具 vs 规则（哪些给 agent，哪些写死）
 
@@ -166,7 +184,7 @@ data/hydrosystem/calibrate/
 
 | 类别 | 条目 | 给 agent？ |
 |---|---|---|
-| **工具 = agent 的可变操作面**（每次调用参数可变） | 现有 5 个 + 数据 5 个 + 未来率定/训练工具 | ✅ 是 |
+| **工具 = agent 的可变操作面**（每次调用参数可变） | 现有 5 个（核验可视化）+ 数据 3 个 + 未来率定/训练工具 | ✅ 是 |
 | **规则 = 插件写死的约束，agent 通过工具间接遵守** | | ❌ 不单独给工具 |
 
 **写死的规则清单（agent 不需知道细节，只需在工具报错时看到可执行提示）**：
@@ -181,49 +199,69 @@ data/hydrosystem/calibrate/
 | 并发与锁 | 产物库/锁/复用 | 无需感知 |
 | 错误分类 | `INVALID_INPUT` / `DATA_PARSING_FAILED` / `UNIT_MISMATCH` … | 工具报错里的 code |
 
-**决策**：数据侧 **5 个工具**（`hydro_dataset` / `hydro_catalog` / `hydro_series` / `hydro_qc` / `hydro_events`），总数 10。这 5 个正好对应上游的能力分层（管理 / 元数据 / 时序 / 清洗器 / 处理器），没有把"内部机制"升格成工具。
+**数据侧 3 个工具**（`hydro_dataset` / `hydro_catalog` / `hydro_series`），加上现有 5 个共 8 个。清洗 (`hydro_qc`) 和事件切分 (`hydro_events`) 延后。
 
----
+## 6. 数据下载与自制数据构建（新增）
 
-## 6. 数据层（P8 新建，对 A/C/D 域同样服务）
+### 6.1 数据下载
+
+- `hydro_dataset register` 支持 `action: "download"` 下载已知公开数据集（CAMELS-US、Caravan 等）。
+- **下载前必须经用户确认**——数据集体积可能极大（CAMELS-US ≈ 2GB+）。
+- 下载目标：`$DSH_HOME/hydrosystem/dataset/<数据集名>/`。
+
+### 6.2 "用户已有机器的数据"——登记不解复制
+
+用户在某处已有数据（比如 `/Volumes/Data/CAMELS_US/`），不要复制过来：
+
+```
+hydro_dataset register --id camels_us --path /Volumes/Data/CAMELS_US
+```
+
+→ 登记表记录 `uri: "/Volumes/Data/CAMELS_US"`，`open_dataset` 时直接指向它，零拷贝。
+
+### 6.3 "用户自己的数据"——模板 + agent 自行转换，不写万能工具
+
+**插件不提供"万能格式转换器"**（把任意 CSV/Excel 变成标准格式）——那是不可能穷举的。插件只提供**确定性接口 + 模板**，让 agent（大模型）自己判断怎么转换：
+
+1. **模板文档**（`docs/SELF-MADE-DATASET.md`）：写清楚 SelfMadeHydroDataset 要求的目录结构、文件格式、命名规则。
+2. **骨架目录**：`hydro_dataset create-template --out /path/` 生成一个空壳（正确的目录树 + 示例 attributes.csv），用户往里面填数据。
+3. **校验**：用 `hydro_inspect` 验证转换后是否合法。
+4. **登记**：`hydro_dataset register --id mydata --path /path/`。
+
+整个过程是：**用户给数据 → agent 读模板 → agent 用自己的工具（bash/python/pandas）转换 → agent 用 hydro_inspect 验证 → agent 用 hydro_dataset register 登记**。插件只负责第 3、4 步的确定性，其余交给 agent 的通用能力。
+
+## 7. 数据层（P8 新建，对 A/C/D 域同样服务）
 
 详见 `docs/DATA-MANAGEMENT.md`，要点：
 
-- **DataSpec 三形态**：`{path}` / `{inline}` / `{dataset, basin, variable}` —— 第三种让 `hydro_inspect/diagnose/plot/convert` 直接吃数据集，这些工具零改动。
+- **DataSpec 三形态**：`{path}` / `{inline}` / `{dataset, basin, variable}` —— 第三种让 `hydro_inspect/diagnose/plot/convert` 直接吃数据集。
 - **登记表**：`$DSH_HOME/state/hydrosystem/datasets/<id>.json`（kind/reader/path/variables(原始单位)/basins/timeRange/license/ready）。
 - **统一 resolver 接入**：自制数据集经 `extra_registry_dicts` 注入，`open_dataset(id)` 对公开与自制零分支。
 - **单位**：读时记录原始单位到产物 meta，不换算。
 
----
-
-## 7. 依赖与版本（一个 venv 到底，但 C/D 域要单独决策）
+## 8. 依赖与版本（一个 venv 到底，但 C/D 域要单独决策）
 
 - **一份 `packaging/requirements.lock.txt`**（85 包，已含 P8 增量），安装 `--no-deps` 照单执行，插件不声明宽松区间。
-- **B 域增量**：`pandas==2.3.3`（钉版）+ `geopandas/pyogrio/networkx/polars/s3fs/fsspec/intake/ujson/zarr/kerchunk/numcodecs/tqdm/pyyaml/h5py/h5netcdf/aqua-fetch/pywavelets/openpyxl` ≈ **118 MB** → 环境总量约 373 MB。
+- **B 域增量**：`pandas==2.3.3`（钉版）+ `geopandas/pyogrio/networkx/polars/s3fs/fsspec/intake/ujson/zarr/kerchunk/numcodecs/tqdm/pyyaml/h5py/h5netcdf/aqua-fetch` ≈ **118 MB** → 环境总量约 373 MB。
 - **C 域（hydromodel）**：依赖较轻（大概率 scipy/numpy 已有），P11 前调研。
-- **D 域（torchhydro）**：`torch` 本体即可 1–2 GB，与"环境瘦"冲突。**P12 前置决策**：是塞进主 venv（简单但巨大），还是独立二级 venv（torch venv）+ 桥接层按需调用（符合"瘦"但要多一套 manage）。倾向后者，P12 再定。
+- **D 域（torchhydro）**：`torch` 本体即可 1–2 GB，与"环境瘦"冲突。**P12 前置决策**：独立二级 venv（torch venv）+ 桥接层按需调用。
 
----
-
-## 8. 分阶段路线图（SDD/TDD 门禁贯穿）
+## 9. 分阶段路线图（SDD/TDD 门禁贯穿）
 
 | 阶段 | 内容 | 验收门禁 |
 |---|---|---|
 | ✅ P1–P4 | 骨架/环境/指标/产物/画图/体检/换算/跨平台（v0.1.0） | 已过 |
-| **P8-1** 环境与锁 | `datasetsDir` 配置 + locations.json + `~/hydro_setting.yml` 接管 + doctor 自检 + 全量装 | 全新安装后 `import hydrodataset`/`aqua_fetch`/`hydrodatasource.reader.data_source` 全通；**现有 642 JS + 187 Python 在 pandas 2.3.3 下回归通过** |
-| **P8-2** 数据集管理 | 登记表读写 + `hydro_dataset`（register/list/status/remove；register 只登记本地目录） | 自建布局登记→读取→断言流域数/变量/单位 |
-| **P8-3** 读取 | `hydro_catalog` + `hydro_series` + `DataSpec.dataset` | series 产物直喂 diagnose/plot |
-| **P8-4** 公开数据集 | CAMELS-US（含 aqua 系）+ Caravan 接入验证 | 小样本读取 + 单位正确 |
-| **P8-5** 清洗 | `hydro_qc`（5 个 cleaner，文件进出适配） | 平滑/去异常前后对比 |
-| **P8-6** 事件与聚合 | `hydro_events`（DMCA-ESR / 泰森 / 洪水场次） | 合成序列切事件与手算核对 |
-| P9 下载与缓存 | register 支持下载（**联网，需你明确授权，数据集极大**） | — |
+| **P8-1** 环境与锁 | `hydrosystemRoot` 配置 + locations.json（双层路径）+ `~/hydro_setting.yml` 接管 + doctor 自检 + 全量装（118MB） | 全新安装后 `import hydrodataset`/`aqua_fetch`/`hydrodatasource.reader.data_source` 全通；**现有 642 JS + 187 Python 在 pandas 2.3.3 下回归通过** |
+| **P8-2** 数据集管理 | 登记表读写 + `hydro_dataset`（register/list/status/remove；register 支持本地目录 + download + create-template） | 自建布局登记→读取→断言流域数/变量/单位 |
+| **P8-3** 读取 | `hydro_catalog` + `hydro_series` + `DataSpec.dataset` + 自制数据模板文档 | series 产物直喂 diagnose/plot |
+| P9 下载与验证 | 公开数据集下载（需用户确认）+ 端到端验证 | — |
 | P10 发布打磨 | 市场页/图标/三平台 CI/专家 preset/UI | — |
 | P11 hydromodel | 率定工具 | 先调研依赖再开 |
 | P12 torchhydro | LSTM 训练/推理 | **先定二级 venv 方案**再开 |
 
----
+> 清洗 (`hydro_qc`) 和事件切分 (`hydro_events`) 延后——用户裁定"数据清洗之后再说，事件切分后续再加入"。
 
-## 9. 每阶段的开发流程（复用已验的 SDD/TDD 门禁）
+## 10. 每阶段的开发流程（复用已验的 SDD/TDD 门禁）
 
 > 这是 hydroutils 阶段验证有效的流程（抓到了 5 个"测试全绿也发现不了"的 P0），后续每个阶段同样执行。
 
@@ -235,12 +273,21 @@ data/hydrosystem/calibrate/
 6. **真机验证**：真实 venv + 真实产物库跑 smoke。
 7. **提交**：附「缺陷→测试→规格同步」的记录。
 
----
+## 11. 能力域划分（Domain）
 
-## 10. 本轮修订的落点
+| 域 | 上游包 | 装什么依赖 | 提供什么（工具） | 状态 |
+|---|---|---|---|---|
+| **A 核验与可视化** | `hydroutils` 0.2.0 | 已装（numpy/pandas/xarray/scipy/matplotlib/cartopy…） | `hydro_inspect` `hydro_diagnose` `hydro_plot` `hydro_convert` `hydro_workspace`（5） | ✅ v0.1.0 |
+| **B 数据管理** | `hydrodataset` 0.3.0 + `hydrodatasource` 0.3.0 | +约 118 MB | `hydro_dataset` `hydro_catalog` `hydro_series`（3） | 🔶 P8 |
+| **C 模型率定** | `hydromodel`（版本待调研） | 待定 | 参数率定 / 目标函数 / 不确定性 | ⬜ P11 |
+| **D 深度学习** | `torchhydro`（版本待调研） | `torch`（**可能 1–2 GB，需单独决策**） | LSTM 训练 / 推理 / 预测 | ⬜ P12 |
 
-- 路径四级体系 + `~/hydro_setting.yml` 接管 + `locations.json`（新）
-- `datasetsDir` 默认 `$DSH_HOME/data/hydrosystem/dataset`、模型 `$DSH_HOME/data/hydrosystem/calibrate`（带 hydro 标记）
-- 工具 vs 规则清单（新）
-- 能力域 D（torchhydro）的二级 venv 预决策（P12）
-- 分阶段 P8–P12 + SDD/TDD 门禁重申
+**域的独立性**：加域 = `src/packages/<name>/` + `PACKAGE_REGISTRARS` 加一行注册，不动 bridge/artifacts/env。
+
+## 12. 本轮修订清单
+
+- 目录：插件空间（动态，cordis.patch.yml）+ 静态仓库（持久，`$DSH_HOME/hydrosystem/`）——两空间明确分离
+- locations.json 记录全部路径（静态仓库 + 插件空间 + 生态桥），启动读一次后内存缓存
+- 工具：3 个数据工具（dataset/catalog/series），QC 和 events 延后
+- 新增：数据下载（需用户确认）+ 自制数据模板（agent 自行转换，插件不提供万能转换器）
+- 率定结果 basin/model/run 三级，ttlDays:null 永不自动删

@@ -21,16 +21,16 @@ dsh-hydrosystem 在 DSH agent 里加了 5 个水文工具，底层是 Python 包
 3. 数据用文件路径传入（CSV、JSON、NPZ），可带列名、时间列与单位。只有小序列才用内联数组，默认上限 4096 个点；更长的序列必须走文件。
 4. 用可选的 `dataset` 与 `basinId` 给结果归位。未传 `dataset` 时，由输入文件的父目录名加短哈希派生，并登记进一个小型数据集注册表，使产物目录名稳定可读。
 5. 产物按「工具、工具版本、归一化参数、输入指纹、环境指纹」共同定址。同样输入再调一次会返回已有产物而不重算；`force: true` 强制重建；输入文件或依赖版本变化时旧产物自动失效。
-6. 产物落在全局库 `$DSH_HOME/data/hydrosystem/artifacts/`，依次按数据集、流域、类型组织。图类产物同时复制到工作区的 `.dsh-hydrosystem/plots/` 方便直接打开；权威副本始终是全局库。
+6. 产物落在全局库 `$DSH_HOME/hydrosystem/artifacts/`，依次按数据集、流域、类型组织。图类产物同时复制到工作区的 `.dsh-hydrosystem/plots/` 方便直接打开；权威副本始终是全局库。
 
 ## 产物位置
 
 | 位置 | 内容 |
 | --- | --- |
-| `$DSH_HOME/data/hydrosystem/artifacts/<dataset>/<basin>/plot/` | 每张图一个目录，含 `figure.png` 与 `meta.json` |
-| `$DSH_HOME/data/hydrosystem/artifacts/<dataset>/<basin>/diagnose/` | 每次诊断一个 `metrics-<key>.json` |
-| `$DSH_HOME/data/hydrosystem/artifacts/<dataset>/<basin>/convert/` | 换算后的序列 CSV |
-| `$DSH_HOME/data/hydrosystem/artifacts/<dataset>/_multi/` | 跨多个流域的产物 |
+| `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/plot/` | 每张图一个目录，含 `figure.png` 与 `meta.json` |
+| `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/diagnose/` | 每次诊断一个 `metrics-<key>.json` |
+| `$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/convert/` | 换算后的序列 CSV |
+| `$DSH_HOME/hydrosystem/artifacts/<dataset>/_multi/` | 跨多个流域的产物 |
 | `$DSH_HOME/data/hydrosystem/venv/` | 插件自己的 Python 环境 |
 | `$DSH_HOME/state/hydrosystem/` | `runtime.json`、日志、文件锁、清理状态 |
 | `<workspace>/.dsh-hydrosystem/plots/` | 图类产物的镜像 |
