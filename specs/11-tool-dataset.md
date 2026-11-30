@@ -313,3 +313,17 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 - Q1：`download` 首版只支持 caravan。CAMELS 系列经 aqua-fetch 在外部下载后 `register_local`。若用户希望插件内一键下载 CAMELS，P9 再做（要处理 aqua-fetch 的 API 与 2GB+ 体积）。
 - Q2：`status` 扫描 `basinCount`/`timeRange` 对 CAMELS（671 basin）的耗时未实测。若太慢，改为只读 `attributes.csv` 行数（O(1)）+ timeseries 首末文件的时间列首末行（O(2)），不逐文件遍历。
 - Q3：登记表要不要支持 `fingerprint`（内容指纹）用于"数据变了"的提示？首版不做（成本高、收益低），靠 `status` 的 `updatedAt` 与用户自查。
+
+### R15 DSH 值 schema DSL 约束（2026-11-30 真机事故）
+
+`defineTool` 用 DSH 自己的 JSON-schema 子集编译工具定义；写了它不认识的键，
+**整个包**装配失败（注册层捕获后只留一行 warn，用户看到的是工具凭空消失）。
+
+本工具踩过两处：
+- 输出 schema 的 `timeRange` 用了 `minItems`/`maxItems` → 不支持（数组节点只允许
+  `type` + `items`）；
+- `variables` 的 `additionalProperties: {type:'string'}` → 只接受**布尔**。
+
+因此新增守门测试 `test/tool-schema-dsl.test.mjs`：真正 import 每个工具定义，
+用 `test/support/dsh-schema-dsl.mjs`（逐条镜像上游 allowed-key 表的本地校验器）
+同时校验 `parameters` 与 `output.schema`；并在能找到 DSH 安装时比对镜像表是否漂移。

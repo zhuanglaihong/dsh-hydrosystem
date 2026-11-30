@@ -72,22 +72,26 @@ function nullableStringArray() {
 function nullableTimeRange() {
   return {
     oneOf: [
-      {
-        type: 'array',
-        items: { type: 'string' },
-        minItems: 2,
-        maxItems: 2,
-      },
+      // 只声明 items：DSH 值 schema DSL **不支持** minItems/maxItems，
+      // 写了会让整个 hydrodataset 包装配失败（6 个动作一起消失）。
+      // 长度恒为 2 由 logic 层保证（scanTimeseries 只会产出 [start, end]）。
+      { type: 'array', items: { type: 'string' } },
       { type: 'null' },
     ],
   }
 }
 
-/** 变量 → 单位表的 schema（宽表键不固定，故 `additionalProperties` 放开）。 */
+/**
+ * 变量 → 单位表的 schema（宽表键不固定，故 `additionalProperties` 放开）。
+ *
+ * DSH 的 `additionalProperties` **只接受布尔**：写 `{type:'string'}` 会被
+ * `defineTool` 拒收（整个包装配失败）。键名本来就是变量名（不可枚举），
+ * 值的类型由 logic 层保证为字符串。
+ */
 function nullableVariableUnits() {
   return {
     oneOf: [
-      { type: 'object', additionalProperties: { type: 'string' } },
+      { type: 'object', additionalProperties: true },
       { type: 'null' },
     ],
   }

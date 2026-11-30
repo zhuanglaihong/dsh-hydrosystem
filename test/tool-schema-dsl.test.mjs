@@ -8,16 +8,28 @@
  * 于是**整个 hydroutils 装配失败**——所有工具一起消失，而单测全绿（单测不经过
  * 真实 `defineTool`）。
  *
- * 这条测试用纯文本分析守住三类已知会炸的写法：
- *   1. `oneOf` 变体内部出现 `required`
- *   2. `parameters` 里出现 `additionalProperties: false`（参数根必须开放）
- *   3. 属性级 `required` 写成数组（DSH 是布尔标记，不是 JSON Schema 数组）
+ * 第二起真实事故（2026-11-30）：`hydro_dataset` 的**输出** schema 里写了
+ * `minItems` / `maxItems`，DSH 报
+ *   `unsupported JSON schema: ...timeRange.oneOf[0].minItems is not supported`
+ * 同样导致整个包装配失败，`hydro_dataset` 的 6 个动作全部消失，而 724 个单测全绿
+ * （单测用自己的校验器，不经过真实 `defineTool`）。
+ *
+ * 教训：**文本分析守不住整个 DSL**。现在的做法是双管齐下：
+ *   ① 仍然静态扫两类历史文本形态（快、报错直白）；
+ *   ② 真正 import 每个工具定义，用 `test/support/dsh-schema-dsl.mjs`（逐条镜像
+ *      DSH 编译器 allowed-key 表）校验 `parameters` **和** `output.schema`。
  */
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+
+import { DSH_NODE_KEYS, assertDshParameterMap, assertDshSchema } from './support/dsh-schema-dsl.mjs'
+
+// 工具定义模块会 `import { defineTool } from '@deepseek-ai/dsh-tools'`；
+// 仓库零依赖，靠垫片提供同名导出。
+await import('./shims/register-dsh-tools.mjs')
 
 /**
  * 参与检查的包目录（rev3：新包不纳入扫描等于没有守卫，而 DSL 违例会让**整个包**
@@ -118,3 +130,113 @@ for (const { label: file, path: filePath } of files) {
     assert.doesNotMatch(text, /required\s*:\s*\[/, 'required 不能是数组（应写成属性上的 required: true）')
   })
 }
+
+/* ------------------------------------------------------------------ *
+ * 运行时校验：真正构造工具定义，喂给镜像出来的 DSH DSL 校验器
+ * ------------------------------------------------------------------ */
+
+/**
+ * 找当前机器的 DSH 安装里的真实 `schema.js`（用于防止镜像漂移）。
+ *
+ * 找不到就返回 null（CI/其它平台没有安装 DSH），由调用方 skip。
+ *
+ * @returns {string|null}
+ */
+function findDshSchemaFile() {
+  const candidates = [
+    // macOS 应用包
+    '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar.unpacked',
+    '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar',
+  ]
+  const relative = 'dsh/node_modules/@deepseek-ai/dsh-tools/lib/types/schema.js'
+  // asar 内文件不能直接 readFileSync，先看用户 profile 里有没有解出来的副本。
+  const home = process.env.HOME ?? process.env.USERPROFILE ?? ''
+  if (home !== '') {
+    const unpacked = join(home, '.dsh', 'tools', relative)
+    if (existsSync(unpacked)) return unpacked
+  }
+  for (const base of candidates) {
+    const direct = join(base, relative)
+    if (existsSync(direct)) return direct
+  }
+  return null
+}
+
+/**
+ * 每个工具文件导出的 `createXxxToolDefinition` 名字 → 需要的最小假 deps。
+ *
+ * 只要求「能构造出定义」，不执行 `execute`：这里查的是 schema 形状。
+ */
+const DEFINITION_FACTORIES = [
+  ['hydroutils/workspace.js', 'createWorkspaceToolDefinition', { io: {}, config: {}, env: {} }],
+  ['hydroutils/inspect.js', 'createInspectToolDefinition', {}],
+  ['hydroutils/diagnose.js', 'createDiagnoseToolDefinition', {}],
+  ['hydroutils/plot.js', 'createPlotToolDefinition', {}],
+  ['hydroutils/convert.js', 'createConvertToolDefinition', {}],
+  ['hydrodataset/dataset.js', 'createDatasetToolDefinition', { config: {}, io: {} }],
+]
+
+for (const [label, factoryName, deps] of DEFINITION_FACTORIES) {
+  test(`${label}：parameters 与 output.schema 都必须落在 DSH 值 schema DSL 内`, async () => {
+    const modulePath = `../src/packages/${label.replace('/', '/tools/')}`
+    const mod = await import(modulePath)
+    const factory = mod[factoryName]
+    assert.equal(typeof factory, 'function', `${label} 必须导出 ${factoryName}`)
+    const definition = factory(deps)
+    assert.equal(typeof definition.name, 'string')
+    assertDshParameterMap(definition.parameters, `${definition.name}.parameters`)
+    assertDshSchema(definition.output?.schema, `${definition.name}.output.schema`)
+  })
+}
+
+test('镜像校验器自身：认识的键通过，不认识的键被抓出来', () => {
+  // 正例：四种节点形态 + 属性级 required
+  assertDshSchema({
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      a: { type: 'string', required: true, description: 'ok' },
+      b: { oneOf: [{ type: 'null' }, { type: 'array', items: { type: 'string' } }] },
+      c: { type: 'json' },
+    },
+  })
+  // 反例：DSH 不认识的数组约束
+  assert.throws(
+    () => assertDshSchema({ type: 'array', items: { type: 'string' }, minItems: 2 }),
+    /minItems 不被 DSH 值 schema DSL 支持/,
+  )
+  // 反例：object 不写 additionalProperties
+  assert.throws(
+    () => assertDshSchema({ type: 'object', properties: {} }),
+    /additionalProperties 必须显式写明/,
+  )
+  // 反例：required 写成数组
+  assert.throws(
+    () => assertDshSchema({ type: 'object', additionalProperties: false, properties: { a: { type: 'string', required: ['x'] } } }),
+    /required 只能是 true/,
+  )
+})
+
+test('镜像表与真实 DSH 编译器一致（找不到 DSH 安装则跳过）', async () => {
+  const schemaFile = findDshSchemaFile()
+  if (schemaFile === null) {
+    // CI 上没有 DSH 安装；本镜像的准确性由上面的正/反例测试保底。
+    return
+  }
+  const source = readFileSync(schemaFile, 'utf8')
+  /** 取出 `assertAuthorKeys(input, path, [...authorKeys, 'a', 'b'])` 里的字面键 */
+  const groups = [...source.matchAll(/assertAuthorKeys\(input, path, \[([^\]]*)\]\)/g)].map((match) =>
+    [...match[1].matchAll(/'([a-z]+)'/g)].map((item) => item[1]).filter((key) => key !== 'required'),
+  )
+  assert.ok(groups.length >= 4, '真实 schema.js 里应能找到多处 allowed-key 列表')
+  const upstream = new Set(groups.flat())
+  const mirrored = new Set([
+    ...DSH_NODE_KEYS.oneOf,
+    ...DSH_NODE_KEYS.object,
+    ...DSH_NODE_KEYS.array,
+    ...DSH_NODE_KEYS.scalar,
+    ...DSH_NODE_KEYS.json,
+  ])
+  const missing = [...mirrored].filter((key) => !upstream.has(key))
+  assert.deepEqual(missing, [], `这些键本地镜像里有、上游没有：${missing.join(', ')}`)
+})
