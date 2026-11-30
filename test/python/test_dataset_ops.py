@@ -663,5 +663,61 @@ class TimeUnitInferenceTest(unittest.TestCase):
         self.assertEqual(dataset_ops._infer_time_unit(xr.Dataset()), 'unknown')
 
 
+@unittest.skipUnless(HAVE_DATA_LIBS, '需要 numpy/pandas/xarray（在插件 venv 下才具备）')
+class ReadMultiStatsTest(unittest.TestCase):
+    """read_multi 的 summary.variables 必须是真实统计。
+
+    真机读 3 个流域 15 年时发现这里原是四个 None 的占位：汇总表"有变量"
+    但 unit/min/max/missingPct 全 null，等于没给任何信息。
+    """
+
+    def setUp(self):
+        self._original = dataset_ops._construct_reader
+
+    def tearDown(self):
+        dataset_ops._construct_reader = self._original
+
+    def test_summary_variables_carry_real_stats(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        class Fake(object):
+            def read_ts_xrdataset(self, ids, t_range, var_lst, **kwargs):
+                values = np.array([[1.0, 3.0], [5.0, np.nan]])
+                dataset = xr.Dataset(
+                    {'flow': (('basin', 'time'), values)},
+                    coords={'basin': list(ids), 'time': pd.date_range('2024-01-01', periods=2)},
+                )
+                dataset['flow'].attrs['units'] = 'mm/d'
+                return {'1D': dataset}
+
+        dataset_ops._construct_reader = lambda params: Fake()
+        directory = tempfile.mkdtemp()
+        try:
+            data, _warnings = dataset_ops.series_read_multi(
+                {
+                    'datasets': [{'id': 'ds-a', 'reader': 'fake', 'uri': directory}],
+                    'gageIds': ['b1', 'b2'],
+                    'timeRange': ['2024-01-01', '2024-01-02'],
+                    'variables': ['flow'],
+                },
+                directory,
+            )
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+        summary = data['summary']
+        self.assertEqual(summary['basins'], 2)
+        self.assertEqual(summary['dim'], 'basin')
+        variable = summary['variables'][0]
+        self.assertEqual(variable['name'], 'flow')
+        self.assertEqual(variable['unit'], 'mm/d')
+        self.assertEqual(variable['min'], 1.0)
+        self.assertEqual(variable['max'], 5.0)
+        self.assertEqual(variable['missingPct'], 25.0)
+        self.assertEqual(data['files'][0]['variables'], {'flow': 'mm/d'})
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

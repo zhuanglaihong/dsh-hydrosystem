@@ -390,6 +390,14 @@ def _flatten_frame(dataset, obj_dim, time_dim):
     return merged
 
 
+def frame_column(frame, name):
+    """按变量名找到真正参与统计的列（可能是 `flow_lead_step0` 这类展开列）。"""
+    if name in frame.columns:
+        return name
+    prefixed = [column for column in frame.columns if str(column).startswith('%s_lead' % name)]
+    return prefixed[0] if prefixed else None
+
+
 def _frame_stats(frame, obj_dim, time_dim, dataset):
     """从摊平后的表算 summary：对象数、步数、区间、每个变量的统计。"""
     variables = []
@@ -1156,6 +1164,7 @@ def series_read_multi(params, artifact_dir):
     warnings = []
     frames = []
     by_dataset = {}
+    units = {}
     unit_name = None
     obj_dim_used = None
     time_dim_used = None
@@ -1185,6 +1194,10 @@ def series_read_multi(params, artifact_dir):
         obj_dim_used = obj_dim_used or obj_dim
         time_dim_used = time_dim_used or time_dim
         frame = _flatten_frame(dataset, obj_dim, time_dim)
+        for var in dataset.data_vars:
+            attrs = getattr(dataset[var], 'attrs', None) or {}
+            if 'units' in attrs and str(var) not in units:
+                units[str(var)] = str(attrs['units'])
         # 对象 id 加数据集后缀，避免跨数据集撞名
         frame[obj_dim] = frame[obj_dim].astype(str) + '@' + dataset_id
         frames.append(frame)
@@ -1211,6 +1224,30 @@ def series_read_multi(params, artifact_dir):
     size, rows = _write_csv(merged, obj_dim, time_dim, target)
     times = merged[time_dim]
     formatted = _format_times(times)
+    # 逐变量统计：早先这里是四个 `None` 的占位（`unit/min/max/missingPct` 全 null），
+    # 汇总表看着"有变量"却没有任何数字——真机读 3 个流域 15 年时才发现。
+    dims = {obj_dim, time_dim, 'time', 'basin', 'station', 'STCD'}
+    wanted = [str(name) for name in (variables or [])] or [
+        str(column) for column in merged.columns if column not in dims and not str(column).endswith('_id')
+    ]
+    stats = []
+    for name in wanted:
+        column = frame_column(merged, name)
+        if column is None:
+            stats.append({'name': name, 'unit': units.get(name), 'min': None, 'max': None, 'missingPct': None})
+            continue
+        numeric = merged[column].apply(lambda value: value).astype('float64')
+        total = int(numeric.shape[0])
+        missing = int(numeric.isna().sum())
+        finite = numeric.to_numpy(dtype='float64', na_value=float('nan'))
+        finite = finite[~__import__('numpy').isnan(finite)]
+        stats.append({
+            'name': name,
+            'unit': units.get(name),
+            'min': None if finite.size == 0 else float(finite.min()),
+            'max': None if finite.size == 0 else float(finite.max()),
+            'missingPct': None if total == 0 else round(missing * 100.0 / total, 4),
+        })
     return {
         'action': 'read_multi',
         'summary': {
@@ -1218,8 +1255,7 @@ def series_read_multi(params, artifact_dir):
             'timeSteps': int(len(formatted)),
             'timeRange': [formatted[0], formatted[-1]] if formatted else None,
             'dim': obj_dim,
-            'variables': [{'name': str(name), 'unit': None, 'min': None, 'max': None, 'missingPct': None}
-                          for name in (variables or [])],
+            'variables': stats,
         },
         # 逐数据集的规模统计放在**顶层**：JS 侧 `series.logic.js` 的 shapeResult 读的是
         # `data.byDataset`，放进 summary 会被静默丢掉（真机踩过：返回 {} 而不是空）。
@@ -1230,7 +1266,7 @@ def series_read_multi(params, artifact_dir):
             'rows': rows,
             'bytes': size,
             'dim': obj_dim,
-            'variables': {},
+            'variables': {item['name']: item['unit'] for item in stats if item.get('unit')},
             'upstreamReturnShape': 'concat',
         }],
     }, warnings
