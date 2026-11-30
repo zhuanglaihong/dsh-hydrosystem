@@ -28,7 +28,7 @@ import {
   DEFAULT_MAX_INPUT_BYTES,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
-import { prepareDataSpec } from '../../../data/series-resolver.js'
+import { datasetNotes, prepareDataSpec } from '../../../data/series-resolver.js'
 import { isSpecPathAllowed, readableRoots } from './dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
@@ -256,7 +256,13 @@ export async function handleDiagnose(args, deps) {
   }
 
   // 6. 整形（TC-07-10）
-  return shapeResult(response, { observed, simulated, metrics, dataset, warnings: unitWarnings })
+  return shapeResult(response, {
+    observed,
+    simulated,
+    metrics,
+    dataset,
+    warnings: [...unitWarnings, ...datasetNotes(preparedObserved), ...datasetNotes(preparedSimulated)],
+  })
 }
 
 /**

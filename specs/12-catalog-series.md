@@ -1,6 +1,6 @@
 # 12 — 工具 `hydro_catalog` + `hydro_series` + DataSpec 第三形态
 
-> 状态：implemented（rev5：真机冒烟 `scripts/smoke-p8-3.mjs` 通过；补 R18–R21 四条真机事故约束）
+> 状态：implemented（rev6：两路独立审阅后的收尾修复——reader↔action 适用矩阵、`truncatedBefore1980` 披露、显式 `timeUnit` 不得静默改写、日历日期校验、`expectedUnit` 单位一致性、`summary.objects` 字段统一）
 > 阶段：P8-3
 > 依赖：10-env-data · 11-tool-dataset
 > 对应实现：`src/packages/hydrodataset/tools/{catalog,series}.{js,logic.js}` · `src/packages/hydrodataset/python/dataset_ops.py` · `src/data/{series-resolver,materialize}.js`
@@ -107,7 +107,7 @@
 
 | 参数 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
-| `action` | `'read_ts' \| 'read_multi' \| 'read_forecast' \| 'read_station_ts' \| `read_grdc` \| `read_rsvr_inflow`` | ✅ | — | 操作 |
+| `action` | `read_ts` / `read_multi` / `read_forecast` / `read_station_ts` / `read_grdc` / `read_rsvr_inflow` | ✅ | — | 操作（共 6 个） |
 | `dataset` | string | read_ts / read_forecast / read_station_ts / read_grdc / read_rsvr_inflow 必填 | — | 数据集 id |
 | `datasets` | string[] | read_multi 必填 | — | 多个数据集 id |
 | `gageIds` | string[] | read_ts / read_multi **必填非空**；read_rsvr_inflow 忽略 | — | 流域 ID |
@@ -133,34 +133,39 @@
   action: 'read_ts', dataset, timeUnit,
   gageIds: string[], timeRange: [string,string], variables: string[],
   summary: {
-    basins: number, timeSteps: number, timeRange: [string,string],
+    objects: number, timeSteps: number, timeRange: [string,string],
     dim: 'basin' | 'station',                 // station 类为 'station'
     variables: Array<{ name, unit, min, max, missingPct }>,
+    leadSteps?: number,                       // 仅 read_forecast
+    truncatedBefore1980?: boolean,            // 仅 read_rsvr_inflow
   },
   artifactId: string,
-  artifacts: [{ path, class:'series', kind:'read-ts', key, bytes }],
+  artifacts: [{ name, path, class:'series', kind:'read-ts', bytes, timeUnit }],
   hints: string[],
 }
 
-// read_forecast（多 lead_step 维）
+// read_forecast（多 lead_step 维）—— 与上面四个单数据集读取同名同形：
+// 额外只有 summary.leadSteps，仍带 gageIds / timeRange / variables。
 {
   action:'read_forecast', dataset, timeUnit,
-  summary: { basins, timeSteps, leadSteps: number, timeRange, dim:'basin', variables:[...] },
+  gageIds: string[], timeRange: [string,string], variables: string[],
+  summary: { objects, timeSteps, leadSteps: number, timeRange, dim:'basin', variables:[...] },
   artifactId, artifacts, hints,
 }
 
 // read_multi
 {
   action:'read_multi', datasets: string[], variables: string[], timeRange,
-  summary: { basins, timeSteps, timeRange, byDataset: Record<string,{basins,timeSteps}> },
+  summary: { objects, timeSteps, timeRange, dim },
+  byDataset: Record<string, { basins, timeSteps }>,
   artifactId, artifacts, hints,
 }
 
 // read_rsvr_inflow（无上游过滤）
 {
-  action:'read_rsvr_inflow', dataset,
-  summary: { reservoirs: number, timeRange: [string,string], dim:'STCD',
-             truncatedBefore1980: boolean },
+  action:'read_rsvr_inflow', dataset, timeUnit,
+  summary: { objects: number, timeSteps, timeRange: [string,string], dim:'STCD',
+             variables:[...], truncatedBefore1980: boolean },
   artifactId, artifacts, hints,
 }
 ```
@@ -261,6 +266,11 @@ DataSpec{dataset,basinId,variable}
 | R19 | **DataSpec 第三形态的默认时间窗**：`input.timeRange` 省略时取登记表的 `timeRange`（R18/R19 见 specs/11）；两处都没有 → `INVALID_INPUT`，不得静默读全量（CAMELS 全量会 OOM）。`materializeKey` 用**生效后**的区间参与哈希，避免"省略"与"显式给同一区间"重复物化。 |
 | R20 | 物化 CSV 落在 `<cacheRoot>/series/<key16>.csv`，同键 `.json` 副文件记 `unit`/`rows`；该目录是可信根，消费工具的边界检查必须豁免它（否则物化文件会被判越界）。豁免必须**两侧都做**：JS 侧 `isSpecPathAllowed()`，且把同一目录作为 `allowedRoots` 传给 Python（每个脚本各自 `realpath` 复核，漏传就报「path 越界」——真机事故）。白名单只认显式列出的目录，不放宽整个 `cacheRoot`。 |
 | R20b | 产物归属：数据集形态喂进来的语料，`hydro_plot` / `hydro_convert` 的产物应落在 `<artifactsDir>/<dataset>/…`。未显式给 `dataset` 参数时，若所有 DataSpec 都指向同一数据集，就取该名字；混用多个数据集则回退原派生逻辑（`auto-<父目录>-<hash8>`）。 |
+| R26 | **物化告警必须传达到用户**：Python 在裁剪区间（请求超出数据集覆盖范围）时返回 `warnings`，信封层的告警不能到此为止。实现用 `WeakMap` 把告警挂在解析后的 DataSpec 上（**不能**给返回对象加字段：`assertDataSpec` 对未知字段报 `INVALID_INPUT`），四个消费工具通过 `datasetNotes(spec)` 取到并并入自己的 `warnings`。 |
+| R22 | **reader ↔ action 必须显式配对**：`read_forecast` 只对 `forecast`、`read_station_ts` 只对 `station`、`read_grdc` 只对 `grdc`、`read_rsvr_inflow` 只对 `rsvrinflow`；不匹配 → `INVALID_INPUT` 并点名适用的 reader。否则用户拿到 `AttributeError: 'X' object has no attribute 'read_station_ts_xrdataset'` 这种既看不懂也改不了的 INTERNAL。 |
+| R23 | **显式 `timeUnit` 不在数据集的 `unit_map` 里时不得静默改用别的步长**：调用方与产物 meta 记着 requested，实际写另一段步长的数据会造成两处不一致。必须 `INVALID_INPUT` 并列出可用值。 |
+| R24 | **日历日期必须校验**：`2024-02-30` 能过"月 1..12 / 日 1..31"这层，随后 pandas 抛 `TypeError: cannot do slice indexing on DatetimeIndex` → INTERNAL。必须按闰年规则算出当月天数并在 JS 侧拒绝。 |
+| R25 | **`input.unit` 是声明不是事实**：与登记表/上游实测不一致 → `UNIT_MISMATCH`（JS 侧比对登记单位，Python 侧用 `expectedUnit` 与 `attrs['units']` 复核）。不允许"贴上用户写的单位继续算"，convert 会按错单位乘因子，差 14 倍且没有 warning。 |
 | R21 | `_format_times_series` 之类的时间格式化必须返回**list**：`DatetimeIndex.strftime()` 返回 Index，`if times:` 会抛 `The truth value of a Index is ambiguous`（真机在 diagnose 里必崩）。 |
 
 ## 4. 错误与 hints
@@ -314,6 +324,11 @@ DataSpec{dataset,basinId,variable}
 | TC-12-35 | 省略 `timeRange` | 物化 | 用登记表范围起 Python（断言 `params.timeRange`） |
 | TC-12-36 | 登记表也没有 `timeRange` | 物化 | `INVALID_INPUT` + hint 指 `timeRange` / `status`，且**不起子进程** |
 | TC-12-37 | `read_multi` 返回体 | schema | `byDataset` 在顶层，进 `summary` 会被丢掉 |
+| TC-12-44 | 已登记 station 数据集 | `read_ts` vs `read_station_ts` | 前者可用；用 `read_grdc` 必须 `INVALID_INPUT` 并点名适用 reader（R22） |
+| TC-12-45 | 1D 数据集 | `read_ts {timeUnit:'1h'}` | `INVALID_INPUT` 列出可用步长，**不得**静默返回 1D 数据（R23） |
+| TC-12-46 | — | `input.timeRange:['2024-02-30','2024-03-01']` | `INVALID_INPUT`「不是合法日期」（R24）；`2024-02-29` 合法 |
+| TC-12-47 | 单位 mm/d 的数据集 | `{dataset, basinId, variable, unit:'mm/h'}` | `UNIT_MISMATCH`，且不起 Python 子进程（R25） |
+| TC-12-48 | 数据集覆盖 2020-01 整月 | `{dataset, basinId, variable, timeRange:['2020-01-01','2020-12-31']}` | 物化成功；`datasetNotes(spec)` 含「已裁剪」；consumers 的 `warnings` 里看得到（R26） |
 | TC-12-38 | `_format_times_series` 三种入参 | 单测 | Series / DatetimeIndex / 空数组都返回 `list` |
 | TC-12-39 | 物化单 id 单变量 | 单测 | CSV 为 `time,value` 两列，缺测写空单元格 |
 | TC-12-40 | 物化缓存在会话工作区之外 | 四工具真机 | `allowedRoots` 同时下发给 Python；白名单内的路径通过、白名单外仍拒（R20） |

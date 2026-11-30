@@ -37,9 +37,12 @@ timeUnit: string        # 可选：1h / 3h / 1D / 8D / 1M
 
 ```yaml
 action: "download"
-dataset: string         # 上游数据集 id（camels_us / caravan / camels_gb / …）
-source: string          # 可选，默认 "local"
+dataset: string         # 上游数据集 id；首版只支持 caravan
+confirm: boolean         # 必须显式 true，否则只返回体积与 requiresUserConsent
 ```
+
+- 首版只自动下载 `caravan`（≈400 MB）。`camels_us` 等会返回 `INVALID_INPUT` 并提示用
+  aqua-fetch 在外部下载后 `register_local` 登记（体积 2 GB+，且各有许可约束）。
 
 - **下载前必须经用户确认**（数据极大，CAMELS-US ≈ 2GB+）。
 - 下载目标：`$DSH_HOME/hydrosystem/dataset/<数据集名>/`。
@@ -67,7 +70,10 @@ variables: string[]     # 可选：预创建的变量名列
 kind: string            # 可选过滤：public / selfmade / station / event / …
 ```
 
-返回每条的：id、kind、reader、basinCount、timeRange、ready、source。
+返回每条的：id、kind、reader、timeUnits、ready、path、hints（ready 为 false 时说明缺什么）。
+
+`ready` 是**调用时现算**的（目录、attributes 表头、units info、列名、每个 basin 的 CSV），
+不是登记那一刻的快照——目录被删掉的数据集会立刻显示为未就绪。
 
 ### 1.3 status（查看某个数据集的就绪状态）
 
@@ -106,11 +112,16 @@ limit: number           # 可选，默认全部（数据集可能上百个站点
 
 ```yaml
 dataset: string         # 必填
-gageIds: string[]      # 可选，默认全部
-variables: string[]     # 可选，默认全部可用属性
+variables: string[]     # **必填**，要读的属性列（如 ["area","p_mean"]）
+gageIds: string[]       # 可选，省略 = 全部对象（插件会先物化 id 列表）
 ```
 
-返回：每个流域的属性值表（流域×属性），含原始单位。落产物。
+返回：每个对象的属性值 + `units`（来自上游 attrs）。
+
+`variables` 必填的理由：属性表列数因数据集而异（CAMELS 8 列、自制数据 2 列），
+"默认全部"会让 agent 拿到一堆它没要的列。未知列会在读之前就被拒并列出可用列名。
+
+**不落产物**：catalog 七个 action 全部只读，返回体里没有 `artifactId`。
 
 ### 2.3 area（读取流域面积）
 
@@ -126,7 +137,7 @@ gageIds: string[]      # 可选，默认全部
 ```yaml
 dataset: string         # 必填
 gageIds: string[]      # 可选
-unit: string            # 可选，默认上游值（通常 mm/year）
+unit: string            # 可选，默认 mm/d；可用 mm/d / mm/h / mm/3h / mm/8d / mm/M
 ```
 
 ### 2.5 station_info（站点元数据——仅 station 类数据集）
@@ -151,7 +162,7 @@ dataset: string         # 必填
 dataset: string         # 必填
 ```
 
-返回：水库 GeoDataFrame（id、名称、库容等）。
+返回：`reservoirs[]`（id、名称、库容），不是 GeoDataFrame——上游返回的表格由插件转成 JSON。
 
 ---
 
@@ -181,9 +192,9 @@ timeUnit: string        # 数据集有多个时间步长时必填（1h/3h/1D/8D/
 
 ```yaml
 datasets: string[]      # 必填，多个数据集 id
-gageIds: string[]      # 必填
-timeRange: string[]       # 必填
-variables: string[]     # 可选
+gageIds: string[]      # 必填非空
+timeRange: string[]     # 必填
+variables: string[]     # 必填非空
 ```
 
 - **自实现**：逐个已登记数据集调 `read_ts_xrdataset`，再按 `basin` 维 concat，basin 标签写成 `{id}@{dataset}` 避免撞名。
@@ -194,9 +205,13 @@ variables: string[]     # 可选
 
 ```yaml
 dataset: string         # 必填
-gageIds: string[]      # 必填
-timeRange: string[]       # 必填（预报发布时间的范围）
+gageIds: string[]      # 必填非空
+timeRange: string[]     # 必填（预报发布时间的范围）
+variables: string[]     # 必填非空（上游 var_lst=None 直接返回 None）
 ```
+
+- 返回体多一个 `summary.leadSteps`，宽表里每个 lead 步是一列（`flow_lead_step0` …）。
+- 因为带额外维度，**不能**用 DataSpec 的 `{dataset}` 形态物化（插件会拒绝并提示用 path 形态）。
 
 ### 3.4 read_station_ts（站点时序——仅 station 类数据集）
 
@@ -211,17 +226,22 @@ variables: string[]     # 可选
 
 ```yaml
 dataset: string         # 必填
-gageIds: string[]      # 必填
-timeRange: string[]       # 必填
+stationIds: string[]    # 必填（GRDC 用站号，不是 gageIds）
+timeRange: string[]     # 必填
 ```
+
+返回体里 `idField: "stationIds"`。GRDC 只有流量一个变量，`variables` 不接受。
 
 ### 3.6 read_rsvr_inflow（水库入流——仅 rsvrinflow 类数据集）
 
 ```yaml
-dataset: string         # 必填
-rsvr_ids: string[]      # 必填，水库 ID
-timeRange: string[]       # 必填
+dataset: string         # 必填（其余参数一律不需要）
+basins: string[]        # 可选，事后按水库 id 过滤
 ```
+
+上游 `read_rsvr_inflow()` **不接受任何参数**：它读全表、取全局最早起始日期，早于 1980 就
+整体后移到 1980-01-01。因此这里**不需要** `timeRange` / `variables` / id 列表，返回体的
+`summary.truncatedBefore1980` 会如实告知是否发生了后移。
 
 ---
 
@@ -262,8 +282,8 @@ hydro_dataset register_local → hydro_catalog object_ids → hydro_series read_
 
 | 工具 | action | 必填参数 | 可选参数 | 适用数据集 |
 |---|---|---|---|---|
-| **hydro_dataset** | register_local | id, path, reader? | timeUnit | 全部 |
-| | download | dataset | source | 公开（camels_us 等） |
+| **hydro_dataset** | register_local | id（+ 自制还需 path, reader, timeUnit） | — | 全部 |
+| | download | dataset, confirm | — | caravan |
 | | create_template | path, timeUnit | basins, variables | 自制 |
 | | list | — | kind | 全部 |
 | | status | id | — | 全部 |
@@ -279,9 +299,15 @@ hydro_dataset register_local → hydro_catalog object_ids → hydro_series read_
 | | read_multi | datasets, gageIds, timeRange, variables | timeUnit | 跨数据集 |
 | | read_forecast | dataset, gageIds, timeRange, variables | timeUnit | forecast |
 | | read_station_ts | dataset, stationIds, timeRange, variables | timeUnit | station |
-| | read_grdc | dataset, stationIds, timeRange, variables | — | grdc |
+| | read_grdc | dataset, stationIds, timeRange | — | grdc |
 | | read_rsvr_inflow | dataset | basins | rsvrinflow |
 
-> 大多数 action 只在特定 reader 类型下可用。用错时工具返回 `INVALID_INPUT` + "此数据集不支持该操作，可用操作：xxx"。
+> `hydro_series` 的六个 action 共用两个开关：`force`（true = 忽略已有产物重新计算）
+> 与 `reuse`（false = 不查已有产物）。默认命中同参数产物时直接返回并标 `reused: true`。
 >
-> **`mean_prcp` 不是一回事的两种实现**：自制/长序列类（`hydrodatasource`）读属性列 `pre_mm_syr` 并按 `/365`、`/8760` 等做单位换算、结果写回 `attrs['units']`；公开数据集类（`hydrodataset`）读 `p_mean`，其中 `mm/h` 是 `/24`、且**从不写 attrs**，`caravan` 更是完全忽略 `unit` 参数。所以返回体里的 `converted` 字段必须如实报告——`caravan` 恒为 `false`，不要以为要了 `mm/d` 就一定换了单位。
+> **reader 适用矩阵**：`read_ts` 适用于 selfmade / longterm / station / tghydro / forecast /
+> floodevent 等有 `read_ts_xrdataset` 的类；`read_forecast` 只对 forecast、`read_station_ts`
+> 只对 station、`read_grdc` 只对 grdc、`read_rsvr_inflow` 只对 rsvrinflow。用错时返回
+> `INVALID_INPUT` 并在 hint 里点名该 action 适用的 reader。
+>
+> **`mean_prcp` 不是一回事的两种实现**：自制/长序列类（`hydrodatasource`）读属性列 `pre_mm_syr` 并按 `/365`、`/8760` 等做单位换算、结果写回 `attrs['units']`；公开数据集类（`hydrodataset`）读 `p_mean`，其中 `mm/h` 是 `/24`、且**从不写 attrs**，`caravan` 更是完全忽略 `unit` 参数。所以返回体里的 `converted` 字段必须如实报告：判据是「attrs 里写了单位」→ 一定换算过；请求 `mm/d` → 无需换算（false）；caravan 家族 → 恒 false；其余 → true。

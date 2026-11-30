@@ -679,6 +679,8 @@ class DuplicateTimestampTest(DiagnoseTestBase):
         self.assertIn('2020-01-01', error['message'], 'message 必须点名重复的日期')
         self.assertIn('2', error['message'], 'message 必须给出该日期的次数')
         self.assertIn('drop', json.dumps(error, ensure_ascii=False))
+        # 用户最可能的来路是 hydro_series 的多流域产物（宽表）：提示要指到能用的路径上
+        self.assertIn('dataset 形态', json.dumps(error, ensure_ascii=False))
 
     def test_tc_07_21b_empty_timestamp_is_rejected_not_mispaired(self):
         """时间列有空值时不能按时间对齐（否则空串会被当成同一个时间复用）。"""

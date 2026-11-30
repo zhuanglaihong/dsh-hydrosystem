@@ -102,11 +102,11 @@ export function readableRoots(config) {
 }
 
 /**
- * 需要传给 Python 侧 `allowedRoots` 的目录列表（当前只有物化缓存）。
+ * 只含**物化缓存**的根（`readableRoots` 的子集）。
  *
- * Python 侧每个脚本都会独立复核 `path` 的边界（`realpath` 后判包含），
- * 因此 JS 侧放行还不够——必须把同一份白名单传下去，否则数据集形态在真机上
- * 会死在脚本里那句「path 越界」。
+ * 保留它是因为语义上确实有两个不同的集合：物化缓存是插件刚刚写出的临时输入，
+ * 产物库是长期资产；需要单独断言"物化缓存这一层被放行"时用它。
+ * 真正下发给 Python 的白名单请用 `readableRoots`（两者都要）。
  *
  * @param {{cacheRoot?: string}} [config]
  * @returns {string[]}

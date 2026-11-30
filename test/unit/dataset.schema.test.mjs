@@ -74,6 +74,7 @@ function goodSelfmadeIo() {
     {
       [join(SELF_ROOT, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,120.5\nb2,85\n',
       [join(SELF_ROOT, 'timeseries', '1D', 'b1.csv')]: 'time,flow\n2020-01-01,1.5\n2020-01-02,2.5\n',
+      [join(SELF_ROOT, 'timeseries', '1D', 'b2.csv')]: 'time,flow\n2020-01-01,1.2\n2020-01-02,2.2\n',
     },
     [SELF_ROOT, join(SELF_ROOT, 'attributes'), join(SELF_ROOT, 'timeseries'), join(SELF_ROOT, 'timeseries', '1D')],
   )

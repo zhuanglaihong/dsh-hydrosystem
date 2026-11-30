@@ -814,7 +814,9 @@ def _dedupe_side(times, values, side, missing_policy):
             {
                 'side': side,
                 'duplicates': [{'time': stamp, 'count': count} for stamp, count in duplicates],
-                'hint': '按时间聚合（如日均）或删除重复行后重试；drop 策略会保留首条并披露丢弃数。',
+                'hint': '按时间聚合（如日均）或删除重复行后重试；drop 策略会保留首条并披露丢弃数。'
+                '若这份数据来自 hydro_series 的多流域产物（宽表，同一时间每个流域一行），'
+                '单流域评估请改用 DataSpec 的 dataset 形态（dataset + basinId + variable）。',
             },
         )
 

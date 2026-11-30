@@ -42,6 +42,23 @@ import {
   writeDatasetRecord,
 } from '../../../data/registry.js'
 
+/**
+ * 使用「attributes.csv + timeseries/<unit>/<basin>.csv」这套布局的 reader。
+ *
+ * 注意别和 `readers.js` 的 `SELFMADE_READERS` 混为一谈：那份是 hydrodatasource
+ * 的 **11 个 reader 别名**（含 station / grdc / crd …），而这套目录布局只属于
+ * `selfmade` / `longterm`。早先拿前者判断，会让 station 数据集被错误地要求
+ * attributes.csv（真机审阅抓到的 P1）。
+ */
+const SELF_MADE_LAYOUT_READERS = Object.freeze(['selfmade', 'longterm'])
+
+/**
+ * @returns {readonly string[]}
+ */
+function selfMadeLayoutReaders() {
+  return SELF_MADE_LAYOUT_READERS
+}
+
 /** 合法 action（顺序即文档顺序：登记 → 下载 → 建模板 → 查 → 体检 → 移除）。 */
 export const DATASET_ACTIONS = Object.freeze(
   /** @type {const} */ (['register_local', 'download', 'create_template', 'list', 'status', 'remove']),
@@ -90,6 +107,59 @@ const UPSTREAM_SAFE_BASIN_ID = /^[A-Za-z0-9_]+$/
  */
 function streamflowUnitFor(unit) {
   return STREAMFLOW_UNIT_BY_TIME_UNIT[unit] ?? STREAMFLOW_UNIT_BY_TIME_UNIT['1D']
+}
+
+/**
+ * 把 `variables` 参数变成 units info 的键值表。
+ *
+ * 默认只有 `flow`；用户可以传别的变量名（如 `["flow","rain"]`），也可以传
+ * `{rain: "mm/d"}` 显式给单位。**早先完全忽略这个参数**——传了静默无效，
+ * 用户以为生成了 rain 列而实际没有（审阅抓到的 P1）。
+ *
+ * @param {unknown} raw - `params.variables`。
+ * @param {string} unit - 时间步长。
+ * @returns {Record<string, string>} 变量名 → 单位。
+ */
+function readTemplateVariables(raw, unit) {
+  /** @type {Record<string, string>} */
+  const out = {}
+  if (raw === undefined || raw === null) return { flow: streamflowUnitFor(unit) }
+  if (Array.isArray(raw)) {
+    /** @type {string[]} */
+    const names = []
+    for (const item of raw) {
+      if (typeof item !== 'string' || item.trim() === '') {
+        throw new HydroToolError(
+          ERROR_CODES.INVALID_INPUT,
+          'variables 数组里每项都必须是非空字符串。',
+          { details: { hint: '例如 ["flow"]，或给每个变量指定单位：{"flow":"mm/d","rain":"mm/d"}。' } },
+        )
+      }
+      names.push(item.trim())
+    }
+    if (names.length === 0) return { flow: streamflowUnitFor(unit) }
+    for (const name of names) out[name] = streamflowUnitFor(unit)
+    return out
+  }
+  if (isPlainObject(raw)) {
+    for (const [name, value] of Object.entries(raw)) {
+      if (typeof value !== 'string' || value.trim() === '') {
+        throw new HydroToolError(
+          ERROR_CODES.INVALID_INPUT,
+          `variables.${name} 的单位必须是非空字符串。`,
+          { details: { hint: '单位写法如 mm/d / mm/h / m^3/s，与上游 units info 一致。' } },
+        )
+      }
+      out[name] = value.trim()
+    }
+    if (Object.keys(out).length === 0) return { flow: streamflowUnitFor(unit) }
+    return out
+  }
+  throw new HydroToolError(
+    ERROR_CODES.INVALID_INPUT,
+    'variables 必须是字符串数组或"变量名 → 单位"的对象。',
+    { details: { hint: '例如 ["flow"]，或 {"flow":"mm/d","rain":"mm/d"}。' } },
+  )
 }
 
 /* ------------------------------------------------------------------ *
@@ -191,8 +261,8 @@ async function registerLocalAction(params, deps) {
     warnings.push(`原有登记表已损坏（${previous.error}），本次写入会覆盖它。`)
   }
 
-  const ready = await lightweightReady(deps.io, { path, reader, publicAlias, timeUnits })
-  if (ready.ok !== true) hints.push(...ready.hints)
+  const ready = await checkReadiness(deps.io, { path, reader, publicAlias, timeUnits })
+  hints.push(...ready.hints)
 
   // 登记时顺便扫一眼元信息（只读每个步长的第一个 CSV 首末行，代价很小）：
   //   1. `timeRange` 是 DataSpec 第三形态物化时的默认时间窗——用户省略 input.timeRange
@@ -204,7 +274,7 @@ async function registerLocalAction(params, deps) {
   let scannedVariables = null
   /** @type {number|null} */
   let scannedBasinCount = null
-  if (ready.ok === true && publicAlias !== true) {
+  if (ready.ready === true && publicAlias !== true) {
     const attributes = join(path, 'attributes', 'attributes.csv')
     try {
       const text = await deps.io.fs.readFile(attributes, 'utf8')
@@ -243,6 +313,9 @@ async function registerLocalAction(params, deps) {
     timeRange: scannedTimeRange,
     license: null,
     preparedAt: null,
+    // 就绪结论持久化：`list` 读它，避免"register 说没就绪、list 说就绪"（specs/11 §2.3）
+    ready: ready.ready,
+    missing: ready.missing,
     createdAt,
     updatedAt: nowIso,
   }
@@ -266,9 +339,11 @@ async function registerLocalAction(params, deps) {
       reader,
       path,
       timeUnits,
-      ready: ready.ok,
+      ready: ready.ready,
       basinCount: scannedBasinCount,
       timeRange: scannedTimeRange,
+      variables: scannedVariables,
+      missing: ready.missing,
     },
     warnings,
     hints,
@@ -311,57 +386,214 @@ function resolveRegisterPath(params, deps, { id, publicAlias }) {
 }
 
 /**
- * 轻量就绪检查（specs/11 §2.2：不扫 basin 数、不读时间范围）。
+ * 数据集就绪检查——**register / status / list 三处共用这一份**。
  *
- * @param {any} io
- * @param {{path: string, reader: string, publicAlias: boolean}} input
- * @returns {Promise<{ok: boolean, hints: string[]}>}
+ * 为什么必须共用：三处各写一套时，同一份数据会出现「register 说没就绪、status
+ * 说就绪、list 永远说就绪」三种结论（真机边界测试抓到的 P1）。就绪是个事实，
+ * 判断它的代码只该有一份。
+ *
+ * 检查分两层（specs/11 §2.2）：
+ *   - **自制家族**（selfmade / longterm）：目录、attributes.csv 表头、timeseries/、
+ *     每个步长的 `<unit>_units_info.json`（能解析）、列名与登记名一致、
+ *     attributes 里每个 basin 都有对应 CSV；
+ *   - **其它 reader**：结构由上游决定，插件只确认目录在，不臆造规则。
+ *
+ * @param {any} io - io 契约。
+ * @param {{path: string, reader: string, publicAlias: boolean, timeUnits: string[]|null}} input
+ * @returns {Promise<{ready: boolean, missing: string[], hints: string[]}>}
  */
-async function lightweightReady(io, { path, reader, publicAlias, timeUnits }) {
+async function checkReadiness(io, { path, reader, publicAlias, timeUnits }) {
+  /** @type {string[]} */
+  const missing = []
   /** @type {string[]} */
   const hints = []
-  if (publicAlias === true) {
-    // 公开数据集的目录结构由上游决定，这里只确认目录在
-    return { ok: true, hints }
+
+  /** @type {any} */
+  let info = null
+  try {
+    info = await io.fs.stat(path)
+  } catch {
+    missing.push('数据目录')
+    hints.push(`数据目录不存在：${path}（可能被移动或删除；用 register_local 重新登记新位置）。`)
+    return { ready: false, missing, hints }
   }
+  if (info?.isDirectory !== true) {
+    missing.push('数据目录')
+    hints.push(`路径 ${path} 是文件不是目录；register_local 要求指向数据目录。`)
+    return { ready: false, missing, hints }
+  }
+  if (publicAlias === true) {
+    // 公开数据集目录结构由上游决定，这里只确认目录在
+    return { ready: true, missing, hints }
+  }
+  if (!selfMadeLayoutReaders().includes(reader)) {
+    hints.push(
+      `reader=${reader} 的目录结构由上游包决定，插件只确认数据目录存在；`
+        + '读不出来时的报错来自上游，请按上游文档检查目录内容。',
+    )
+    return { ready: true, missing, hints }
+  }
+
   const attributes = join(path, 'attributes', 'attributes.csv')
   if ((await io.fs.exists(attributes)) !== true) {
-    hints.push(`未找到 ${attributes}；自制数据集需要 attributes/attributes.csv（表头含 basin_id 与 area）。`)
-    return { ok: false, hints }
+    missing.push('attributes/attributes.csv')
+    hints.push('自制数据集需要 attributes/attributes.csv（表头含 basin_id 与 area）。')
+    return { ready: false, missing, hints }
   }
   /** @type {string} */
   let head
   try {
     head = await io.fs.readFile(attributes, 'utf8')
   } catch (error) {
+    missing.push('attributes/attributes.csv（读不出来）')
     hints.push(`attributes.csv 读不出来：${error instanceof Error ? error.message : String(error)}`)
-    return { ok: false, hints }
+    return { ready: false, missing, hints }
   }
-  const header = head.split(/\r?\n/, 1)[0] ?? ''
+  const lines = head.split(/\r?\n/).filter((line) => line.trim() !== '')
+  const header = lines[0] ?? ''
   const columns = header.split(',').map((cell) => cell.trim().toLowerCase())
-  const missing = ATTRIBUTES_HEADER.filter((name) => columns.includes(name) !== true)
+  const headerMissing = ATTRIBUTES_HEADER.filter((name) => columns.includes(name) !== true)
+  for (const name of headerMissing) missing.push(`attributes.csv 表头缺 ${name}`)
+  if (headerMissing.length > 0) {
+    hints.push(`attributes.csv 表头缺少 ${headerMissing.join(' / ')}（当前表头：${header}）。`)
+  }
+  const tsDir = join(path, 'timeseries')
+  if ((await io.fs.exists(tsDir)) !== true) {
+    missing.push('timeseries/')
+    hints.push(`未找到 ${tsDir}；自制数据集需要 timeseries/<时间步长>/ 目录（每个 basin 一个 CSV）。`)
+    return { ready: false, missing, hints }
+  }
+  const units = Array.isArray(timeUnits) && timeUnits.length > 0 ? timeUnits : [...TIME_UNITS]
+
+  // units info：存在 + 能解析 + 非空（坏 JSON 曾被当成"在就绪"，取数时才抛 JSONDecodeError）
+  for (const unit of units) {
+    const file = join(path, 'timeseries', `${unit}_units_info.json`)
+    if ((await io.fs.exists(file)) !== true) {
+      missing.push(`timeseries/${unit}_units_info.json`)
+      continue
+    }
+    /** @type {unknown} */
+    let parsed = null
+    try {
+      parsed = JSON.parse(await io.fs.readFile(file, 'utf8'))
+    } catch {
+      missing.push(`timeseries/${unit}_units_info.json（JSON 解析失败）`)
+      continue
+    }
+    if (!isPlainObject(parsed) || Object.keys(parsed).length === 0) {
+      missing.push(`timeseries/${unit}_units_info.json（空对象，没有登记任何变量）`)
+    }
+  }
   if (missing.length > 0) {
-    hints.push(`attributes.csv 表头缺少 ${missing.join(' / ')}（当前表头：${header}）。`)
-    return { ok: false, hints }
-  }
-  if (reader === 'selfmade' || reader === 'longterm') {
-    const tsDir = join(path, 'timeseries')
-    if ((await io.fs.exists(tsDir)) !== true) {
-      hints.push(`未找到 ${tsDir}；自制数据集需要 timeseries/<时间步长>/ 目录。`)
-      return { ok: false, hints }
-    }
     const unitsMissing = await requireUnitsInfo(io, { path, timeUnits })
-    if (unitsMissing !== null) {
-      hints.push(unitsMissing)
-      return { ok: false, hints }
+    if (unitsMissing !== null) hints.push(unitsMissing)
+    return { ready: false, missing, hints }
+  }
+
+  const wrongFirstColumn = await checkFirstColumn(io, { path, timeUnits })
+  if (wrongFirstColumn !== null) {
+    missing.push('CSV 首列不是 time')
+    hints.push(wrongFirstColumn)
+    return { ready: false, missing, hints }
+  }
+
+  const columnsMismatch = await checkColumnNames(io, { path, timeUnits })
+  if (columnsMismatch !== null) {
+    missing.push('列名与 units info 不一致')
+    hints.push(columnsMismatch)
+    return { ready: false, missing, hints }
+  }
+
+  const absentCsv = await findAbsentBasinCsv(io, { path, timeUnits, basinIds: lines.slice(1).map((line) => line.split(',')[0].trim()) })
+  if (absentCsv !== null) {
+    missing.push(absentCsv)
+    hints.push(
+      '上游要为 attributes.csv 里**每个** basin 找到同名 CSV；缺一个就整批读不出来'
+        + '（FileNotFoundError），哪怕本次只想读其它 basin。',
+    )
+    return { ready: false, missing, hints }
+  }
+  return { ready: true, missing, hints }
+}
+
+/**
+ * 找出「登记了但没有 CSV」的 basin。
+ *
+ * 自制布局的硬约束：`attributes.csv` 的每一行都要有 `timeseries/<unit>/<basin>.csv`。
+ * 缺一个就会让上游在任何读取时抛 `FileNotFoundError`（它按属性表批量加载），
+ * 因此这属于"结构就绪"的一部分，而不是读取时的偶发错误。
+ *
+ * @param {any} io
+ * @param {{path: string, timeUnits: string[]|null, basinIds: string[]}} input
+ * @returns {Promise<string|null>} 缺失说明（最多列 3 个）；齐全返回 null。
+ */
+async function findAbsentBasinCsv(io, { path, timeUnits, basinIds }) {
+  const ids = basinIds.filter((id) => id !== '')
+  if (ids.length === 0) return null
+  const units = Array.isArray(timeUnits) && timeUnits.length > 0 ? timeUnits : [...TIME_UNITS]
+  for (const unit of units) {
+    const dir = join(path, 'timeseries', unit)
+    if ((await io.fs.exists(dir)) !== true) continue
+    /** @type {string[]} */
+    let files
+    try {
+      files = await io.fs.readdir(dir)
+    } catch {
+      continue
     }
-    const columnsMismatch = await checkColumnNames(io, { path, timeUnits })
-    if (columnsMismatch !== null) {
-      hints.push(columnsMismatch)
-      return { ok: false, hints }
+    const present = new Set(files.map((name) => name.replace(/\.csv$/i, '')))
+    const absent = ids.filter((id) => present.has(id) !== true)
+    if (absent.length > 0) {
+      // 一次列出最多 3 个：只报第一个会让用户以为"补齐这一个就行"。
+      const head = absent.slice(0, 3).map((id) => `timeseries/${unit}/${id}.csv（缺失）`)
+      if (absent.length > 3) head.push(`…共 ${absent.length} 个 basin 缺 CSV`)
+      return head.join('；')
     }
   }
-  return { ok: true, hints }
+  return null
+}
+
+/**
+ * 检查每个步长目录里第一个 CSV 的首列是不是 `time`。
+ *
+ * 上游把**首列**当时间轴（`pd.read_csv(..., index_col=0, parse_dates=True)` 一类），
+ * 首列叫 `date` 也能读但列名对不上时上游会静默丢弃，最后报空变量。这里提前点名，
+ * 免得用户对着 `var_lst must all be in Data variables: *empty*` 猜。
+ *
+ * @param {any} io
+ * @param {{path: string, timeUnits: string[]|null}} input
+ * @returns {Promise<string|null>} 说明；都没问题返回 null。
+ */
+async function checkFirstColumn(io, { path, timeUnits }) {
+  const units = Array.isArray(timeUnits) && timeUnits.length > 0 ? timeUnits : [...TIME_UNITS]
+  for (const unit of units) {
+    const dir = join(path, 'timeseries', unit)
+    if ((await io.fs.exists(dir)) !== true) continue
+    /** @type {string[]} */
+    let files
+    try {
+      files = (await io.fs.readdir(dir)).filter((name) => name.endsWith('.csv')).sort()
+    } catch {
+      continue
+    }
+    if (files.length === 0) continue
+    /** @type {string} */
+    let head
+    try {
+      head = await io.fs.readFile(join(dir, files[0]), 'utf8')
+    } catch {
+      continue
+    }
+    const header = (head.split(/\r?\n/, 1)[0] ?? '').trim()
+    if (header === '') continue
+    const first = header.split(',')[0]?.trim() ?? ''
+    if (first.toLowerCase() === 'time') continue
+    return (
+      `timeseries/${unit}/${files[0]} 的首列是 "${first}"，必须是 "time"：`
+      + '上游按首列当时间轴，列名不是 time 会被当成普通数据列并静默丢掉。'
+    )
+  }
+  return null
 }
 
 /**
@@ -515,8 +747,9 @@ async function createTemplateAction(params, deps) {
   // units info 不是可选项：上游 `SelfMadeHydroDataset.set_data_source_describe()`
   // 用 glob("timeseries/*_units_info.json") 收集 UNIT_FILES，空列表会让
   // read_ts_xrdataset 抛 StopIteration、read_attr_xrdataset 抛 IndexError。
+  const variables = readTemplateVariables(params.variables, unit)
   const unitsInfoPath = join(path, 'timeseries', `${unit}_units_info.json`)
-  await deps.io.fs.writeFile(unitsInfoPath, `${JSON.stringify({ flow: streamflowUnitFor(unit) }, null, 2)}\n`)
+  await deps.io.fs.writeFile(unitsInfoPath, `${JSON.stringify(variables, null, 2)}\n`)
 
   /** @type {string[]} */
   const structure = ['attributes/attributes.csv', `timeseries/${unit}/`, `timeseries/${unit}_units_info.json`]
@@ -566,15 +799,31 @@ async function listAction(params, deps) {
     ? listed.items
     : listed.items.filter((item) => item.kind === kindFilter)
 
-  const items = filtered.map((item) => ({
-    id: String(item.id),
-    kind: String(item.kind ?? ''),
-    reader: String(item.reader ?? ''),
-    timeUnits: Array.isArray(item.timeUnits) ? item.timeUnits.map(String) : null,
-    ready: true,
-    path: String(item.path ?? ''),
-    hints: [],
-  }))
+  // 就绪**现算**，不信登记时那一刻的结论：数据目录可能已经被删、units info 可能
+  // 被改坏。曾经这里硬编码 `ready: true`，于是"目录已删的数据集"在列表里照样
+  // 显示就绪（真机边界测试抓到的 P1）。
+  const items = []
+  for (const item of filtered) {
+    const path = String(item.path ?? '')
+    const reader = String(item.reader ?? '')
+    const publicAlias = isPublicReader(String(item.id))
+    const readiness = await checkReadiness(deps.io, {
+      path,
+      reader,
+      publicAlias,
+      timeUnits: Array.isArray(item.timeUnits) ? item.timeUnits.map(String) : null,
+    })
+    const hints = readiness.ready === true ? [] : readiness.missing.map((name) => `缺少 ${name}`)
+    items.push({
+      id: String(item.id),
+      kind: String(item.kind ?? ''),
+      reader,
+      timeUnits: Array.isArray(item.timeUnits) ? item.timeUnits.map(String) : null,
+      ready: readiness.ready,
+      path,
+      hints,
+    })
+  }
 
   /** @type {string[]} */
   const hints = []
@@ -618,17 +867,17 @@ async function statusAction(params, deps) {
   const record = found.record
   const path = String(record.path ?? '')
   const reader = String(record.reader ?? '')
+  const publicAlias = isPublicReader(id)
+  // 与 register / list 共用同一份判定（同一事实只该有一份代码）
+  const readiness = await checkReadiness(deps.io, {
+    path,
+    reader,
+    publicAlias,
+    timeUnits: Array.isArray(record.timeUnits) ? record.timeUnits.map(String) : null,
+  })
+  const missing = [...readiness.missing]
   /** @type {string[]} */
-  const missing = []
-  /** @type {string[]} */
-  const hints = []
-
-  if ((await deps.io.fs.exists(path)) !== true) missing.push('数据目录')
-  else {
-    const attributes = join(path, 'attributes', 'attributes.csv')
-    if ((await deps.io.fs.exists(attributes)) !== true) missing.push('attributes/attributes.csv')
-    if ((await deps.io.fs.exists(join(path, 'timeseries'))) !== true) missing.push('timeseries/')
-  }
+  const hints = [...readiness.hints]
 
   /** @type {number|null} */
   let basinCount = null
@@ -637,7 +886,7 @@ async function statusAction(params, deps) {
   /** @type {Record<string, string>|null} */
   let variables = null
 
-  if (missing.length === 0) {
+  if (readiness.ready === true && publicAlias !== true) {
     const attributes = join(path, 'attributes', 'attributes.csv')
     try {
       const text = await deps.io.fs.readFile(attributes, 'utf8')
@@ -662,7 +911,7 @@ async function statusAction(params, deps) {
     hints.push(...scanned.hints)
   }
 
-  const ready = missing.length === 0
+  const ready = readiness.ready
   return {
     action: 'status',
     dataset: {
@@ -897,6 +1146,8 @@ async function downloadAction(params, deps) {
       ready: true,
       basinCount: record.basinCount,
       timeRange: record.timeRange,
+      variables: null,
+      missing: [],
     },
     requiresUserConsent: false,
     estimatedBytes,

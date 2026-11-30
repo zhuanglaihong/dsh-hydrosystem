@@ -162,16 +162,26 @@ describe('hydro_series 输出 schema：六个分支的真实返回体', () => {
     assert.deepEqual(value.byDataset, {})
   })
 
-  it('read_rsvr_inflow：只有公共字段', async () => {
-    const harness = await setup()
+  it('read_rsvr_inflow：只有公共字段，但必须披露 truncatedBefore1980', async () => {
+    const harness = await setup({}, { summary: { truncatedBefore1980: true, reservoirs: 3, timeSteps: 10 } })
     await makeDataset(harness.root, 'ds-rsvr', { reader: 'rsvrinflow' })
     const value = await handleSeriesAction(
       { action: 'read_rsvr_inflow', dataset: 'ds-rsvr' },
       harness.deps,
     )
     assertMatchesSchema(value, 'read_rsvr_inflow')
+    // 这两个字段是「单数据集读取」分支专属，rsvr 不该出现
     assert.equal('gageIds' in value, false)
     assert.equal('timeRange' in value, false)
+    // specs/12 R13：上游把 1980 年前记录整体后移，必须如实告知（曾是丢字段的 P0）
+    assert.equal(value.summary.truncatedBefore1980, true)
+    assert.equal(typeof value.summary.objects, 'number', 'reservoirs/basins 都要落到 objects')
+
+    // 非 rsvr 分支不该凭空出现这个字段（换一个没有 summary 覆盖的夹具）
+    const plainHarness = await setup()
+    await makeDataset(plainHarness.root, 'ds-plain')
+    const plain = await handleSeriesAction({ ...READ_TS_ARGS, dataset: 'ds-plain' }, plainHarness.deps)
+    assert.equal('truncatedBefore1980' in plain.summary, false)
   })
 })
 

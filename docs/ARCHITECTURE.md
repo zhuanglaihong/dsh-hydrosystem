@@ -78,7 +78,7 @@ venv 是 Word 的程序文件，产物和数据集是你的文档。
 | 环境自管 | venv 定位/准备/瘦身 + `requirements.lock.txt` + 能力探测 + **doctor 自检** | 已有（需加 doctor） |
 | 桥接层 | JS↔Python 信封 + 错误码 + 超时 + 后台验证 | ✅ 完整 |
 | 产物库 | keys/layout/store/mirror/prune，按 dataset/basin/class 组织 | ✅ 完整 |
-| 数据层 | 登记表 + `open_dataset` 统一接入 + `DataSpec` 三形态 + 单位记录 | ⬜ P8 新建 |
+| 数据层 | 登记表（`registry/datasets/<id>.json`）+ 直接构造 reader + `DataSpec` 三形态 + 单位记录 | ✅ P8 |
 
 ### L1 能力域（每域）
 
@@ -255,11 +255,11 @@ hydro_dataset register --id camels_us --path /Volumes/Data/CAMELS_US
 
 整个过程是：**用户给数据 → agent 读模板 → agent 用自己的工具（bash/python/pandas）转换 → agent 用 hydro_inspect 验证 → agent 用 hydro_dataset register 登记**。插件只负责第 3、4 步的确定性，其余交给 agent 的通用能力。
 
-## 7. 数据层（P8 新建，对 A/C/D 域同样服务）
+## 7. 数据层（P8，对 A/C/D 域同样服务）
 
 详见 `docs/DATA-MANAGEMENT.md`，要点：
 
-- **DataSpec 三形态**：`{path}` / `{inline}` / `{dataset, basinId, variable, tRange?}` —— 第三种让 `hydro_inspect/diagnose/plot/convert` 直接吃数据集。
+- **DataSpec 三形态**：`{path}` / `{inline}` / `{dataset, basinId, variable, timeRange?, unit?}` —— 第三种让 `hydro_inspect/diagnose/plot/convert` 直接吃数据集（内部物化成 `<cacheRoot>/series/<key>.csv`，列 `time,value`）。
 - **登记表**：`$DSH_HOME/hydrosystem/registry/datasets/<id>.json`（**静态仓库**——记录的是用户意图，卸载插件不能丢；kind/reader/path/timeUnits/variables(原始单位)/basinCount/timeRange/license/ready）。
 - **统一 resolver 接入**：自制数据集经 `extra_registry_dicts` 注入，`open_dataset(id)` 对公开与自制零分支。
 - **单位**：读时记录原始单位到产物 meta，不换算。

@@ -167,6 +167,13 @@ function findDshSchemaFile() {
  *
  * 只要求「能构造出定义」，不执行 `execute`：这里查的是 schema 形状。
  */
+/**
+ * 每个工具文件的「工厂函数名 + 最小依赖」。
+ *
+ * 这里没法自动发现工厂名（约定之外还有依赖形状），但**必须**在末尾加一条守卫：
+ * 扫描 `src/packages/<pkg>/tools/*.js`，凡是没登记的工具文件就直接失败——
+ * 早先靠人肉维护，结果 `hydrodataset` 三个工具里有两次漏加（真机整包消失）。
+ */
 const DEFINITION_FACTORIES = [
   ['hydroutils/workspace.js', 'createWorkspaceToolDefinition', { io: {}, config: {}, env: {} }],
   ['hydroutils/inspect.js', 'createInspectToolDefinition', {}],
@@ -177,6 +184,30 @@ const DEFINITION_FACTORIES = [
   ['hydrodataset/catalog.js', 'createCatalogToolDefinition', { config: {}, io: {}, invoke: async () => ({}) }],
   ['hydrodataset/series.js', 'createSeriesToolDefinition', { config: {}, io: {}, artifacts: {}, invoke: async () => ({}) }],
 ]
+
+test('所有工具文件都必须登记在上面（漏登 = 没被真机 DSL 校验过）', () => {
+  /** @type {string[]} */
+  const registered = DEFINITION_FACTORIES.map(([label]) => String(label))
+  /** @type {string[]} */
+  const onDisk = []
+  for (const pkg of readdirSync(PACKAGES_DIR, { withFileTypes: true })) {
+    if (pkg.isDirectory() !== true) continue
+    const toolsDir = join(PACKAGES_DIR, pkg.name, 'tools')
+    let entries
+    try {
+      entries = readdirSync(toolsDir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (entry.isFile() !== true || entry.name.endsWith('.logic.js') || entry.name.endsWith('.test.mjs')) continue
+      if (entry.name === 'dataspec-params.js' || entry.name === 'dataspec-roots.js') continue
+      onDisk.push(`${pkg.name}/${entry.name}`)
+    }
+  }
+  const missing = onDisk.filter((item) => registered.includes(item) === false)
+  assert.deepEqual(missing, [], `这些工具文件没有被 DEFINITION_FACTORIES 覆盖：${missing.join(', ')}`)
+})
 
 for (const [label, factoryName, deps] of DEFINITION_FACTORIES) {
   test(`${label}：parameters 与 output.schema 都必须落在 DSH 值 schema DSL 内`, async () => {

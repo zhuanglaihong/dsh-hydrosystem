@@ -28,7 +28,7 @@ import {
   DEFAULT_MAX_INPUT_BYTES,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
-import { prepareDataSpec, prepareDataSpecList, sharedDatasetName } from '../../../data/series-resolver.js'
+import { datasetNotes, prepareDataSpec, prepareDataSpecList, sharedDatasetName } from '../../../data/series-resolver.js'
 import { isSpecPathAllowed, readableRoots } from './dataspec-roots.js'
 import { artifactRoot } from '../../../artifacts/layout.js'
 // 单位表以 convert 为**单一事实来源**（specs/08 §2.4 / 边界条款 B9）：
@@ -270,6 +270,13 @@ export async function handlePlot(args, deps) {
   }
 
   const warnings = []
+  // 物化时可能裁剪了请求区间（超出数据集覆盖范围），这类告警必须让用户看到。
+  // prepareDataSpecList 对非数组入参原样返回（可能就是 undefined），先归一成数组。
+  const notesOf = (value) => {
+    const items = Array.isArray(value) ? value : [value]
+    return items.flatMap((item) => datasetNotes(item))
+  }
+  warnings.push(...notesOf(preparedRainfall), ...notesOf(preparedFlows), ...notesOf(preparedSeries))
   if (kind === 'rainfall_runoff' && input.series !== undefined && input.series !== null) {
     warnings.push('kind=rainfall_runoff 只使用 rainfall + flows，已忽略 series。')
   }

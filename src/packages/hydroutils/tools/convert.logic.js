@@ -31,7 +31,7 @@ import {
   DEFAULT_MAX_INPUT_BYTES,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
-import { prepareDataSpecList, sharedDatasetName } from '../../../data/series-resolver.js'
+import { datasetNotes, prepareDataSpecList, sharedDatasetName } from '../../../data/series-resolver.js'
 import { isSpecPathAllowed, readableRoots } from './dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
@@ -347,6 +347,11 @@ export async function handleConvert(args, deps) {
 
   // 0. DataSpec 第三形态（specs/12 §2.4）：先把数据集物化成 CSV，再走原有校验。
   const preparedInput = await prepareDataSpecList(input.input, safeDeps)
+  // 物化可能裁剪了请求区间（超出数据集覆盖范围），这类告警必须让用户看到。
+  // prepareDataSpecList 对非数组入参原样返回（可能是 undefined），先归一成数组。
+  for (const spec of Array.isArray(preparedInput) ? preparedInput : [preparedInput]) {
+    warnings.push(...datasetNotes(spec))
+  }
 
   // 1. 参数形状
   const specs = assertInputList(preparedInput, maxInlineSamples)

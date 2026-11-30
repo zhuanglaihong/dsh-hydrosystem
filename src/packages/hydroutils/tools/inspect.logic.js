@@ -30,7 +30,7 @@ import {
   DEFAULT_MAX_INSPECT_COLUMNS,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
-import { prepareDataSpec } from '../../../data/series-resolver.js'
+import { datasetNotes, prepareDataSpec } from '../../../data/series-resolver.js'
 import { isSpecPathAllowed, readableRoots } from './dataspec-roots.js'
 
 /* ------------------------------------------------------------------ *
@@ -253,6 +253,12 @@ export async function handleInspect(args, deps) {
   }
 
   // 5. 整形（TC-06-11）
+  // 物化告警（例如"区间超出数据集范围，已裁剪"）并进 warnings：用户指定的区间与
+  // 真正参与分析的区间不同，必须在结果里看得到。
+  const notes = datasetNotes(preparedInput)
+  if (notes.length > 0) {
+    response.warnings = [...(Array.isArray(response.warnings) ? response.warnings : []), ...notes]
+  }
   return shapeResult(response)
 }
 

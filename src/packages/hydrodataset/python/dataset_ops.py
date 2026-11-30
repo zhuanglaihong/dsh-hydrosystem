@@ -50,6 +50,7 @@ import json
 import glob
 import os
 import sys
+import tempfile
 
 ENVELOPE_SCHEMA_VERSION = 1
 
@@ -437,9 +438,68 @@ def _format_times_series(times):
     return list(parsed.strftime(fmt))
 
 
+def _time_bounds(series, variable):
+    """取「真的有数值」的时间起点与终点（`None` = 没有有效数据）。
+
+    **不能**用时间坐标的 min/max：上游会把整条缓存批次的时间轴（例如 1960–2024）
+    原样搬过来，只在有数据的那几天赋值，其余是 NaN。按坐标边界判断会把
+    「2023-12-29 没有数据」当成「在范围内、只是缺测」，于是物化出一堆空行。
+    这里按"第一个/最后一个非 NaN"取真实数据范围。
+    """
+    import pandas as pd
+
+    try:
+        frame = series.to_dataframe()
+    except Exception:
+        return None
+    column = variable if variable in frame.columns else None
+    if column is None:
+        return None
+    finite = frame[column].notna()
+    if not bool(finite.any()):
+        return None
+    stamps = pd.DatetimeIndex(pd.to_datetime(frame.index.get_level_values(-1)))
+    first = stamps[finite.to_numpy()].min()
+    last = stamps[finite.to_numpy()].max()
+    return (first.strftime('%Y-%m-%d'), last.strftime('%Y-%m-%d'))
+
+
 # ----------------------------------------------------------------------
 # catalog
 # ----------------------------------------------------------------------
+
+# `read_object_ids` / `read_attr_xrdataset` / `read_area` 都是 `SelfMadeHydroDataset`
+# 家族（data_source.py）的方法；`Grdc` / `Crd` / `RsvrInflowReader` 只继承 `HydroData`
+# 基类（只有 __init__ / read_data），直接调会 AttributeError → INTERNAL。
+# 这里显式列出「有对象 id 表的 reader」，其余给可读的 INVALID_INPUT 并指出替代入口。
+READERS_WITH_OBJECT_IDS = (
+    'selfmade',
+    'longterm',
+    'forecast',
+    'station',
+    'tghydro',
+    'gages',
+    'floodevent',
+    'rainfall',
+)
+
+
+def _require_object_ids_support(obj, reader, action):
+    """拦住没有 `read_object_ids` 的 reader，给出可行动的说明。"""
+    if hasattr(obj, 'read_object_ids'):
+        return
+    hint = (
+        'station 类数据请用 {action:"station_info"} 看站点清单；'
+        '水库数据请用 {action:"crd_info"}（Crd）或 read_rsvr_inflow（rsvrinflow）；'
+        'GRDC 请用 hydro_series {action:"read_grdc"}（其站号来自站点清单缓存）。'
+    )
+    raise HydroError(
+        'INVALID_INPUT',
+        '该数据集（reader=%s）不支持 %s：上游 %s 没有对象 id 表。'
+        % (reader, action, type(obj).__name__),
+        {'hint': hint},
+    )
+
 
 def _all_object_ids(obj):
     """取全部对象 id。
@@ -463,6 +523,7 @@ def _id_kind_for(reader):
 def catalog_object_ids(params):
     reader = _require(params, 'reader')
     obj = _construct_reader(params)
+    _require_object_ids_support(obj, reader, 'object_ids')
     ids = obj.read_object_ids()
     values = [str(item) for item in list(ids)]
     return {
@@ -474,7 +535,19 @@ def catalog_object_ids(params):
 
 def catalog_attributes(params):
     variables = _require(params, 'variables', 'list')
+    reader = _require(params, 'reader')
     obj = _construct_reader(params)
+    _require_object_ids_support(obj, reader, 'attributes')
+    # 列名先校验：未知列会让上游抛 KeyError → INTERNAL（应为 INVALID_INPUT）
+    columns = _attribute_columns(obj)
+    if columns:
+        unknown = [name for name in variables if str(name) not in columns]
+        if unknown:
+            raise HydroError(
+                'INVALID_INPUT',
+                '属性表里没有这些列：%s。' % ', '.join(str(name) for name in unknown),
+                {'hint': '可用属性列：%s' % ', '.join(columns)},
+            )
     gage_ids = _optional_list(params, 'gageIds') or _all_object_ids(obj)
     dataset = obj.read_attr_xrdataset([str(item) for item in gage_ids], [str(v) for v in variables])
     if dataset is None:
@@ -518,7 +591,9 @@ def catalog_attributes(params):
 
 
 def catalog_area(params):
+    reader = _require(params, 'reader')
     obj = _construct_reader(params)
+    _require_object_ids_support(obj, reader, 'area')
     gage_ids = _optional_list(params, 'gageIds') or _all_object_ids(obj)
     dataset = obj.read_area([str(item) for item in gage_ids])
     if dataset is None:
@@ -539,9 +614,22 @@ def catalog_area(params):
     return {'data': data}, []
 
 
+MEAN_PRCP_UNITS = ('mm/d', 'mm/h', 'mm/3h', 'mm/8d', 'mm/M')
+
+
 def catalog_mean_prcp(params):
     unit = params.get('unit') or 'mm/d'
+    # Python 侧也要校验枚举：否则 mm/M 之类非法值会由上游抛 ValueError，
+    # 变成 INTERNAL（用户看到的是"插件坏了"而不是"参数写错了"）。
+    if unit not in MEAN_PRCP_UNITS:
+        raise HydroError(
+            'INVALID_INPUT',
+            '不支持的 unit "%s"。' % unit,
+            {'hint': '可用：%s' % ' / '.join(MEAN_PRCP_UNITS)},
+        )
+    reader = _require(params, 'reader')
     obj = _construct_reader(params)
+    _require_object_ids_support(obj, reader, 'mean_prcp')
     gage_ids = _optional_list(params, 'gageIds') or _all_object_ids(obj)
     columns = _attribute_columns(obj)
     usable = [name for name in ('pre_mm_syr', 'p_mean') if name in columns]
@@ -570,24 +658,30 @@ def catalog_mean_prcp(params):
         if number != number:
             number = None
         data.append({'basinId': basin_id, 'mean_prcp': number})
-    # converted 必须如实：读上游写进 attrs 的单位判断，caravan 零换算恒 false。
+    # `converted` 必须如实反映"上游到底换没换算"，否则用户会把已换算的值当原值。
+    # 判据优先级：
+    #   1. 上游把结果单位写进 attrs（hds 的 SelfMade 家族）→ 一定换算过；
+    #   2. 请求 mm/d → 无需换算，值是原值；
+    #   3. caravan 家族（caravan.py:1305-1310）**完全忽略 unit**，零换算；
+    #   4. 其余（hd 基类 hydro_dataset.py:803 会按 /24、/8… 换算）→ 换算过。
     attrs = getattr(dataset[list(dataset.data_vars)[0]], 'attrs', None) or {}
-    converted = bool(attrs.get('units')) or _reader_converts_mean_prcp(obj)
+    converted = _mean_prcp_converted(obj, unit, attrs)
     return {'unit': unit, 'data': data, 'converted': converted}, []
 
 
-def _reader_converts_mean_prcp(obj):
-    """按 reader 家族判断上游是否真的做了单位换算。"""
-    name = type(obj).__name__
-    # SelfMadeHydroDataset 家族会除 365/8760/... 并写 attrs；Caravan 明确忽略 unit。
-    return name in (
-        'SelfMadeHydroDataset',
-        'LongTermDataset',
-        'SelfMadeForecastDataset',
-        'StationHydroDataset',
-        'TgHydroDatasource',
-        'FloodEventDatasource',
-    )
+def _mean_prcp_converted(obj, unit, attrs):
+    """判断上游 `read_mean_prcp` 是否真的按 `unit` 换算过。
+
+    早先只按类名白名单（6 个 SelfMade 类）判断，于是 CAMELS 请求 `mm/h` 时
+    上游明明做了 `/24`，这里却报 `converted:false`，还附带"上游零换算"的提示
+    ——把已换算的值当原值，属实质性误导（审阅抓到的 P1）。
+    """
+    if attrs.get('units'):
+        return True
+    if unit == 'mm/d':
+        # 原值就是 mm/d，无需换算
+        return False
+    return 'Caravan' not in type(obj).__name__
 
 
 def _attribute_columns(obj):
@@ -673,10 +767,10 @@ def catalog_tg_info(params):
     edge_count = int(edges.shape[1]) if edges is not None and hasattr(edges, 'shape') else 0
     node_ids = [str(item) for item in graph.get('node_ids') or []]
     mask = list(graph.get('node_mask') or [])
-    types = {
-        'outlet': sum(1 for flag in mask if flag is True),
-        'source': sum(1 for flag in mask if flag is not True),
-    }
+    # `flag is True` 对 numpy.bool_(True) 恒为 False（不是同一个单例），
+    # 于是所有节点都被算成 source、outlet 恒 0（审阅抓到的 P1）。用 bool() 归一。
+    outlet = sum(1 for flag in mask if bool(flag) is True)
+    types = {'outlet': outlet, 'source': len(mask) - outlet}
     return {
         'nodes': {'total': len(node_ids), 'types': types, 'sample': node_ids[:5]},
         'edges': {'total': edge_count},
@@ -783,10 +877,12 @@ def _series_read_one(params, action, reader, obj):
             [str(item) for item in variables],
         )
     if action == 'read_grdc':
+        # 上游签名是 (station_id_lst=None, time_range=None, **kwargs)：**只有两个位置参数**。
+        # 曾按 read_ts 的形状多传了变量列表 → TypeError（审阅抓到的 P0）。
+        # GRDC 只有流量一个变量，variables 参数在这里没有对应位置，忽略即可。
         return obj.read_streamflow_xrdataset(
             [str(item) for item in station_ids],
             [str(item) for item in time_range],
-            [str(item) for item in variables],
         )
     if reader == 'floodevent' and hasattr(obj, 'read_ts_xrdataset_augmented'):
         kwargs = {}
@@ -835,8 +931,17 @@ def _series_result(params, action, artifact_dir):
             {'retryable': True, 'hint': '确认数据集目录结构完整（timeseries/<unit>/ 与 units info 文件）。'},
         )
     time_unit = params.get('timeUnit')
-    if time_unit and str(time_unit) in unit_map:
-        unit_map = {str(time_unit): unit_map[str(time_unit)]}
+    if time_unit:
+        requested = str(time_unit)
+        if requested not in unit_map:
+            # 不能静默改用别的时间步长：调用方与产物会记着 requested，
+            # 实际写出的却是另一个步长的数据（真机边界测试抓到的 P1）。
+            raise HydroError(
+                'INVALID_INPUT',
+                '数据集没有时间步长 %s 的数据（可用：%s）。' % (requested, ', '.join(sorted(unit_map))),
+                {'hint': '把 timeUnit 改成可用的那个，或去掉 timeUnit 让插件按登记表推断。'},
+            )
+        unit_map = {requested: unit_map[requested]}
     if len(unit_map) > 1:
         raise HydroError(
             'INVALID_INPUT',
@@ -1086,7 +1191,21 @@ def materialize_vector(params, artifact_dir):
     probe['variables'] = [variable]
 
     obj = _construct_reader(params)
-    raw = _series_read_one(probe, 'read_ts', reader, obj)
+    try:
+        raw = _series_read_one(probe, 'read_ts', reader, obj)
+    except ValueError as error:
+        # 上游对"变量不存在"抛的是 `var_lst must all be in Data variables` 加一整段
+        # Dataset repr。这是**用户参数问题**，不能漏成 INTERNAL（用户会以为插件坏了）。
+        if EMPTY_VARS_MESSAGE in str(error):
+            raise HydroError(
+                'INVALID_INPUT',
+                '数据集 %s 没有变量 "%s"。' % (params.get('datasetId') or '', variable),
+                {
+                    'hint': '先用 hydro_series {action:"read_ts"} 读一小段看有哪些变量，'
+                            '或 hydro_dataset {action:"status"} 看登记的变量单位。',
+                },
+            )
+        raise
     unit_map = _as_unit_map(raw, params.get('timeUnit'))
     if not unit_map:
         raise HydroError(
@@ -1109,13 +1228,6 @@ def materialize_vector(params, artifact_dir):
             {'hint': '可用步长：%s' % ', '.join(sorted(unit_map))},
         )
 
-    if variable not in dataset.data_vars:
-        raise HydroError(
-            'INVALID_INPUT',
-            '数据集没有变量 "%s"。' % variable,
-            {'hint': '可用变量：%s' % ', '.join(str(name) for name in dataset.data_vars)},
-        )
-
     obj_dim = _object_dim(dataset)
     time_dim = _time_dim(dataset)
     if obj_dim is None or time_dim is None:
@@ -1124,6 +1236,8 @@ def materialize_vector(params, artifact_dir):
             '上游返回的 Dataset 缺少对象维或时间维（dims=%s）。' % (list(dataset.dims),),
         )
 
+    # 顺序很要紧：id 不存在时上游常返回**空** Dataset（data_vars 为空），
+    # 先查变量会报"数据集没有变量 flow / 可用变量：（空）"——把用户指向完全错误的方向。
     obj_ids = [str(item) for item in dataset[obj_dim].values]
     if basin_id not in obj_ids:
         raise HydroError(
@@ -1132,26 +1246,113 @@ def materialize_vector(params, artifact_dir):
             {'hint': '可用 id（最多列 20 个）：%s' % ', '.join(obj_ids[:20])},
         )
 
+    if variable not in dataset.data_vars:
+        raise HydroError(
+            'INVALID_INPUT',
+            '数据集没有变量 "%s"。' % variable,
+            {'hint': '可用变量：%s' % ', '.join(str(name) for name in dataset.data_vars)},
+        )
+
+    warnings = []
+    # 额外维（forecast 的 lead_step）没法用两列 CSV 表达：`reset_index` 会产出
+    # 重复时间戳，下游会报"时间列存在重复时间戳"。这里提前拒绝并指路。
+    extra_dims = [name for name in dataset[variable].dims if name not in (obj_dim, time_dim)]
+    if extra_dims:
+        raise HydroError(
+            'INVALID_INPUT',
+            '变量 "%s" 还有额外维度 %s，无法物化成两列时序。' % (variable, ', '.join(extra_dims)),
+            {
+                'hint': '预报类数据请用 hydro_series {action:"read_forecast"} 读；'
+                        '或者用 path 形态自己把某个 lead 步裁出来。',
+            },
+        )
     series = dataset[variable].sel({obj_dim: basin_id})
+
+    # 上游对"区间没有交集"不抛错，而是返回带 NaN 的整段（甚至把范围外的日期也带进来）。
+    # 直接落 CSV 会让下游把"没有数据"算成"数据全缺测"，所以在这里裁到真实交集，
+    # 并明确区分"一点都不重叠"（报错）与"部分重叠"（裁剪 + warning）。
+    available = _time_bounds(series, variable)
+    requested = (str(time_range[0]), str(time_range[1]))
+    if available is not None:
+        start = max(requested[0][:10], available[0][:10])
+        end = min(requested[1][:10], available[1][:10])
+        if start > end:
+            raise HydroError(
+                'INVALID_INPUT',
+                '请求区间 %s ~ %s 与数据集 %s 的范围 %s ~ %s 没有交集。'
+                % (requested[0], requested[1], params.get('datasetId') or '',
+                   available[0], available[1]),
+                {
+                    'hint': '把 input.timeRange 改到数据集覆盖的时段内；'
+                            'hydro_dataset {action:"status"} 能看到近似范围。',
+                },
+            )
+        if start != requested[0][:10] or end != requested[1][:10]:
+            trimmed = series.sel({time_dim: slice(start, end)})
+            warnings.append(
+                '请求区间 %s ~ %s 超出了数据集 %s 的范围 %s ~ %s，已裁剪到 %s ~ %s。'
+                % (requested[0], requested[1], params.get('datasetId') or '',
+                   available[0], available[1], start, end)
+            )
+            series = trimmed
+
     frame = series.to_dataframe().reset_index()
     times = _format_times_series(list(frame[time_dim]))
     values = frame[variable].to_numpy(dtype='float64', na_value=float('nan'))
 
+    finite_mask = [value == value and value not in (float('inf'), float('-inf')) for value in values]
+    if not times or not any(finite_mask):
+        raise HydroError(
+            'INVALID_INPUT',
+            '物化结果没有任何有效数值（%d 行，全部缺测）。' % len(times),
+            {
+                'hint': '检查数据集的 %s 列是否真的写了数值；'
+                        '也可用 hydro_inspect 直接看那份 CSV。' % variable,
+            },
+        )
+
     directory = os.path.dirname(out_path)
-    if directory and not os.path.isdir(directory):
-        os.makedirs(directory)
-    tmp_path = out_path + '.partial'
-    with open(tmp_path, 'w', encoding='utf-8', newline='') as handle:
-        handle.write('time,value\n')
-        for stamp, value in zip(times, values):
-            if value != value or value in (float('inf'), float('-inf')):
-                handle.write('%s,\n' % stamp)
-            else:
-                handle.write('%s,%s\n' % (stamp, repr(float(value))))
-    os.replace(tmp_path, out_path)
+    if directory:
+        # 并发物化同一 key 时两个进程会同时进来：exist_ok 是必须的，
+        # 否则第二个直接 FileExistsError（真机 20 并发里踩到过）。
+        os.makedirs(directory, exist_ok=True)
+    # 临时文件名必须唯一：用同一个 `<out>.partial` 时后写者会把先写者的文件
+    # 换走，先写者再 os.replace 就是 FileNotFoundError。
+    handle_fd, tmp_path = tempfile.mkstemp(prefix='.materialize-', suffix='.partial', dir=directory or '.')
+    try:
+        with os.fdopen(handle_fd, 'w', encoding='utf-8', newline='') as handle:
+            handle.write('time,value\n')
+            for stamp, value in zip(times, values):
+                if value != value or value in (float('inf'), float('-inf')):
+                    handle.write('%s,\n' % stamp)
+                else:
+                    handle.write('%s,%s\n' % (stamp, repr(float(value))))
+        os.replace(tmp_path, out_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
     attrs = getattr(dataset[variable], 'attrs', None) or {}
     unit = str(attrs['units']) if 'units' in attrs else None
+    expected_unit = params.get('expectedUnit')
+    if isinstance(expected_unit, str) and expected_unit.strip() != '':
+        # 用户声明的单位必须与上游实测一致：不一致还照做，convert 会静默按错单位
+        # 换算（真机边界测试抓到的 P0——相差 14 倍且没有任何 warning）。
+        declared = expected_unit.strip()
+        if unit is not None and declared != unit:
+            raise HydroError(
+                'UNIT_MISMATCH',
+                '声明的单位 %s 与该数据的实际单位 %s 不一致。' % (declared, unit),
+                {
+                    'hint': '去掉 input.unit 让插件用实测单位，或把 unit 改成 %s。' % unit,
+                    'declared': declared,
+                    'actual': unit,
+                },
+            )
+        unit = declared
     finite = [float(item) for item in values if item == item and item not in (float('inf'), float('-inf'))]
     size = os.path.getsize(out_path)
     return {
@@ -1164,7 +1365,7 @@ def materialize_vector(params, artifact_dir):
         'min': min(finite) if finite else None,
         'max': max(finite) if finite else None,
         'missingPct': round(100.0 * (len(times) - len(finite)) / len(times), 6) if times else None,
-    }, []
+    }, warnings
 
 
 CATALOG_OPS = {

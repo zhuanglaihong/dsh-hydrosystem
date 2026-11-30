@@ -112,8 +112,15 @@ function registeredSummarySchema() {
       path: { type: 'string', required: true, description: '数据目录绝对路径（只记录，未复制）。' },
       timeUnits: { ...nullableStringArray(), required: true, description: '时间步长列表；不需要步长的 reader 为 null。' },
       ready: { type: 'boolean', required: true, description: '轻量就绪检查结果（目录 + attributes 表头）；不是数据完整性保证。' },
-      basinCount: { ...nullableInteger(), required: true, description: '流域个数；登记时未知（null），status 才会填。' },
-      timeRange: { ...nullableTimeRange(), required: true, description: '时间范围（近似）；登记时未知（null）。' },
+      basinCount: { ...nullableInteger(), required: true, description: '流域个数；拿不到时为 null（用 status 补扫）。' },
+      timeRange: { ...nullableTimeRange(), required: true, description: '时间范围（近似）；拿不到时为 null。' },
+      variables: { ...nullableVariableUnits(), required: true, description: '变量名 → 单位（来自 units info / 属性表）；拿不到时为 null。' },
+      missing: {
+        type: 'array',
+        items: { type: 'string' },
+        required: true,
+        description: '就绪检查发现的缺失项；ready 为 true 时是空数组。',
+      },
     },
   }
 }
@@ -320,6 +327,15 @@ export function createDatasetToolDefinition(deps) {
         type: 'array',
         items: { type: 'string' },
         description: 'create_template 用：预填到 attributes.csv 的流域 id 列表（area 列留空待填）。',
+      },
+      variables: {
+        oneOf: [
+          { type: 'array', items: { type: 'string' } },
+          { type: 'object', additionalProperties: true },
+        ],
+        description:
+          'create_template 用：要登记到 units info 的变量。给字符串数组则单位按时间步长自动取'
+          + '（如 ["flow","rain"]）；给对象则显式指定单位（如 {"flow":"mm/d","rain":"mm/d"}）。省略等价于 ["flow"]。',
       },
       dataset: {
         type: 'string',

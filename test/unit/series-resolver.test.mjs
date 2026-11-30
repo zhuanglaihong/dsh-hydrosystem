@@ -16,6 +16,7 @@ import { datasetRecordPath } from '../../src/data/registry.js'
 import {
   createDatasetResolver,
   isDatasetSpec,
+  datasetNotes,
   materializeKey,
   sharedDatasetName,
   normalizeDatasetSpec,
@@ -195,6 +196,45 @@ describe('normalizeDatasetSpec：字段校验', () => {
       () => normalizeDatasetSpec({ dataset: 'd', basinId: 'b', variable: 'v', timeRange: ['2020-01-01'] }),
       /两个日期/,
     )
+  })
+})
+
+describe('normalizeDatasetSpec：日历日期', () => {
+  it('R22：日历上不存在的日期必须在 JS 侧就拒（2024-02-30 / 2023-02-29 / 2024-04-31）', () => {
+    for (const bad of [['2024-02-30', '2024-03-01'], ['2023-02-29', '2023-03-01'], ['2024-04-31', '2024-05-01']]) {
+      assert.throws(
+        () => normalizeDatasetSpec({ dataset: 'ds', basinId: 'b1', variable: 'flow', timeRange: bad }),
+        (error) => error.code === 'INVALID_INPUT' && /不是合法日期/.test(error.message),
+        `${bad[0]} 应被拒`,
+      )
+    }
+    // 闰年 2/29 合法
+    assert.doesNotThrow(
+      () => normalizeDatasetSpec({ dataset: 'ds', basinId: 'b1', variable: 'flow', timeRange: ['2024-02-29', '2024-03-01'] }),
+    )
+  })
+})
+
+describe('datasetNotes：物化告警必须能传出去', () => {
+  it('R26：Python 返回的 warnings 变成 notes，并在结果对象上可取到', async () => {
+    const { resolve } = makeResolver({}, {
+      invoke: async (_script, params) => ({
+        ok: true,
+        data: { path: params.outPath, rows: 1, bytes: 20, timeUnit: '1D', unit: 'mm/d' },
+        warnings: ['请求区间 2020-01-01 ~ 2020-12-31 超出了数据集范围，已裁剪到 2020-01-01 ~ 2020-12-31。'],
+      }),
+    })
+    const resolved = await resolve({
+      dataset: 'my-basins',
+      basinId: 'b1',
+      variable: 'flow',
+      timeRange: ['2020-01-01', '2020-12-31'],
+    })
+    assert.equal(datasetNotes(resolved).length, 1)
+    assert.match(datasetNotes(resolved)[0], /已裁剪/)
+    // 非第三形态没有告警
+    assert.deepEqual(datasetNotes({ path: 'x.csv' }), [])
+    assert.deepEqual(datasetNotes(null), [])
   })
 })
 

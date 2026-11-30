@@ -40,6 +40,9 @@ export async function materializeDatasetVector({ config, io, record, spec, targe
   }
   if (timeUnits !== null) params.timeUnits = timeUnits
   if (spec.timeRange !== null) params.timeRange = spec.timeRange
+  // 用户显式声明的单位交给 Python 与实测值比对：不一致必须报 UNIT_MISMATCH，
+  // 不能带着错单位往下走（convert 会差 14 倍且没有任何警告）。
+  if (typeof spec.unit === 'string' && spec.unit !== '') params.expectedUnit = spec.unit
 
   const result = await invoke('python/dataset_ops.py', params, {
     operation: 'materialize',
@@ -57,6 +60,11 @@ export async function materializeDatasetVector({ config, io, record, spec, targe
       { details: { hint: '这是接线问题；请重试，若持续出现请报告。' } },
     )
   }
+  // 信封的 warnings（如"区间超出数据集范围，已裁剪"）必须转交给调用方：
+  // 悄悄裁掉一段数据、却不告诉用户，等于让用户拿错假设做分析。
+  const notes = Array.isArray(result?.warnings)
+    ? result.warnings.filter((item) => typeof item === 'string' && item !== '')
+    : []
   if (typeof data.path !== 'string' || data.path === '') {
     // 极端情况：Python 说成功但没写文件。别让下游拿到不存在的路径。
     throw new HydroToolError(
@@ -65,5 +73,5 @@ export async function materializeDatasetVector({ config, io, record, spec, targe
       { details: { hint: `目标路径：${join(artifactDir, '')}` } },
     )
   }
-  return data
+  return notes.length > 0 ? { ...data, notes } : data
 }

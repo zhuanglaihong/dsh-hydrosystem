@@ -90,7 +90,7 @@ rev1 把它放在 `stateRoot/datasets/`（插件空间，卸载即消失）是�
     path,                // 绝对路径（原样记录）
     timeUnits,           // string[]，公开数据集为 null
     ready,               // 轻量就绪：path 是目录 && （自制时 attributes.csv 可读）
-    basinCount: null,    // register 阶段不扫描 → 恒 null
+    basinCount: null,    // 拿不到时为 null；就绪时 register_local 会就地扫（R18）
     timeRange: null,     // 同上
   },
   warnings: string[],
@@ -166,7 +166,7 @@ rev1 把它放在 `stateRoot/datasets/`（插件空间，卸载即消失）是�
 }
 ```
 
-`basinCount` / `timeRange` / `variables` 由 `status` 填充；`register_local` 不填（保持 null）。
+`basinCount` / `timeRange` / `variables` 由 `status` 填充；`register_local` 在**就绪时**也会就地扫一次并写入（R18：否则 DataSpec 第三形态省略 `timeRange` 无处可依）。扫不到就是 `null`，不是 0。
 
 ### 2.4a `reader` → `kind` 映射（唯一来源，实现与文档都从这里取）
 
@@ -277,7 +277,7 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 
 | ID | 前置 | 动作 | 期望 |
 |---|---|---|---|
-| TC-11-01 | fake io：path 是存在的目录，含 attributes/attributes.csv 与 timeseries/1D/ | `register_local {id:'t1', path, reader:'selfmade', timeUnit:'1D'}` | 写入 `<registryDir>/datasets/t1.json`；`timeUnits:['1D']`（数组）；`ready:true`；`basinCount:null` |
+| TC-11-01 | fake io：path 是存在的目录，含 attributes.csv（表头 basin_id,area）、timeseries/1D/ 与 `<unit>_units_info.json`、每个 basin 都有 CSV | `register_local {id:'t1', path, reader:'selfmade', timeUnit:'1D'}` | 写入 `<registryDir>/datasets/t1.json`；`timeUnits:['1D']`（数组）；`ready:true`；`basinCount` 已就地扫出 |
 | TC-11-02 | 同上，重复登记 | 同参数 | 覆盖写；`warnings` 含「已更新已有登记」 |
 | TC-11-03 | path 不存在 | `register_local` | `INVALID_INPUT` |
 | TC-11-04 | path 是文件 | `register_local` | `INVALID_INPUT` |
@@ -293,7 +293,7 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | TC-11-14 | 未登记 | `status {id:'ghost'}` | `INVALID_INPUT` |
 | TC-11-15 | 已登记 t1 | `remove {id:'t1'}` | 登记表删除；`dataUntouched:true`；path 目录仍存在（fake io 断言无删除调用） |
 | TC-11-16 | 未登记 | `remove {id:'ghost'}` | `INVALID_INPUT` |
-| TC-11-17 | path 不存在（新建） | `create_template {path, timeUnit:'1D', basins:['b1','b2']}` | 创建 `attributes/attributes.csv`（表头 `basin_id,area` + 2 行）与 `timeseries/1D/`；`rows:2` |
+| TC-11-17 | path 不存在（新建） | `create_template {path, timeUnit:'1D', basins:['b1','b2']}` | 创建 `attributes/attributes.csv`（表头 `basin_id,area` + 2 行）、`timeseries/1D/` 与 `timeseries/1D_units_info.json`；`rows:2` |
 | TC-11-18 | path 已存在 | `create_template` | `INVALID_INPUT` |
 | TC-11-19 | caravan，`confirm` 未给 | `download {dataset:'caravan'}` | `INVALID_INPUT` + `estimatedBytes` + 「需确认」；**无任何网络调用**（fake run 断言调用次数 0） |
 | TC-11-20 | `dataset:'camels_us'` | `download` | `INVALID_INPUT` + hint 提到 aqua-fetch |
@@ -319,7 +319,7 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 ## 7. 未决问题
 
 - Q1：`download` 首版只支持 caravan。CAMELS 系列经 aqua-fetch 在外部下载后 `register_local`。若用户希望插件内一键下载 CAMELS，P9 再做（要处理 aqua-fetch 的 API 与 2GB+ 体积）。
-- Q2：`status` 扫描 `basinCount`/`timeRange` 对 CAMELS（671 basin）的耗时未实测。若太慢，改为只读 `attributes.csv` 行数（O(1)）+ timeseries 首末文件的时间列首末行（O(2)），不逐文件遍历。
+- Q2：**已决定并实现**——`basinCount` 只读 `attributes.csv` 行数（O(1)），`timeRange` 只读每个步长目录里**第一个** CSV 的首末行（O(1) 文件），不逐文件遍历；671 basin 的 CAMELS 也只是一次小 IO。代价是范围是"近似"（其他流域可能多几天），hint 里已如实说明。
 - Q3：登记表要不要支持 `fingerprint`（内容指纹）用于"数据变了"的提示？首版不做（成本高、收益低），靠 `status` 的 `updatedAt` 与用户自查。
 
 ### R15 DSH 值 schema DSL 约束（2026-11-30 真机事故）

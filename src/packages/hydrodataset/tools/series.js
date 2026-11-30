@@ -74,7 +74,8 @@ const VARIABLE_SCHEMA = {
 
 /**
  * `summary`：上游缺字段时 logic 层一律补成显式 `null`，
- * 所以这里除 `leadSteps` 外全部 `required:true`。
+ * 所以这里除 `leadSteps` / `truncatedBefore1980` 这两个"只有特定 action 才有"的
+ * 字段外，全部 `required:true`。
  */
 const SUMMARY_SCHEMA = {
   type: 'object',
@@ -87,6 +88,8 @@ const SUMMARY_SCHEMA = {
     variables: { type: 'array', items: VARIABLE_SCHEMA, required: true },
     // 仅 forecast 有；非必填，缺了不算错。
     leadSteps: { type: 'integer' },
+    // 仅 read_rsvr_inflow 有：上游把 1980 年之前的记录整体后移，必须如实披露。
+    truncatedBefore1980: { type: 'boolean' },
   },
 }
 

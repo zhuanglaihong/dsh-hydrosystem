@@ -99,6 +99,21 @@ function requireText(value) {
 }
 
 /**
+ * 某年某月的天数（含闰年规则）。
+ *
+ * @param {number} year
+ * @param {number} month - 1..12
+ * @returns {number} 不合法月份返回 0。
+ */
+function daysInMonth(year, month) {
+  if (!Number.isInteger(month) || month < 1 || month > 12) return 0
+  if ([4, 6, 9, 11].includes(month)) return 30
+  if (month !== 2) return 31
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+  return leap ? 29 : 28
+}
+
+/**
  * 校验 `["YYYY-MM-DD","YYYY-MM-DD"]`：两端含、起点不得晚于终点。
  *
  * @param {unknown} raw
@@ -115,10 +130,18 @@ function normalizeTimeRange(raw) {
     if (matched === null) {
       invalid('input.timeRange', `input.timeRange 里的 "${String(item)}" 不是 YYYY-MM-DD 格式的日期。`)
     }
+    const year = Number(matched[1])
     const month = Number(matched[2])
     const day = Number(matched[3])
-    if (month < 1 || month > 12 || day < 1 || day > 31) {
-      invalid('input.timeRange', `input.timeRange 里的 "${text}" 不是合法日期。`)
+    // 逐月天数必须校验：`2024-02-30` 能过"1..31"这关，随后 pandas 抛
+    // `TypeError: cannot do slice indexing on DatetimeIndex` → INTERNAL，
+    // 用户看到的是"插件坏了"（真机边界测试抓到的 P1）。
+    const limit = daysInMonth(year, month)
+    if (limit === 0 || day < 1 || day > limit) {
+      invalid(
+        'input.timeRange',
+        `input.timeRange 里的 "${text}" 不是合法日期（${year} 年 ${month} 月只有 ${limit || '—'} 天）。`,
+      )
     }
     return text.slice(0, 10)
   })
@@ -174,6 +197,61 @@ export function normalizeDatasetSpec(spec) {
   }
 
   return { dataset, basinId, variable, timeRange, unit }
+}
+
+/**
+ * 单位别名表：只收「写法不同但是同一个量」的对子。
+ *
+ * 为什么需要：用户凭记忆写 `mm/day`、`m3/s`，而登记表里是 `mm/d`、`m^3/s`。
+ * 若按字面比较，这些**等价**写法会被判成"单位不一致"，把合法调用挡掉。
+ * 反过来，`mm/d` 与 `m^3/s` 这种真不同量纲必须报错——下游按错单位算数会差
+ * 十几倍且毫无提示（P0 真机事故）。
+ */
+const UNIT_ALIASES = Object.freeze({
+  'mm/day': 'mm/d',
+  'mm/d': 'mm/d',
+  'mm/hour': 'mm/h',
+  'mm/h': 'mm/h',
+  'mm/3hour': 'mm/3h',
+  'mm/3h': 'mm/3h',
+  'mm/8day': 'mm/8d',
+  'mm/8d': 'mm/8d',
+  'mm/month': 'mm/m',
+  'mm/m': 'mm/m',
+  'in/day': 'in/d',
+  'in/d': 'in/d',
+  'in/hour': 'in/h',
+  'in/h': 'in/h',
+  'm3/s': 'm^3/s',
+  'm^3/s': 'm^3/s',
+  'cms': 'm^3/s',
+  'ft3/s': 'ft^3/s',
+  'ft^3/s': 'ft^3/s',
+  'cfs': 'ft^3/s',
+  'l/s': 'l/s',
+  'gal/s': 'gal/s',
+})
+
+/**
+ * 把单位写成可比对的规范形式（小写、去空格、别名归一）。
+ *
+ * @param {string} unit
+ * @returns {string}
+ */
+export function canonicalUnit(unit) {
+  const key = String(unit).trim().toLowerCase().replace(/\s+/g, '')
+  return UNIT_ALIASES[key] ?? key
+}
+
+/**
+ * 两个单位是否指同一个量。
+ *
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function sameUnit(a, b) {
+  return canonicalUnit(a) === canonicalUnit(b)
 }
 
 /**
@@ -290,7 +368,31 @@ export function createDatasetResolver({ config, io, invoke }) {
           + '或先跑 hydro_dataset {action:"status"} 让插件扫描出范围。',
       )
     }
-    const effective = { ...normalized, timeRange: /** @type {[string,string]} */ (effectiveTimeRange) }
+    // `unit` 是**声明**不是事实：它必须与数据集登记的单位一致，否则下游会按
+    // 错单位算数（convert 会真的乘换算因子，差 14 倍也不报错）。
+    // 规格要求「不静默换算」——让用户先自己 convert，所以这里直接拒绝。
+    const declaredUnit = readDeclaredUnit(record, normalized.variable)
+    if (normalized.unit !== null && declaredUnit !== null && !sameUnit(normalized.unit, declaredUnit)) {
+      throw new HydroToolError(
+        ERROR_CODES.UNIT_MISMATCH,
+        `input.unit 与数据集登记的变量单位不一致：数据集 "${normalized.dataset}" 的 `
+          + `${normalized.variable} 是 ${declaredUnit}，而 input.unit 写的是 ${normalized.unit}。`,
+        {
+          details: {
+            field: 'input.unit',
+            declaredUnit,
+            givenUnit: normalized.unit,
+            hint: '插件不做静默换算：要么去掉 input.unit（用登记的单位），'
+              + '要么先用 hydro_convert 把数据换到目标单位再分析。',
+          },
+        },
+      )
+    }
+    const effective = {
+      ...normalized,
+      timeRange: /** @type {[string,string]} */ (effectiveTimeRange),
+      declaredUnit,
+    }
     const key = materializeKey(effective, String(record.updatedAt ?? ''))
     const cacheDir = join(config.cacheRoot, 'series')
     const target = join(cacheDir, `${key}.csv`)
@@ -318,6 +420,45 @@ export function createDatasetResolver({ config, io, invoke }) {
 }
 
 /**
+ * 物化时产生的告警（例如"请求区间超出数据集范围，已裁剪"）挂在返回值外面。
+ *
+ * 为什么用 WeakMap 而不是给返回对象加字段：返回对象会被 `assertDataSpec` 之类
+ * 做"未知字段即报错"的校验，多一个字段就变成 `INVALID_INPUT`；而告警本身又必须
+ * 出现在用户的 `warnings` 里，不能悄悄丢掉。
+ *
+ * @type {WeakMap<object, string[]>}
+ */
+const DATASET_NOTES = new WeakMap()
+
+/**
+ * 取某个已解析 DataSpec 上挂的告警（没有则空数组）。
+ *
+ * @param {unknown} spec
+ * @returns {string[]}
+ */
+export function datasetNotes(spec) {
+  if (spec === null || typeof spec !== 'object') return []
+  return [...(DATASET_NOTES.get(/** @type {object} */ (spec)) ?? [])]
+}
+
+/**
+ * 从登记表里读出某个变量的声明单位。
+ *
+ * 登记表的 `variables` 是 `{变量名: 单位}`；自制数据来自 `units_info.json`，
+ * 公开数据集来自登记时扫描的属性/单位信息。读不到就是 `null`（不猜）。
+ *
+ * @param {Record<string, any>} record
+ * @param {string} variable
+ * @returns {string|null}
+ */
+function readDeclaredUnit(record, variable) {
+  const variables = record?.variables
+  if (variables === null || typeof variables !== 'object') return null
+  const value = /** @type {Record<string, unknown>} */ (variables)[variable]
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+/**
  * @param {{dataset: string, basinId: string, variable: string, timeRange: [string,string]|null, unit: string|null}} spec
  * @param {string} path
  * @param {Record<string, any>|null} info
@@ -334,11 +475,16 @@ function buildResolved(spec, path, info, cached) {
     basinId: spec.basinId,
     variable: spec.variable,
   }
-  // 单位以**上游实测**为准（数据集登记表里的单位只是声明）；
-  // 调用方显式给 unit 时保留它，让下游的单位一致性检查有依据。
-  const unit = spec.unit ?? (typeof info?.unit === 'string' && info.unit !== '' ? info.unit : null)
+  // 单位优先级：登记表声明（人工可读、和 units_info 一致）→ 上游实测 → 调用方声明。
+  // 调用方的 unit 只有在"没有别的依据"时才被采用；它与登记不一致早已在上游
+  // 被 UNIT_MISMATCH 挡掉，走到这里的 spec.unit 一定是等价写法。
+  const declared = typeof spec.declaredUnit === 'string' && spec.declaredUnit !== '' ? spec.declaredUnit : null
+  const measured = typeof info?.unit === 'string' && info.unit !== '' ? info.unit : null
+  const unit = declared ?? measured ?? spec.unit
   if (unit !== null) resolved.unit = unit
   if (cached && info !== null) resolved.cached = true
+  const notes = Array.isArray(info?.notes) ? info.notes.map(String) : []
+  if (notes.length > 0) DATASET_NOTES.set(resolved, notes)
   return resolved
 }
 

@@ -40,7 +40,10 @@ function selfmadeIo(extra = {}) {
     dirs: [DATASETS_DIR, REGISTRY_DIR, root, join(root, 'attributes'), join(root, 'timeseries'), join(root, 'timeseries', '1D')],
     files: {
       [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,120.5\nb2,85\n',
+      // attributes 里每个 basin 都要有同名 CSV：上游按属性表批量加载，
+      // 缺一个就整批 FileNotFoundError（specs/11 R20）。
       [join(root, 'timeseries', '1D', 'b1.csv')]: 'time,flow\n2020-01-01,1.5\n2020-01-02,2.5\n',
+      [join(root, 'timeseries', '1D', 'b2.csv')]: 'time,flow\n2020-01-01,1.2\n2020-01-02,2.2\n',
       // units info 是就绪的必要条件（上游 UNIT_FILES 为空会 StopIteration）
       [join(root, 'timeseries', '1D_units_info.json')]: '{ "flow": "mm/d" }',
       .../** @type {Record<string, string>} */ (extra.files ?? {}),
@@ -428,6 +431,33 @@ describe('hydro_dataset.create_template（TC-11-13…15）', () => {
     )
   })
 
+  it('R21：variables 参数真正生效（数组与对象两种写法）', async () => {
+    const root = join(DATASETS_DIR, 'vars-arr')
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    await run(io, { action: 'create_template', path: root, timeUnit: '1D', variables: ['flow', 'rain'] })
+    assert.deepEqual(JSON.parse(io.files.get(join(root, 'timeseries', '1D_units_info.json'))), { flow: 'mm/d', rain: 'mm/d' })
+
+    const root2 = join(DATASETS_DIR, 'vars-obj')
+    await run(io, { action: 'create_template', path: root2, timeUnit: '1h', variables: { flow: 'mm/h', sed: 'kg/m3' } })
+    assert.deepEqual(JSON.parse(io.files.get(join(root2, 'timeseries', '1h_units_info.json'))), { flow: 'mm/h', sed: 'kg/m3' })
+
+    const root3 = join(DATASETS_DIR, 'vars-default')
+    await run(io, { action: 'create_template', path: root3, timeUnit: '1D' })
+    assert.deepEqual(JSON.parse(io.files.get(join(root3, 'timeseries', '1D_units_info.json'))), { flow: 'mm/d' })
+  })
+
+  it('variables 写法不合法 → INVALID_INPUT（不静默忽略）', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+    await assert.rejects(
+      () => run(io, { action: 'create_template', path: join(DATASETS_DIR, 'bad-vars'), timeUnit: '1D', variables: 'flow' }),
+      (error) => error.code === 'INVALID_INPUT',
+    )
+    await assert.rejects(
+      () => run(io, { action: 'create_template', path: join(DATASETS_DIR, 'bad-vars2'), timeUnit: '1D', variables: { flow: 1 } }),
+      (error) => error.code === 'INVALID_INPUT',
+    )
+  })
+
   it('目标已存在 → INVALID_INPUT 且不写任何文件', async () => {
     const io = selfmadeIo()
     await assert.rejects(
@@ -521,12 +551,95 @@ describe('hydro_dataset.list / status / remove（TC-11-16…22）', () => {
       files: {
         [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,1\n',
         [join(root, 'timeseries', '1D', 'b1.csv')]: 'date,flow\n2020-01-01,1\n',
+        [join(root, 'timeseries', '1D_units_info.json')]: '{ "flow": "mm/d" }',
       },
     })
     await run(io, { action: 'register_local', id: 'bad-time', reader: 'selfmade', path: root, timeUnit: '1D' })
     const result = await run(io, { action: 'status', id: 'bad-time' })
     assert.equal(result.dataset.timeRange, null)
     assert.ok(result.hints.some((hint) => hint.includes('"time"')), `hints：${result.hints.join(' | ')}`)
+  })
+
+  it('R20：attributes 列了 basin 但缺它的 CSV → ready:false（上游会整批 FileNotFoundError）', async () => {
+    const root = join(DATASETS_DIR, 'incomplete')
+    const io = createFakeIo({
+      dirs: [DATASETS_DIR, REGISTRY_DIR, root, join(root, 'attributes'), join(root, 'timeseries'), join(root, 'timeseries', '1D')],
+      files: {
+        [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,1\nb2,2\n',
+        [join(root, 'timeseries', '1D', 'b1.csv')]: 'time,flow\n2020-01-01,1\n',
+        [join(root, 'timeseries', '1D_units_info.json')]: '{ "flow": "mm/d" }',
+      },
+    })
+    const result = await run(io, { action: 'register_local', id: 'incomplete', reader: 'selfmade', path: root, timeUnit: '1D' })
+    assert.equal(result.registered.ready, false)
+    assert.ok(result.registered.missing.includes('timeseries/1D/b2.csv（缺失）'), JSON.stringify(result.registered.missing))
+
+    const status = await run(io, { action: 'status', id: 'incomplete' })
+    assert.equal(status.dataset.ready, false, 'status 与 register 必须给出同一结论')
+    assert.ok(status.dataset.missing.includes('timeseries/1D/b2.csv（缺失）'))
+  })
+
+  it('R16：units info 是坏 JSON → ready:false 且点名文件（不是"存在即通过"）', async () => {
+    const root = join(DATASETS_DIR, 'badunits')
+    const io = createFakeIo({
+      dirs: [DATASETS_DIR, REGISTRY_DIR, root, join(root, 'attributes'), join(root, 'timeseries'), join(root, 'timeseries', '1D')],
+      files: {
+        [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,1\n',
+        [join(root, 'timeseries', '1D', 'b1.csv')]: 'time,flow\n2020-01-01,1\n',
+        [join(root, 'timeseries', '1D_units_info.json')]: '{not json',
+      },
+    })
+    const result = await run(io, { action: 'register_local', id: 'badunits', reader: 'selfmade', path: root, timeUnit: '1D' })
+    assert.equal(result.registered.ready, false)
+    assert.ok(
+      result.registered.missing.some((item) => item.includes('JSON 解析失败')),
+      JSON.stringify(result.registered.missing),
+    )
+  })
+
+  it('非自制成因的 reader 不要求 attributes.csv（station/grdc 等结构由上游决定）', async () => {
+    const root = join(DATASETS_DIR, 'station-data')
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR, root] })
+    const result = await run(io, { action: 'register_local', id: 'my-station', reader: 'station', path: root })
+    assert.equal(result.registered.ready, true, `实际 missing：${JSON.stringify(result.registered.missing)}`)
+    assert.ok(result.hints.some((hint) => hint.includes('由上游包决定')))
+  })
+
+  it('list 的 ready 现算：数据目录被删 → ready:false（不再硬编码 true）', async () => {
+    const root = join(DATASETS_DIR, 'gone')
+    const io = createFakeIo({
+      dirs: [DATASETS_DIR, REGISTRY_DIR, root, join(root, 'attributes'), join(root, 'timeseries'), join(root, 'timeseries', '1D')],
+      files: {
+        [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,1\n',
+        [join(root, 'timeseries', '1D', 'b1.csv')]: 'time,flow\n2020-01-01,1\n',
+        [join(root, 'timeseries', '1D_units_info.json')]: '{ "flow": "mm/d" }',
+      },
+    })
+    await run(io, { action: 'register_local', id: 'gone', reader: 'selfmade', path: root, timeUnit: '1D' })
+    // 模拟"用户把数据目录删了"：内存 fs 里清掉这些路径
+    for (const key of [...io.files.keys()]) {
+      if (key.startsWith(root)) io.files.delete(key)
+    }
+    for (const dir of [...io.dirs]) {
+      if (dir.startsWith(root)) io.dirs.delete(dir)
+    }
+    const listed = await run(io, { action: 'list' })
+    const item = listed.items.find((entry) => entry.id === 'gone')
+    assert.ok(item, '登记表还在，所以仍应列出')
+    assert.equal(item.ready, false, '目录没了就不能报就绪')
+  })
+
+  it('register 返回体带上刚扫到的 variables（TC-11-31）', async () => {
+    const io = selfmadeIo()
+    const result = await run(io, {
+      action: 'register_local',
+      id: 'my-basins',
+      reader: 'selfmade',
+      path: join(DATASETS_DIR, 'my-basins'),
+      timeUnit: '1D',
+    })
+    assert.deepEqual(result.registered.variables, { flow: 'mm/d' })
+    assert.deepEqual(result.registered.missing, [])
   })
 
   it('remove 只删登记，数据目录原样保留', async () => {

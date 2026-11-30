@@ -73,6 +73,28 @@ const ID_FIELD_BY_ACTION = Object.freeze({
 })
 
 /**
+ * 每个 action 只对特定 reader 成立（specs/12 §2.5）。
+ *
+ * 上游的读方法长在不同类上：`read_station_ts_xrdataset` 只有
+ * `StationHydroDataset` 有、`read_streamflow_xrdataset` 只有 `Grdc` 有、
+ * `read_forecast_xrdataset` 只有 `SelfMadeForecastDataset` 有。不先拦，
+ * 用户会拿到 `AttributeError: 'SelfMadeHydroDataset' object has no attribute …`
+ * 这种既看不懂也修不了的 INTERNAL（审阅抓到的 P1）。
+ *
+ * 值为 null 表示不限（`read_ts` 走各 reader 自己的读法）。
+ *
+ * @type {Readonly<Record<string, readonly string[]|null>>}
+ */
+const ACTION_REQUIRED_READER = Object.freeze({
+  read_ts: null,
+  read_multi: null,
+  read_forecast: Object.freeze(['forecast']),
+  read_station_ts: Object.freeze(['station']),
+  read_grdc: Object.freeze(['grdc']),
+  read_rsvr_inflow: Object.freeze(['rsvrinflow']),
+})
+
+/**
  * @typedef {object} SeriesDeps
  * @property {import('../../../config.normalize.js').ResolvedConfig} config
  * @property {any} io
@@ -92,6 +114,8 @@ export async function handleSeriesAction(args, deps) {
   const params = isPlainObject(args) ? args : {}
   const action = assertAction(params.action)
   const records = await resolveRecords(action, params, deps)
+
+  assertReaderApplicable(action, records)
 
   const idField = ID_FIELD_BY_ACTION[action]
   const ids = action === 'read_rsvr_inflow' ? [] : assertIdList(params, idField, action)
@@ -160,7 +184,9 @@ export async function handleSeriesAction(args, deps) {
         variables,
         timeRange,
         timeUnit,
-        meta: found.meta,
+        // `meta.dir` 是产物真实目录：不带它，复用命中时 artifacts[].path 会是空串
+        // （真机边界测试抓到的 P1——用户拿空字符串去喂 diagnose 只会更困惑）。
+        meta: { ...found.meta, dir: typeof found.dir === 'string' ? found.dir : found.meta.dir },
         files: filesFromMeta(found.meta),
         reused: true,
       })
@@ -339,6 +365,8 @@ function normalizeSummary(raw) {
       : [],
   }
   if (typeof summary.leadSteps === 'number') out.leadSteps = summary.leadSteps
+  // rsvr 专属：上游把早于 1980 的记录整体后移，必须如实告知（specs/12 §2.2）
+  if (typeof summary.truncatedBefore1980 === 'boolean') out.truncatedBefore1980 = summary.truncatedBefore1980
   return out
 }
 
@@ -423,6 +451,34 @@ async function resolveRecords(action, params, deps) {
 
   const datasetId = requireDatasetId(params.dataset)
   return [await requireRecord(deps, datasetId)]
+}
+
+/**
+ * 检查 action 与数据集 reader 是否匹配（specs/12 §2.5 适用矩阵）。
+ *
+ * @param {string} action
+ * @param {any[]} records
+ * @returns {void}
+ */
+function assertReaderApplicable(action, records) {
+  const allowed = ACTION_REQUIRED_READER[action]
+  if (allowed === null || allowed === undefined) return
+  for (const record of records) {
+    const reader = String(record.reader ?? '')
+    if (allowed.includes(reader)) continue
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `数据集 ${String(record.id)} 的 reader 是 ${reader}，不支持 ${action}。`,
+      {
+        details: {
+          hint: `${action} 只能用于 reader=${allowed.join(' / ')} 的数据集；`
+            + '先用 hydro_dataset {action:"list"} 看清 reader，或改用 read_ts。',
+          dataset: String(record.id),
+          reader,
+        },
+      },
+    )
+  }
 }
 
 /**
