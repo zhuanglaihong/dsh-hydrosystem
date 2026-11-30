@@ -166,19 +166,38 @@ export const REQUIRED_IMPORTS = Object.freeze([
 ])
 
 /**
- * 快速路径可用性验证的模块与超时（specs/04 §3.2 步骤 1）。
+ * 快速路径可用性验证的模块（specs/04 §3.2 步骤 1）。
  *
- * 只 import 一个包，约 1–2 秒；`hydroutils` 自带二进制扩展，
- * 能同时覆盖「包缺失」与「dlopen 签名不匹配」两类失败。
+ * 必须覆盖**全部能力域的入口模块**，否则会重演 P4 的假绿：老用户的 venv 里
+ * 只有 `hydroutils`，快速路径判「就绪」，直到真的调用数据工具才失败。
+ *
+ * `IMPORT_CHECK_MODULE` 是第一项（`hydroutils` 自带二进制扩展，能同时覆盖
+ * 「包缺失」与「dlopen 签名不匹配」两类失败），其余有序，保证错误信息稳定。
+ *
+ * @type {readonly string[]}
  */
-const IMPORT_CHECK_MODULE = 'hydroutils'
-// 快速路径（激活时）只查这一项：`import hydrodataset` 会连带 polars/geopandas，
-// 冷启动要多花几秒，而"hydroutils 能 import"已经足以区分「环境被删/固件冲突」。
-// 全量四项检查只在真正安装之后跑一次（见 verifyImports 的调用点）。
-// 首次 `import hydroutils` 会连带 import matplotlib，可能触发**字体缓存构建**
-// （实测冷启动可达十几秒）。10s 会把正常环境误判为失败并触发无谓重建，
-// 因此放宽到 60s：校验只在激活后与 ensure 时各跑一次，放宽不会拖慢工具调用。
+export const IMPORT_CHECK_MODULES = Object.freeze([...REQUIRED_IMPORTS])
+
+/**
+ * 快速路径实际执行的 `-c` 脚本。**导出的常量**：测试要断言"真的检查了这几项"，
+ * 不能在测试里重抄一遍字符串（那样两边一起改错也测不出来）。
+ *
+ * 每项导入前先往 stderr 写 `checking <module>`：任何失败（缺包、dlopen 签名冲突、
+ * 二进制不匹配）都能定位到**具体是哪一项**，而不是只给一句"退出码 1"。
+ * 顺序导入保证失败点之前的模块都是可用的，所以最后一条 marker 就是罪魁。
+ */
+export const IMPORT_CHECK_SCRIPT = [
+  'import sys',
+  `for name in ${JSON.stringify([...IMPORT_CHECK_MODULES])}:`,
+  "    sys.stderr.write('checking ' + name + '\\n')",
+  '    __import__(name)',
+].join('\n')
+
+/** 快速路径验证超时（首次 import 会连带 matplotlib / polars，冷启动可达数十秒）。 */
 const IMPORT_CHECK_TIMEOUT_MS = 60_000
+
+/** A 域入口模块单名（版本比对与硬否决文案专用；快速路径统一用 {@link IMPORT_CHECK_SCRIPT}）。 */
+const IMPORT_CHECK_MODULE = 'hydroutils'
 
 /**
  * 可选能力（specs/04 §3.4）。
@@ -810,9 +829,10 @@ function expectedFingerprintFor({ state, config }) {
 }
 
 /**
- * 快速路径的轻量可用性验证（specs/04 §3.2 步骤 1 / TC-04-21·22）。
+ * 快速路径的轻量可用性验证（specs/04 §3.2 步骤 1 / TC-04-21·22·33·34）。
  *
- * 只起**一次**短命子进程：`<venv python> -c "import hydroutils"`，10 秒超时。
+ * 只起**一次**短命子进程：`<venv python> -c <IMPORT_CHECK_SCRIPT>`，
+ * 脚本依次 import 四个能力域入口（见 {@link IMPORT_CHECK_MODULES}）。
  * 这是「runtime.json + venv 文件存在」之外唯一能证明环境真的可用的证据：
  * darwin 上 hardened runtime 解释器会把 pip wheel 拒绝在 `dlopen`，
  * 而 pip 与 venv 都会报告成功。
@@ -822,32 +842,62 @@ function expectedFingerprintFor({ state, config }) {
  * 只有取消（signal abort）会抛出，交由调用方归一为 INTERNAL。
  *
  * @param {{io: EnsureIo, python: string, signal?: AbortSignal}} input
- * @returns {Promise<{ok: true} | {ok: false, reason: string}>} 验证结果。
+ * @returns {Promise<{ok: true, missing: string[]} | {ok: false, reason: string, missing: string[]}>} 验证结果。
  * @throws {HydroToolError} 取消时为 INTERNAL（retryable）。
  */
-async function verifyHydroutilsImport({ io, python, signal }) {
+async function verifyRequiredImports({ io, python, signal }) {
   throwIfAborted(signal)
 
   /** @type {{code: number, stdout: string, stderr: string}} */
   let result
   try {
-    result = await io.run([python, '-c', `import ${IMPORT_CHECK_MODULE}`], {
+    result = await io.run([python, '-c', IMPORT_CHECK_SCRIPT], {
       timeoutMs: IMPORT_CHECK_TIMEOUT_MS,
       signal,
     })
   } catch (error) {
     if (signal?.aborted === true) throw cancellationError()
     const message = error instanceof Error ? error.message : String(error)
-    return { ok: false, reason: `无法启动验证子进程：${message}` }
+    return { ok: false, reason: `无法启动验证子进程：${message}`, missing: /** @type {string[]} */ ([]) }
   }
 
   // 生产 run 在取消/超时后可能以 code:null 正常返回，先看取消再看退出码。
   throwIfAborted(signal)
-  if (result !== null && typeof result === 'object' && result.code === 0) return { ok: true }
+  if (result !== null && typeof result === 'object' && result.code === 0) {
+    return { ok: true, missing: /** @type {string[]} */ ([]) }
+  }
 
   const code = result !== null && typeof result === 'object' ? result.code : 'unknown'
   const stderrTail = tail(result?.stderr, 300)
-  return { ok: false, reason: stderrTail === '' ? `退出码 ${code}` : `退出码 ${code}：${stderrTail}` }
+  const missing = missingModulesFrom(stderrTail)
+  return {
+    ok: false,
+    reason: stderrTail === '' ? `退出码 ${code}` : `退出码 ${code}：${stderrTail}`,
+    missing,
+  }
+}
+
+/**
+ * 从 Python 的 stderr 里挖出**失败的那一项**。
+ *
+ * 三级线索，命中即返回：
+ *   1. 脚本自己写的进度 marker（`checking <module>`）——最准，能覆盖 dlopen 之类
+ *      与"缺包"无关的失败；
+ *   2. `ModuleNotFoundError: No module named 'x'`——手工跑脚本排障时常见；
+ *   3. 都挖不到就报第一项（`hydroutils`）：顺序导入保证它是"最早可能出错"的一项，
+ *      报它比报空更有用。
+ *
+ * @param {string} stderr
+ * @returns {string[]} 至多一项。
+ */
+function missingModulesFrom(stderr) {
+  const markers = [...String(stderr).matchAll(/^checking (\S+)$/gm)]
+  if (markers.length > 0) return [markers[markers.length - 1][1]]
+
+  const named = /No module named '([^']+)'/.exec(String(stderr))
+  if (named !== null) return [named[1]]
+
+  return IMPORT_CHECK_MODULES.length > 0 ? [IMPORT_CHECK_MODULES[0]] : []
 }
 
 /**
@@ -1009,7 +1059,7 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
       // specs/04 §3.2 步骤 1（P2 验收修订）：isStateUsable 只是"状态文件自洽"，
       // 不证明解释器真的能加载 hydroutils。必须实测一次，否则 darwin hardened
       // runtime 下会出现「ready:true 但所有工具都失败」的假绿。
-      const verification = await verifyHydroutilsImport({ io, python: venvPython, signal })
+      const verification = await verifyRequiredImports({ io, python: venvPython, signal })
       if (verification.ok === true) {
         return ensureResult({
           ready: true,
@@ -1023,7 +1073,12 @@ export async function ensureEnvironment({ config, io, signal, force = false }) {
         })
       }
       // 实测失败 = 不可用：按可修复处理，继续走重建（不在这里抛错）。
-      warnings.push(`现有环境实测 \`import ${IMPORT_CHECK_MODULE}\` 失败（${verification.reason}），视为不可用，将重建。`)
+      const missingNote = verification.missing.length === 0
+        ? ''
+        : `，缺少 ${verification.missing.join(', ')}`
+      warnings.push(
+        `现有环境实测必需依赖导入失败（${verification.reason}${missingNote}），视为不可用，将重建。`,
+      )
     }
   }
 
@@ -1542,7 +1597,7 @@ async function runAutoProvision({ config, io, signal }) {
     /** @type {{ok: boolean, reason?: string}} */
     let verification
     try {
-      verification = await verifyHydroutilsImport({ io, python: readyPython, signal })
+      verification = await verifyRequiredImports({ io, python: readyPython, signal })
     } catch (error) {
       if (signal.aborted) return { skipped: true, ready: false, aborted: true, code: ERROR_CODES.INTERNAL }
       throw error
@@ -1602,7 +1657,7 @@ async function runAutoProvision({ config, io, signal }) {
  * 行为要点：
  *   - A1：只启动、不 await —— 调用方（`apply`）拿到句柄立即返回；
  *   - A2：同步轻量检查（只读 runtime.json，零子进程）；
- *   - A2b：随后在后台跑一次真实 `-c "import hydroutils"`（10s 超时）。通过 →
+ *   - A2b：随后在后台跑一次真实 import 校验（四个必需模块，60s 超时）。通过 →
  *     `skipped:true, reason:'ready', verified:true` 且零写入；失败 → 标记
  *     `runtime.json` 失效并继续重建。该校验同样受 `stop()` 约束；
  *   - A4：安装锁与手动 ensure 共用；锁被占时 ensure 返回 `busy`，任务直接退出；

@@ -14,6 +14,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import {
+  IMPORT_CHECK_MODULES,
+  IMPORT_CHECK_SCRIPT,
   PLOT_KINDS,
   PROBE_MODULES,
   PROGRESS_FILE,
@@ -91,7 +93,7 @@ function makeConfig(overrides = {}) {
  * @param {(ctx: {argv: string[], opts: any}) => Promise<any>} [options.onRun] - 覆盖默认 run 行为。
  * @param {(venvDir: string) => void} [options.onCreateVenv] - 观察 venv 创建。
  * @param {{code?: number, stdout?: string, stderr?: string}} [options.importResult]
- *   快速路径可用性验证（`<python> -c "import hydroutils"`）的返回；默认成功。
+ *   快速路径可用性验证（`<python> -c <IMPORT_CHECK_SCRIPT>`）的返回；默认成功。
  */
 function createFakeIo(options = {}) {
   /** @type {Map<string, string>} */
@@ -274,7 +276,7 @@ function createFakeIo(options = {}) {
       if (argv[1] === '-V') return { code: 0, stdout: 'Python 3.12.14\n', stderr: '' }
 
       // 快速路径的可用性验证：与 -V / pip / probe.py 分开识别，不靠调用序号。
-      if (argv.includes('-c') && argv.includes('import hydroutils')) {
+      if (argv.includes('-c') && argv.some((item) => typeof item === 'string' && item === IMPORT_CHECK_SCRIPT)) {
         return { code: 0, stdout: '', stderr: '', ...options.importResult }
       }
 
@@ -350,11 +352,13 @@ function writtenPaths(io) {
 }
 
 /**
- * 取出「可用性验证」调用（`<python> -c "import hydroutils"`）。
+ * 取出「可用性验证」调用（`<python> -c <IMPORT_CHECK_SCRIPT>`）。
  * 按 argv 特征识别，不依赖调用序号。
  */
 function importCheckRuns(io) {
-  return io.runs.filter((run) => run.argv.includes('-c') && run.argv.includes('import hydroutils'))
+  return io.runs.filter(
+    (run) => run.argv.includes('-c') && run.argv.some((item) => item === IMPORT_CHECK_SCRIPT),
+  )
 }
 
 /** 取出 pip 调用。 */
@@ -1051,7 +1055,7 @@ describe('TC-04-15 探测崩溃不等于安装失败', () => {
  * TC-04-21..23 —— 快速路径实测 + hydroutils 硬否决（P2 真机验收）
  * ------------------------------------------------------------------ */
 
-describe('TC-04-21 快速路径必须实测 import hydroutils', () => {
+describe('TC-04-21 快速路径必须实测必需 import（hydroutils + 数据层三包）', () => {
   test('TC-04-21 state 有效且 import 成功 → ready:true、reused:true，仅一次 -c，不调 pip', async () => {
     const io = createFakeIo()
     await seedState(io, usableState())
@@ -1066,13 +1070,66 @@ describe('TC-04-21 快速路径必须实测 import hydroutils', () => {
 
     const checks = importCheckRuns(io)
     assert.equal(checks.length, 1, '快速路径必须实测一次 import，且每 ensure 至多一次')
-    assert.deepEqual(checks[0].argv, [VENV_PYTHON, '-c', 'import hydroutils'], '必须在 venv 解释器上实测 import')
+    assert.deepEqual(checks[0].argv, [VENV_PYTHON, '-c', IMPORT_CHECK_SCRIPT], '必须在 venv 解释器上实测 import')
     // 60s 而非 10s：首次 import 会连带 import matplotlib 并可能构建字体缓存，
     // 实测冷启动可达十几秒；10s 会把正常环境误判为失败并触发无谓的整包重建。
     assert.equal(checks[0].timeoutMs, 60_000, '轻量验证必须有 60s 超时')
     assert.deepEqual(pipRuns(io), [], '验证通过时不得调用 pip')
     assert.equal(io.runs.length, 1, '复用路径不应再起 -V 等其它子进程')
     assert.deepEqual(io.ops, [], '复用路径不得有任何写入')
+  })
+
+  test('TC-04-33 快速路径验证脚本必须覆盖 hydroutils + 数据层三包', () => {
+    // 旧实现只 `import hydroutils`：装过 P4 老环境的用户，venv 里没有
+    // hydrodataset/aqua_fetch，快速路径仍然判「就绪」，直到调用数据工具才失败。
+    assert.deepEqual(
+      [...IMPORT_CHECK_MODULES],
+      ['hydroutils', 'hydrodataset', 'hydrodatasource.reader.data_source', 'aqua_fetch'],
+    )
+    // 脚本用 marker + `__import__(name)` 循环（见 provision.js 注释）：直接断模块清单，
+    // 不断"某段字符串长什么样"，实现方式改了测试仍然守得住真正的要求。
+    const listed = /for name in (\[[^\]]*\])/.exec(IMPORT_CHECK_SCRIPT)
+    assert.ok(listed !== null, '验证脚本必须遍历模块清单')
+    assert.deepEqual(JSON.parse(/** @type {string} */ (listed[1])), [...IMPORT_CHECK_MODULES])
+    assert.ok(
+      IMPORT_CHECK_SCRIPT.includes('__import__(name)'),
+      '清单里的每一项都必须真的被 import（只列不导 = 假验证）',
+    )
+    // marker 是定位失败项的唯一线索（dlopen 类失败没有 ModuleNotFoundError）。
+    assert.ok(IMPORT_CHECK_SCRIPT.includes("sys.stderr.write('checking '"), '每一项导入前必须打印 marker')
+  })
+
+  test('TC-04-34 实测缺数据层依赖 → 不得复用，必须重建', async () => {
+    const io = createFakeIo({
+      onRun: async ({ argv }) => {
+        if (argv[1] === '-V') return { code: 0, stdout: 'Python 3.12.14\n', stderr: '' }
+        if (argv.includes('-c') && argv.some((item) => item === IMPORT_CHECK_SCRIPT)) {
+          return { code: 1, stdout: '', stderr: "ModuleNotFoundError: No module named 'hydrodataset'" }
+        }
+        if (argv[1] === '-m' && argv[2] === 'venv') {
+          io.addDir(path.join(argv[3], 'bin'))
+          io.files.set(path.join(argv[3], 'bin', 'python'), '')
+          return { code: 0, stdout: '', stderr: '' }
+        }
+        if (argv.includes('pip')) return { code: 0, stdout: 'Successfully installed\n', stderr: '' }
+        if (argv.some((item) => item.endsWith('probe.py'))) {
+          return { code: 0, stdout: `${JSON.stringify(defaultProbe())}\n`, stderr: '' }
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      },
+    })
+    await seedState(io, usableState())
+    io.files.set(VENV_PYTHON, '')
+
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+
+    assert.equal(result.changed.reused, false, '缺数据层依赖时不得判为复用')
+    assert.equal(pipRuns(io).length > 0, true, '必须重新装包')
+    assert.equal(result.ready, true, '重建成功后应就绪')
+    assert.ok(
+      result.warnings.some((item) => item.includes('hydrodataset')),
+      '警告必须点名缺哪个模块，否则用户无从下手',
+    )
   })
 
   test('TC-04-21 force:true 跳过快速路径（不做 -c 验证）', async () => {
@@ -1122,7 +1179,7 @@ describe('TC-04-22 快速路径实测失败 → 视为不可用并重建', () =>
   test('TC-04-22 验证子进程抛错（超时/启动失败）→ 同样视为不可用并重建', async () => {
     const io = createFakeIo({
       onRun: async ({ argv }) => {
-        if (argv.includes('-c') && argv.includes('import hydroutils')) {
+        if (argv.includes('-c') && argv.some((item) => item === IMPORT_CHECK_SCRIPT)) {
           throw Object.assign(new Error('spawn ETIMEDOUT'), { code: 'ETIMEDOUT' })
         }
         if (argv[1] === '-V') return { code: 0, stdout: 'Python 3.12.14\n', stderr: '' }
@@ -1812,7 +1869,7 @@ describe('TC-04-27 autoProvision 且环境已就绪：什么都不做', () => {
 
     // 后台只允许那一次校验：不装包、不写盘
     assert.equal(io.runs.length, 1, '后台只允许一次 -c 校验')
-    assert.deepEqual(io.runs[0].argv, [VENV_PYTHON, '-c', 'import hydroutils'])
+    assert.deepEqual(io.runs[0].argv, [VENV_PYTHON, '-c', IMPORT_CHECK_SCRIPT])
     assert.deepEqual(pipRuns(io), [], '已就绪时不得调用 pip')
     assert.deepEqual(io.ops, [], '已就绪时不得有任何写入（含进度文件与 runtime.json）')
     assert.equal(io.files.has(PROGRESS_PATH), false)
@@ -1979,7 +2036,7 @@ describe('TC-04-30/31 激活后的后台真实校验（A2b）', () => {
     // A2b：真实校验跑在 venv 解释器上，且带 60s 超时（字体缓存冷启动可能十几秒）
     const checks = importCheckRuns(io)
     assert.ok(checks.length >= 1, '必须做一次真实 import 校验')
-    assert.deepEqual(checks[0].argv, [VENV_PYTHON, '-c', 'import hydroutils'])
+    assert.deepEqual(checks[0].argv, [VENV_PYTHON, '-c', IMPORT_CHECK_SCRIPT])
     assert.equal(checks[0].timeoutMs, 60_000)
 
     // 状态被标记失效：从写入历史取证（随后的重建会用新状态覆盖同名文件）。
@@ -2036,7 +2093,7 @@ describe('TC-04-30/31 激活后的后台真实校验（A2b）', () => {
     })
     io = createFakeIo({
       onRun: async ({ argv, opts }) => {
-        if (argv.includes('-c') && argv.includes('import hydroutils')) {
+        if (argv.includes('-c') && argv.some((item) => item === IMPORT_CHECK_SCRIPT)) {
           return new Promise((_resolve, reject) => {
             opts?.signal?.addEventListener('abort', () => {
               reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))

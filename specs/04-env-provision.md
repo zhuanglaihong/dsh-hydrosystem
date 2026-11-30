@@ -140,8 +140,17 @@ win32: <runtimeDir>/dependencies/python/python.exe
 ```
 1. readRuntimeState(stateRoot)
    └─ isStateUsable(state) 且 **实测 import 通过** → ready（不创建、不安装、不加锁）
-      实测方式：<venv python> -c "import hydroutils"（单次，约 1–2s，超时 10s）
-      失败 → 视为不可用，继续走重建流程（不直接报错，因为可能是可修复的）
+      实测方式：<venv python> -c <IMPORT_CHECK_SCRIPT>（单次子进程，超时 60s）
+      脚本内容 = 依次 import **全部能力域入口**（IMPORT_CHECK_MODULES）：
+         hydroutils / hydrodataset / hydrodatasource.reader.data_source / aqua_fetch
+      每一项导入前向 stderr 打 marker `checking <module>`，失败时据此定位罪魁
+      失败 → 视为不可用，warning 点名缺失项（”缺少 hydrodataset”），继续走重建流程
+      （不直接报错，因为可能是可修复的）
+
+> **P8 修订（rev3）**：旧实现只 `import hydroutils`。装了较早版本插件的用户
+> venv 里没有数据层三包，快速路径仍判「就绪」，直到真的调用数据工具才失败——
+> 这正是 P4 修过一次的假绿在数据层重演。现在快速路径必须覆盖全部能力域入口，
+> 否则「环境就绪」这个结论是假的。
 2. 取 ensure.lock
    └─ 锁存在且 fresh（mtime 距今 < installTimeoutMs）→ 返回 { ready:false, busy:true, hints }，不做任何写入
    └─ 锁存在但 stale → 删除后重试一次
@@ -237,7 +246,7 @@ win32: <runtimeDir>/dependencies/python/python.exe
 |---|---|
 | A1 | `apply()` 中启动**后台**任务，绝不 `await`（否则 DSH 启动被阻塞 90 秒） |
 | A2 | **同步轻量检查**：只读 `runtime.json` + 检查 venv python 存在，**零子进程**（启动不被拖慢） |
-| A2b | **异步真实校验**：激活后不阻塞地跑一次 `[venvPython,'-c','import hydroutils']`（10s 超时）。通过 → 不做任何事；失败 → 判定"假绿"，把 `runtime.json` 标记失效并启动后台重建。该校验同样受 `stop()` 约束 |
+| A2b | **异步真实校验**：激活后不阻塞地跑一次 `[venvPython,'-c',IMPORT_CHECK_SCRIPT]`（60s 超时，覆盖四个能力域入口）。通过 → 不做任何事；失败 → 判定"假绿"，把 `runtime.json` 标记失效并启动后台重建。该校验同样受 `stop()` 约束 |
 | A3 | 进度写入 `<stateRoot>/provision-progress.json`（阶段、百分比、开始时间、消息），供 `status` 读取 |
 | A4 | 与手动 `ensure` 共用同一把锁；锁被占时后台任务直接退出（说明已有实例在装） |
 | A5 | 失败不抛到激活流程，只写 `last-failure.json` + 日志；`status` 据此给出可执行提示 |
@@ -288,8 +297,8 @@ win32: <runtimeDir>/dependencies/python/python.exe
 | TC-04-18 | platform=linux，存在 bundled（3.12）与 standalone（3.11） | `locateBasePython` | 选 **bundled**（linux 无 library validation 问题，优先用应用自带） |
 | TC-04-19 | platform=darwin，`allowBundledPythonOnDarwin:true` | `locateBasePython` | 允许选 bundled |
 | TC-04-20 | platform=darwin，仅有 bundled，未开开关 | `locateBasePython` | 抛 `ENV_NOT_READY`，hints 含 "hardened runtime" 与安装独立解释器的建议 |
-| TC-04-21 | state 有效且 `import hydroutils` 成功 | `ensureEnvironment` | `ready:true`、`reused:true`；仅一次 `-c` 调用，**不得** pip |
-| TC-04-22 | state 有效但 `import hydroutils` 失败（模拟签名不匹配） | `ensureEnvironment` | 视为不可用 → 走重建（pip 被调用） |
+| TC-04-21 | state 有效且必需 import 全部成功 | `ensureEnvironment` | `ready:true`、`reused:true`；仅一次 `-c` 调用，**不得** pip |
+| TC-04-22 | state 有效但必需 import 失败（模拟签名不匹配） | `ensureEnvironment` | 视为不可用 → 走重建（pip 被调用） |
 | TC-04-23 | 重建后探测结果 `missing` 含 `hydroutils` | `ensureEnvironment` | **抛 `ENV_NOT_READY`**（不得 ready）；hints 含签名/解释器或 logs 指引 |
 | TC-04-24 | slimEnvironment=true | `ensureEnvironment` | pip 调用为两条：`--no-deps hydroutils` + 显式依赖清单；**不得**出现 `mkdocs`/`numba`/`rich`/`tqdm` |
 | TC-04-25 | slimEnvironment=true | 清理阶段 | `tests/`、`test/`、`__pycache__`、`pip` 被删除；清理**在探测之前** |
@@ -298,6 +307,8 @@ win32: <runtimeDir>/dependencies/python/python.exe
 | TC-04-28 | autoProvision=true 且未就绪 | 激活 | **不阻塞**；进度文件出现；`apply` 立即返回 |
 | TC-04-29 | 准备期间调用工具 | `status` | 返回 `provisioning:true` 与剩余时间；工具报 `ENV_NOT_READY` 且 hint 含"正在准备" |
 | TC-04-30 | 轻量就绪 + 后台 import 失败 | 激活 | 状态被标记失效，并触发一次真实重建（pip 被调用） |
+| TC-04-33 | 快速路径验证脚本 | 读 `IMPORT_CHECK_MODULES`/`IMPORT_CHECK_SCRIPT` | 四模块齐且有序；脚本遍历该清单且每项真的被 `__import__`；每项前打 marker |
+| TC-04-34 | venv 只有 hydroutils、缺数据层三包 | `ensureEnvironment` | **不得复用**：`reused:false`、pip 被调用、warning 点名 `hydrodataset` |
 | TC-04-31 | 轻量就绪 + 后台 import 成功 | 激活 | 零写入、零 pip、零重建 |
 | TC-04-32 | 仅切换 `slimEnvironment` | 指纹计算 | fingerprint 变化 → 不复用旧环境 |
 
