@@ -198,9 +198,15 @@ function shapeResult(action, datasetId, record, result, limit) {
     /** @type {string[]} */
     const hints = []
     if (!converted) {
+      // 两种"没换算"要区分：camels 等 hydrodataset 家族的 `p_mean` **原生就是 mm/d**
+      // （请求 mm/d 时上游直接 return，注释 "No conversion needed"）；caravan 族则是
+      // 完全忽略 unit 参数。早先一律写成"caravan 族忽略 unit"，对 CAMELS 是错误归因。
+      const requested = String(data.unit ?? 'mm/d')
       hints.push(
-        '该数据集的上游实现没有做单位换算（caravan 族忽略 unit 参数）：返回值量纲来自数据文件本身，'
-          + `已在 converted:false 标明，不要按 ${String(data.unit ?? 'mm/d')} 解读。`,
+        `该数据集的上游实现这次没有做单位换算：${requested === 'mm/d'
+          ? '请求的就是 mm/d，而上游这份属性本身就是 mm/d（原生单位，无需换算）'
+          : `请求的是 ${requested}，但上游没有按它变换（caravan 族直接忽略 unit 参数）`}。`
+          + '返回值量纲来自数据文件本身，已在 converted:false 标明，别按其他单位解读。',
       )
     }
     return {

@@ -291,7 +291,7 @@ hydro_dataset register_local → hydro_catalog object_ids → hydro_series read_
 | **hydro_catalog** | object_ids | dataset | limit | 全部 |
 | | attributes | dataset, variables | gageIds | 有属性表 |
 | | area | dataset | gageIds | 属性表含 area |
-| | mean_prcp | dataset | gageIds, unit | 属性表含 `pre_mm_syr`（自制/长序列类）或 `p_mean`（公开数据集类） |
+| | mean_prcp | dataset | gageIds, unit | 属性表含 `pre_mm_syr`（自制/长序列类，年累计）或 `p_mean`（公开数据集类，原生 mm/d）；列名发现顺序 `get_attributes_cols()` → `read_attributes()` → `_load_attr_dataset().data_vars` |
 | | station_info | dataset | — | station |
 | | tg_info | dataset | — | tghydro |
 | | crd_info | dataset | — | crd |
@@ -310,4 +310,12 @@ hydro_dataset register_local → hydro_catalog object_ids → hydro_series read_
 > 只对 station、`read_grdc` 只对 grdc、`read_rsvr_inflow` 只对 rsvrinflow。用错时返回
 > `INVALID_INPUT` 并在 hint 里点名该 action 适用的 reader。
 >
-> **`mean_prcp` 不是一回事的两种实现**：自制/长序列类（`hydrodatasource`）读属性列 `pre_mm_syr` 并按 `/365`、`/8760` 等做单位换算、结果写回 `attrs['units']`；公开数据集类（`hydrodataset`）读 `p_mean`，其中 `mm/h` 是 `/24`、且**从不写 attrs**，`caravan` 更是完全忽略 `unit` 参数。所以返回体里的 `converted` 字段必须如实报告：判据是「attrs 里写了单位」→ 一定换算过；请求 `mm/d` → 无需换算（false）；caravan 家族 → 恒 false；其余 → true。
+> **`mean_prcp` 不是一回事的三种实现**（真机核对过源码）：
+>
+> - 自制/长序列类（`hydrodatasource`）：读 `pre_mm_syr`（年累计），**每个单位都做除法**（`mm/d` ÷365、`mm/h` ÷8760…）并写回 `attrs['units']` → `converted` 恒 `true`。
+> - 公开数据集类（`hydrodataset`，CAMELS/LamaH/HYSETS…）：读 `p_mean`（**原生就是 mm/d**）。上游 `read_mean_prcp` 在 `mm/d`/`mm/day` 分支直接 `return data_ds`（注释 "No conversion needed"），只有 `mm/h`（`/24`）、`mm/3h`（`/8`）、`mm/8d`（`*8`）才变换；`mm/M` 直接 `ValueError` → 插件转成 `UNIT_MISMATCH` 并给出 `supportedUnits`。
+> - `caravan` 族：完全忽略 `unit` 参数，零换算 → `converted` 恒 `false`。
+>
+> 所以 `converted` 按**家族 + 请求单位**判定（不是"attrs 里有 units 就算换算过"）：caravan → `false`；hydrodataset 家族 → `unit not in ('mm/d','mm/day')`；SelfMade 家族 → `true`。`converted:false` 的提示会区分"请求的就是原生单位"与"上游忽略了你的单位"两种情形。
+>
+> 列名发现顺序（`_attribute_columns`）：`get_attributes_cols()`（hydrodatasource 有）→ `read_attributes()`（部分家族有）→ **`_load_attr_dataset().data_vars`**（hydrodataset 家族只能靠这条；缺了它 CAMELS 的 `p_mean` 明明读得出来却会报"没有降水列"）。

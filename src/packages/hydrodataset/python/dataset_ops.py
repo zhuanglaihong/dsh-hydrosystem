@@ -639,7 +639,21 @@ def catalog_mean_prcp(params):
             '该数据集的属性表既没有 pre_mm_syr 也没有 p_mean（年均降水）列，无法计算 mean_prcp。',
             {'hint': '可用属性列：%s' % (', '.join(columns) if columns else '(未知)')},
         )
-    dataset = obj.read_mean_prcp([str(item) for item in gage_ids], unit)
+    try:
+        dataset = obj.read_mean_prcp([str(item) for item in gage_ids], unit)
+    except ValueError as error:
+        # hydrodataset 家族只认 mm/d、mm/h、mm/3h、mm/8d（mm/M 会 ValueError）。
+        # 上游原话："unit must be one of [...]"——直接抛出去用户看不懂该改什么。
+        raise HydroError(
+            'UNIT_MISMATCH',
+            '这个数据集的上游实现不支持 %s 这个单位：%s' % (unit, error),
+            {
+                'details': {
+                    'supportedUnits': ['mm/d', 'mm/h', 'mm/3h', 'mm/8d'],
+                    'hint': '换一个单位重试；需要其他单位时先用 mean_prcp 取 mm/d 再用 hydro_convert 换算。',
+                },
+            },
+        )
     if dataset is None:
         raise HydroError(
             'INVALID_INPUT',
@@ -676,12 +690,19 @@ def _mean_prcp_converted(obj, unit, attrs):
     上游明明做了 `/24`，这里却报 `converted:false`，还附带"上游零换算"的提示
     ——把已换算的值当原值，属实质性误导（审阅抓到的 P1）。
     """
-    if attrs.get('units'):
-        return True
-    if unit == 'mm/d':
-        # 原值就是 mm/d，无需换算
+    class_name = type(obj).__name__
+    if 'Caravan' in class_name:
+        # caravan 族忽略 unit 参数，原样返回（真机核对过 caravan.py:1305-1310）
         return False
-    return 'Caravan' not in type(obj).__name__
+    if callable(getattr(obj, '_load_attr_dataset', None)):
+        # hydrodataset 家族（CAMELS/LamaH/HYSETS…）：上游 `read_mean_prcp` 在
+        # `mm/d` 分支直接 `return data_ds`（hydro_dataset.py:822-824，"No conversion needed"），
+        # 只有 mm/h、mm/3h、mm/8d 才做数学变换。原先按"属性带 units 就算换算过"
+        # 判断，于是请求 mm/d 也报 converted:true，属实质性误导。
+        return unit not in ('mm/d', 'mm/day')
+    # hydrodatasource 的 SelfMade 家族：`pre_mm_syr` 是年累计，**每个单位都做除法**
+    # （mm/d ÷365、mm/h ÷8760 …），所以只要走到这里就一定换算过。
+    return True
 
 
 def _attribute_columns(obj):
@@ -707,6 +728,17 @@ def _attribute_columns(obj):
                 return [str(item) for item in list(frame.columns)]
         except Exception as error:  # pragma: no cover
             _diag('read_attributes 失败：%s' % error)
+    # hydrodataset 家族（CAMELS / Caravan / LamaH…）两者都没有：属性是 xarray/zarr，
+    # 列名只能从 `_load_attr_dataset()` 的 data_vars 拿。真机撞过——CAMELS 的
+    # `p_mean` 明明读得出来，mean_prcp 却报"既没有 pre_mm_syr 也没有 p_mean"。
+    loader = getattr(obj, '_load_attr_dataset', None)
+    if callable(loader):
+        try:
+            dataset = loader()
+            if dataset is not None and hasattr(dataset, 'data_vars'):
+                return [str(item) for item in list(dataset.data_vars)]
+        except Exception as error:  # pragma: no cover
+            _diag('_load_attr_dataset 失败：%s' % error)
     return []
 
 

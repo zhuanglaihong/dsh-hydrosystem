@@ -563,5 +563,77 @@ class StdoutHygieneTest(unittest.TestCase):
         self.assertIn('Successfully read from data cache', err_buffer.getvalue())
 
 
+
+class AttributeColumnDiscoveryTest(unittest.TestCase):
+    """属性列名发现：三种上游家族各有各的取法（真机 CAMELS 撞过）。"""
+
+    def test_hydrodataset_family_falls_back_to_load_attr_dataset(self):
+        class FakeHydrodatasetReader:
+            def read_object_ids(self):
+                return ['b1']
+
+            def _load_attr_dataset(self):
+                class _DS:
+                    data_vars = {'p_mean': None, 'area': None, 'gauge_name': None}
+                return _DS()
+
+        columns = dataset_ops._attribute_columns(FakeHydrodatasetReader())
+        self.assertEqual(columns, ['p_mean', 'area', 'gauge_name'])
+
+    def test_hydrodatasource_family_prefers_get_attributes_cols(self):
+        class FakeHdsReader:
+            def get_attributes_cols(self):
+                return ['basin_id', 'area']
+
+            def _load_attr_dataset(self):  # 不该被调用
+                raise AssertionError('不应该走到兜底')
+
+        self.assertEqual(dataset_ops._attribute_columns(FakeHdsReader()), ['basin_id', 'area'])
+
+    def test_unknown_family_returns_empty_instead_of_raising(self):
+        class Bare:
+            pass
+
+        self.assertEqual(dataset_ops._attribute_columns(Bare()), [])
+
+
+
+
+class MeanPrcpConvertedTest(unittest.TestCase):
+    """`converted` 必须如实反映上游是否真的做了单位换算。
+
+    真机撞过：CAMELS 请求 mm/d（上游 "No conversion needed"）却报 converted:true。
+    """
+
+    class _HdReader:
+        def _load_attr_dataset(self):
+            return None
+
+    class _CaravanReader:
+        pass
+
+    class _SelfMadeReader:
+        def get_attributes_cols(self):
+            return ['pre_mm_syr']
+
+    def test_hydrodataset_family_mm_per_day_is_not_converted(self):
+        obj = self._HdReader()
+        obj.__class__.__name__ = 'CamelsUs'
+        self.assertFalse(dataset_ops._mean_prcp_converted(obj, 'mm/d', {}))
+
+    def test_hydrodataset_family_mm_per_hour_is_converted(self):
+        obj = self._HdReader()
+        obj.__class__.__name__ = 'CamelsUs'
+        self.assertTrue(dataset_ops._mean_prcp_converted(obj, 'mm/h', {}))
+
+    def test_caravan_never_converts(self):
+        obj = self._CaravanReader()
+        obj.__class__.__name__ = 'Caravan'
+        self.assertFalse(dataset_ops._mean_prcp_converted(obj, 'mm/h', {}))
+
+    def test_selfmade_family_always_converts(self):
+        self.assertTrue(dataset_ops._mean_prcp_converted(self._SelfMadeReader(), 'mm/d', {}))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
