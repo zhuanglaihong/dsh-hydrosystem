@@ -33,6 +33,7 @@ import {
   isPublicReader,
   kindForReader,
 } from '../../../data/readers.js'
+import { probeDatasetRoot } from '../../../data/layout-probe.js'
 import {
   DATASET_ID_PATTERN,
   invalidDatasetIdReason,
@@ -239,8 +240,21 @@ async function registerLocalAction(params, deps) {
     }
   }
 
-  const path = resolveRegisterPath(params, deps, { id, publicAlias })
-  await assertDirectory(deps.io, path)
+  /** 用户给的路径（记进登记表，便于解释"为什么不一致"）。 */
+  const givenPath = resolveRegisterPath(params, deps, { id, publicAlias })
+  await assertDirectory(deps.io, givenPath)
+
+  // 用户给的路径未必是 reader 要的数据根（specs/11 R21）：
+  // 官方发布包通常要点进上一级才是 uri，靠 agent 猜是浪费——这里确定性探测一次。
+  const probe = await probeDatasetRoot({
+    io: deps.io,
+    startPath: givenPath,
+    reader,
+    publicAlias: publicAlias === true,
+  })
+  const path = probe.uri
+  const resolvedFrom = path === givenPath ? null : givenPath
+  const layoutVerified = probe.verified === true
 
   /** @type {string[]|null} */
   let timeUnits = null
@@ -255,6 +269,13 @@ async function registerLocalAction(params, deps) {
   const warnings = []
   /** @type {string[]} */
   const hints = []
+  hints.push(...probe.hints)
+  if (publicAlias === true && layoutVerified === false) {
+    hints.push(
+      `没有核对 ${reader} 的目录骨架：登记成功不代表能立刻读取。若随后读取报错，`
+        + '多半是 path 指错了层级（数据集目录 vs 它的上一级）。',
+    )
+  }
   const previous = await readDatasetRecord(deps.io, deps.config.registryDir, id)
   if (previous.ok === true) warnings.push('已更新已有登记（覆盖原登记表，数据目录未改动）。')
   else if (previous.reason === 'corrupt') {
@@ -296,6 +317,51 @@ async function registerLocalAction(params, deps) {
     }
   }
 
+  // 公开数据集：布局验证通过后，**有界地**枚举一次流域数（R21 阶段 B 的轻量版）。
+  //   为什么现在敢做：上面已把 uri 修正到 reader 真正要的根，构造 reader 不再扫 72 GB
+  //   混合目录；盲测里 900 秒超时的真凶就是 uri 指错。超时仍有上界，失败只降级成 null。
+  // 沿用上次的枚举结果：同一路径重复登记不该再起一次子进程（R21 TC-11-39）。
+  const previousBasinCount = previous.ok === true
+    && previous.record?.path === path
+    && previous.record?.layoutVerified === true
+    && typeof previous.record?.basinCount === 'number'
+    ? previous.record.basinCount
+    : null
+  if (publicAlias === true && layoutVerified === true && scannedBasinCount === null && previousBasinCount !== null) {
+    scannedBasinCount = previousBasinCount
+    hints.push(`沿用上次登记枚举出的 ${previousBasinCount} 个流域（路径未变，没有重新扫描）。`)
+  }
+
+  // `caravan` 族构造 reader 会触发下载/触网（R21：不联网），阶段 B 对它们一律跳过。
+  if (publicAlias === true && layoutVerified === true && scannedBasinCount === null
+      && AUTO_DOWNLOAD_READERS.includes(reader) === false) {
+    const budgetMs = Math.min(30_000, Math.max(5_000, Math.floor((deps.config.installTimeoutMs ?? 60_000) / 3)))
+    if (typeof deps.invoke !== 'function') {
+      hints.push('没有 Python 调用通道，本次没有枚举流域（basinCount 记为 null）。')
+    } else {
+      try {
+        const listed = await deps.invoke(
+          'python/dataset_ops.py',
+          { op: 'catalog_object_ids', datasetId: id, reader, uri: path },
+          { operation: 'probe-basins', timeoutMs: budgetMs },
+        )
+        const total = typeof listed?.total === 'number'
+          ? listed.total
+          : Array.isArray(listed?.ids) ? listed.ids.length : null
+        if (total !== null) {
+          scannedBasinCount = total
+          hints.push(`已枚举 ${total} 个流域（${Math.round(budgetMs / 1000)} 秒预算内完成）。`)
+        }
+      } catch (error) {
+        hints.push(
+          `登记成功，但没能在 ${Math.round(budgetMs / 1000)} 秒内枚举流域`
+            + `（${error instanceof Error ? error.message : String(error)}）：basinCount 记为 null，`
+            + '读取具体流域不受影响。',
+        )
+      }
+    }
+  }
+
   const nowIso = new Date(deps.io.now()).toISOString()
   const createdAt = previous.ok === true && typeof previous.record.createdAt === 'string'
     ? previous.record.createdAt
@@ -312,6 +378,9 @@ async function registerLocalAction(params, deps) {
     basinCount: scannedBasinCount,
     timeRange: scannedTimeRange,
     license: null,
+    resolvedFrom,
+    resolvedHow: probe.how,
+    layoutVerified,
     preparedAt: null,
     // 就绪结论持久化：`list` 读它，避免"register 说没就绪、list 说就绪"（specs/11 §2.3）
     ready: ready.ready,
@@ -340,6 +409,9 @@ async function registerLocalAction(params, deps) {
       path,
       timeUnits,
       ready: ready.ready,
+      resolvedFrom,
+      resolvedHow: probe.how,
+      layoutVerified,
       basinCount: scannedBasinCount,
       timeRange: scannedTimeRange,
       variables: scannedVariables,
@@ -821,6 +893,7 @@ async function listAction(params, deps) {
       timeUnits: Array.isArray(item.timeUnits) ? item.timeUnits.map(String) : null,
       ready: readiness.ready,
       path,
+      layoutVerified: item.layoutVerified === true,
       hints,
     })
   }
@@ -926,6 +999,9 @@ async function statusAction(params, deps) {
       ready,
       missing,
       license: typeof record.license === 'string' ? record.license : null,
+      resolvedFrom: typeof record.resolvedFrom === 'string' ? record.resolvedFrom : null,
+      resolvedHow: typeof record.resolvedHow === 'string' ? record.resolvedHow : 'as-given',
+      layoutVerified: record.layoutVerified === true,
       preparedAt: typeof record.preparedAt === 'string' ? record.preparedAt : null,
     },
     hints,
@@ -1144,6 +1220,10 @@ async function downloadAction(params, deps) {
       path: targetPath,
       timeUnits: null,
       ready: true,
+      // 下载路径由插件自己决定（<datasetsDir>/<id>），不存在"用户给错层级"的问题
+      resolvedFrom: null,
+      resolvedHow: 'as-given',
+      layoutVerified: false,
       basinCount: record.basinCount,
       timeRange: record.timeRange,
       variables: null,

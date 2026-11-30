@@ -76,6 +76,9 @@ export const RECORD_FIELDS = Object.freeze([
   'basinCount',
   'timeRange',
   'license',
+  'resolvedFrom',
+  'resolvedHow',
+  'layoutVerified',
   'preparedAt',
   'createdAt',
   'updatedAt',
@@ -98,6 +101,9 @@ function normalizeRecord(input) {
   record.basinCount ??= null
   record.timeRange ??= null
   record.license ??= null
+  record.resolvedFrom ??= null
+  record.resolvedHow ??= null
+  record.layoutVerified ??= null
   record.preparedAt ??= null
   return record
 }

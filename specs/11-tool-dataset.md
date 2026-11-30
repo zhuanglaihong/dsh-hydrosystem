@@ -425,6 +425,20 @@ id 含 `-`（如 `basin-a`）时缓存文件名匹配不上，`read_ts_xrdataset
 自制布局（`selfmade` / `longterm`）的结构特征是 `attributes/attributes.csv`（复用 R18/§2.4 的判定），
 阶段 A 即可定案，**不进入阶段 B**。
 
+> **实现状态（2026-11-30）**：阶段 A 已实装于 `src/data/layout-probe.js`
+> （`probeSelfMadeRoot` / `probePublicRoot` / `probeDatasetRoot`，表在 `src/data/layouts.js`）。
+> 公开别名的判定改为**锚点搜索**：在 `P` 自身及下 ≤4 层找后缀的最后一段
+> （`usgs_streamflow`），命中后逐级上溯核对每一段名字，反推出 `uri`。
+> 这样做是因为实际用户的路径可能落在任意深度（`.../basin_dataset_public_v1p2`
+> 甚至 `usgs_streamflow` 本身），只做"候选根 + 完整后缀"的存在性检查覆盖不到。
+> 真机验证：四个不同深度起点（`.../CAMELS_US`、`~/Projects/data`、
+> `.../basin_dataset_public_v1p2`、`.../usgs_streamflow`）全部解析到 `~/Projects/data`。
+>
+> 阶段 B **只保留了"枚举流域数"这一件事**（`catalog_object_ids`，预算
+> `min(30s, installTimeoutMs/3)`，失败降级成 `basinCount:null` 不影响登记）：
+> 盲测证明构造 reader 本身会扫整棵目录树，把它放进注册期只是把 900 秒超时搬到注册期。
+> `caravan` 族跳过（构造会触发下载/触网）；同路径重复登记沿用上次结果，不再起子进程。
+
 阶段 B —— 问上游（仅公开 reader，有上界）：
 1. 候选序列 = `[P]` + 祖先（≤2 层）+ `P` 之下深度 ≤2 的目录（最多 8 个，按名字排序保证可复现）。
 2. 先用"目录里深度 ≤3 内至少有一个普通文件"过滤空目录，减少无谓构造。
@@ -452,4 +466,6 @@ id 含 `-`（如 `basin-a`）时缓存文件名匹配不上，`read_ts_xrdataset
 | TC-11-36 | 公开别名给的是数据集目录本身（CAMELS 的 `.../CAMELS_US`） | 探测上溯一层，`path` 变成 `.../data`，`resolvedFrom` 保留原值 |
 | TC-11-37 | 公开别名给的路径完全不对（空目录） | `INVALID_INPUT`，`details.tried` 每条带原因，hint 说明期望结构；不写登记表 |
 | TC-11-38 | `caravan` 且目录为空 | 不做阶段 B（不触网），`ready:false` + hint 指向 `download` |
-| TC-11-39 | 已登记且 `path` 仍存在 | 再登记同目录不再起子进程（探测次数 0） |
+| TC-11-39 | 已登记且 `path` 仍存在 | 再登记同目录不再起子进程（探测次数 0）；枚举出的流域数沿用上次 |
+| TC-11-40 | 公开别名且布局已验证 | 有界枚举一次流域数：`basinCount` 为真实值，预算 ≤30 秒 |
+| TC-11-41 | 枚举超时 | 登记照常成功，`basinCount:null` + hint 说明"没能在 N 秒内枚举"且"读取具体流域不受影响" |

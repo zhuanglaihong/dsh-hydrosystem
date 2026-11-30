@@ -726,3 +726,141 @@ describe('hydro_dataset.download（TC-11-23…25）', () => {
     assert.equal(record.record.kind, 'public')
   })
 })
+describe('公开数据集：布局探测 + 有界枚举（TC-11-38 / TC-11-39）', () => {
+  const DATA_ROOT = '/home/u/Projects/data'
+  const CAMELS_USGS = join(
+    DATA_ROOT,
+    'CAMELS_US',
+    'basin_timeseries_v1p2_metForcing_obsFlow',
+    'basin_dataset_public_v1p2',
+    'usgs_streamflow',
+  )
+
+  /**
+   * 造一个"官方 CAMELS 发布包在磁盘上"的假 io（只造目录）。
+   * @returns {any}
+   */
+  function camelsIo() {
+    return createFakeIo({
+      dirs: [
+        DATA_ROOT,
+        join(DATA_ROOT, 'CAMELS_US'),
+        join(DATA_ROOT, 'CAMELS_US', 'basin_timeseries_v1p2_metForcing_obsFlow'),
+        join(DATA_ROOT, 'CAMELS_US', 'basin_timeseries_v1p2_metForcing_obsFlow', 'basin_dataset_public_v1p2'),
+        CAMELS_USGS,
+      ],
+    })
+  }
+
+  it('TC-11-40 用户把 path 指到数据集目录本身 → 自动上溯，并枚举出流域数', async () => {
+    const io = camelsIo()
+    const calls = []
+    const result = await run(
+      io,
+      { action: 'register_local', id: 'camels_us', path: join(DATA_ROOT, 'CAMELS_US') },
+      {
+        invoke: async (script, params, options) => {
+          calls.push({ script, params, options })
+          return { ids: ['01013500', '01022500'], total: 671, idKind: 'basin' }
+        },
+      },
+    )
+    assert.equal(result.registered.path, DATA_ROOT)
+    assert.equal(result.registered.resolvedFrom, join(DATA_ROOT, 'CAMELS_US'))
+    assert.equal(result.registered.resolvedHow, 'ascend-1')
+    assert.equal(result.registered.layoutVerified, true)
+    assert.equal(result.registered.basinCount, 671)
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].params.op, 'catalog_object_ids')
+    assert.equal(calls[0].params.uri, DATA_ROOT)
+    // 枚举预算必须有上界，不能跟着 installTimeoutMs 一起变长（盲测里 900 秒就是灾难）
+    assert.ok(calls[0].options.timeoutMs <= 30_000)
+    assert.match(result.hints.join(' '), /671/)
+  })
+
+  it('TC-11-41 枚举超时 → 登记照常成功，basinCount 为 null 且 hint 说明', async () => {
+    const io = camelsIo()
+    const result = await run(
+      io,
+      { action: 'register_local', id: 'camels_us', path: join(DATA_ROOT, 'CAMELS_US') },
+      {
+        invoke: async () => {
+          const { HydroToolError, ERROR_CODES } = await import('../../src/bridge/errors.js')
+          throw new HydroToolError(ERROR_CODES.TIMEOUT, '执行超时（30000ms），未取得结果')
+        },
+      },
+    )
+    assert.equal(result.registered.ready, true)
+    assert.equal(result.registered.basinCount, null)
+    assert.equal(result.registered.layoutVerified, true)
+    assert.match(result.hints.join(' '), /没能在 \d+ 秒内枚举流域/)
+    assert.match(result.hints.join(' '), /读取具体流域不受影响/)
+  })
+})
+
+describe('公开数据集：不重复枚举、不触网（TC-11-39b / TC-11-38b）', () => {
+  const DATA_ROOT = '/home/u/Projects/data'
+  const CAMELS_DIRS = [
+    DATA_ROOT,
+    join(DATA_ROOT, 'CAMELS_US'),
+    join(DATA_ROOT, 'CAMELS_US', 'basin_timeseries_v1p2_metForcing_obsFlow'),
+    join(DATA_ROOT, 'CAMELS_US', 'basin_timeseries_v1p2_metForcing_obsFlow', 'basin_dataset_public_v1p2'),
+    join(DATA_ROOT, 'CAMELS_US', 'basin_timeseries_v1p2_metForcing_obsFlow', 'basin_dataset_public_v1p2', 'usgs_streamflow'),
+  ]
+
+  it('TC-11-39b 同一路径再次登记 → 沿用上次的流域数，不再起子进程', async () => {
+    const io = createFakeIo({
+      dirs: CAMELS_DIRS,
+      json: {
+        [datasetRecordPath(REGISTRY_DIR, 'camels_us')]: {
+          schemaVersion: 1,
+          id: 'camels_us',
+          kind: 'public',
+          reader: 'camels_us',
+          path: DATA_ROOT,
+          timeUnits: null,
+          variables: null,
+          basinCount: 671,
+          timeRange: null,
+          license: null,
+          resolvedFrom: join(DATA_ROOT, 'CAMELS_US'),
+          resolvedHow: 'ascend-1',
+          layoutVerified: true,
+          preparedAt: null,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    })
+    let calls = 0
+    const result = await run(
+      io,
+      { action: 'register_local', id: 'camels_us', path: join(DATA_ROOT, 'CAMELS_US') },
+      { invoke: async () => { calls += 1; return { ids: [], total: 0 } } },
+    )
+    assert.equal(calls, 0, '路径与布局都没变，不该再扫一次')
+    assert.equal(result.registered.basinCount, 671)
+    assert.match(result.hints.join(' '), /沿用上次/)
+  })
+
+  it('TC-11-38b caravan 不做阶段 B（构造 reader 会触发下载/触网）', async () => {
+    const caravanRoot = '/home/u/Projects/data'
+    const io = createFakeIo({
+      dirs: [
+        caravanRoot,
+        join(caravanRoot, 'CARAVAN'),
+        join(caravanRoot, 'CARAVAN', 'Caravan'),
+        join(caravanRoot, 'CARAVAN', 'Caravan', 'Caravan'),
+      ],
+    })
+    let calls = 0
+    const result = await run(
+      io,
+      { action: 'register_local', id: 'caravan', path: caravanRoot },
+      { invoke: async () => { calls += 1; return { ids: [], total: 0 } } },
+    )
+    assert.equal(calls, 0)
+    assert.equal(result.registered.layoutVerified, true)
+    assert.equal(result.registered.basinCount, null)
+  })
+})

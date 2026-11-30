@@ -105,6 +105,8 @@ export async function handleCatalogAction(args, deps) {
   /** @type {Record<string, unknown>} */
   const request = {
     op: ACTION_OPS[action],
+    // 只用于报错定位（Python 侧不读它，前缀无强约束）；超时文案要靠它说是哪个数据集
+    datasetId,
     reader: record.reader,
     uri: record.path,
     timeUnits: record.timeUnits,
@@ -475,7 +477,32 @@ async function callPython(deps, request, action) {
       { details: { hint: '先用 hydro_workspace {action:"ensure"} 准备环境。' } },
     )
   }
-  const result = await deps.invoke('python/dataset_ops.py', request, { operation: `catalog_${action}` })
+  let result
+  try {
+    result = await deps.invoke('python/dataset_ops.py', request, { operation: `catalog_${action}` })
+  } catch (error) {
+    // 超时是这里最需要上下文的错误：盲测里用户只看到"执行超时（900000ms），未取得结果"，
+    // 既不知道扫的是哪个目录，也不知道下一步该做什么。
+    if (error instanceof HydroToolError && error.code === ERROR_CODES.TIMEOUT) {
+      throw new HydroToolError(
+        ERROR_CODES.TIMEOUT,
+        `${error.message}（动作 ${action}，数据集 ${String(request.datasetId ?? '')}）`,
+        {
+          retryable: true,
+          details: {
+            ...(error.details ?? {}),
+            dataRoot: String(request.uri ?? ''),
+            hints: [
+              `枚举流域要构造上游 reader 并扫描数据根 ${String(request.uri ?? '')}；目录很大时会变慢。`,
+              '如果数据根指错了层级，用 hydro_dataset 的 register_local 重新登记同一个路径，插件会自动修正层级。',
+              '只想先试通链路时，可以先用 limit 取前若干个流域；limit 在枚举之后生效，不能缩短扫描时间。',
+            ],
+          },
+        },
+      )
+    }
+    throw error
+  }
   return {
     data: isPlainObject(result?.data) ? result.data : {},
     warnings: Array.isArray(result?.warnings) ? result.warnings : [],

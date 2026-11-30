@@ -155,6 +155,8 @@ describe('hydro_catalog：数据集解析（TC-12-02）', () => {
     assert.equal(spy.calls[0].script, 'python/dataset_ops.py')
     assert.deepEqual(spy.calls[0].params, {
       op: 'catalog_object_ids',
+      // datasetId 只用于报错定位（超时文案要说是哪个数据集），Python 侧不读
+      datasetId: 'my-basins',
       reader: 'selfmade',
       uri: join(DATASETS_DIR, 'my-basins'),
       timeUnits: ['1D'],
@@ -339,6 +341,31 @@ describe('hydro_catalog：环境未就绪（TC-12-09）', () => {
       (error) => {
         assert.equal(error.code, 'ENV_NOT_READY')
         assert.match(error.details.hint, /ensure/)
+        return true
+      },
+    )
+  })
+})
+
+describe('hydro_catalog：超时要带上下文（TC-12-49）', () => {
+  it('超时错误里说清数据根、并给出可行动的下一步', async () => {
+    const { HydroToolError, ERROR_CODES } = await import('../../src/bridge/errors.js')
+    await assert.rejects(
+      run(registeredIo(), { action: 'object_ids', dataset: 'my-basins' }, {
+        invoke: async () => {
+          throw new HydroToolError(ERROR_CODES.TIMEOUT, '执行超时（900000ms），未取得结果')
+        },
+      }),
+      (error) => {
+        assert.equal(error.code, 'TIMEOUT')
+        // 动作与数据集必须出现在消息里：否则用户只知道"超时了"
+        assert.match(error.message, /object_ids/)
+        assert.match(error.message, /my-basins/)
+        const hints = error.details.hints.join(' ')
+        assert.match(hints, /register_local/)
+        assert.match(hints, /limit/)
+        assert.equal(error.details.dataRoot, join(DATASETS_DIR, 'my-basins'))
+        assert.equal(error.retryable, true)
         return true
       },
     )
