@@ -88,7 +88,9 @@ Python 运行脚本时会把**脚本所在目录**插入 `sys.path[0]`。因此 
 | [08-tool-plot](08-tool-plot.md) | `tools/plot` | P3-d | implemented（8 种图真机验证） |
 | [06-tool-inspect](06-tool-inspect.md) | `tools/inspect` | P4 | implemented（真机验证） |
 | [09-tool-convert](09-tool-convert.md) | `tools/convert` | P4 | implemented（真机验证） |
-| 10-datasets-registry | `datasets/registry` | P8 | 待写 |
+| [10-env-data](10-env-data.md) | `env` + 数据层配置 | P8-1 | draft |
+| [11-tool-dataset](11-tool-dataset.md) | `tools/dataset` | P8-2 | draft |
+| [12-catalog-series](12-catalog-series.md) | `tools/catalog` + `tools/series` | P8-3 | draft |
 
 ## 豁免
 
