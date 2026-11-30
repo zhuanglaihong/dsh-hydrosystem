@@ -1,0 +1,269 @@
+# 数据工具接口详表（hydro_dataset / hydro_catalog / hydro_series）
+
+> 本文是三个数据工具的完整参数表。工具描述（给 agent 看的那段话）会从这里精简。
+> 所有数据工具的输出都落产物库（`$DSH_HOME/hydrosystem/artifacts/<dataset>/<basin>/`），
+> 可被 `hydro_inspect`/`diagnose`/`plot`/`convert` 直接食用。
+>
+> 上游接口对应：`docs/UPSTREAM-API.md`。
+
+---
+
+## 1. hydro_dataset —— 数据集管理
+
+**一句话**：登记、查看、移除数据集的注册信息。数据本身不动。
+
+### 1.1 register（登记一个数据集）
+
+三种子模式，由 `action` 参数决定：
+
+#### A. 登记已有本地目录
+
+```yaml
+action: "register_local"
+id: string              # 数据集唯一标识（公开的用上游 id，自制的自己起名）
+path: string            # 数据目录的绝对路径（不复制，只记录）
+reader: string          # reader 别名（selfmade / longterm / floodevent / station 等）
+                        #   公开数据集自动推断，不用填
+timeUnit: string        # 可选：1h / 3h / 1D / 8D / 1M
+                        #   自制/长序列必填；公开自动读上游 registry
+```
+
+- 如果是公开数据（如 `camels_us`），`reader` 和 `timeUnit` 从上游 `_DEFAULT_REGISTRY` 自动填，只需给 `id` + `path`。
+- 如果是自制数据，需要显式给 `reader` + `timeUnit`。
+- `path` 指向数据实际位置，**不复制**。登记表记录 `uri` 就是这个路径。
+
+#### B. 下载公开数据集
+
+```yaml
+action: "download"
+dataset: string         # 上游数据集 id（camels_us / caravan / camels_gb / …）
+source: string          # 可选，默认 "local"
+```
+
+- **下载前必须经用户确认**（数据极大，CAMELS-US ≈ 2GB+）。
+- 下载目标：`$DSH_HOME/hydrosystem/dataset/<数据集名>/`。
+- 下载完成后自动调 `register_local` 登记。
+
+#### C. 生成自制数据模板骨架
+
+```yaml
+action: "create_template"
+path: string            # 生成位置（绝对路径）
+timeUnit: string        # 1h / 3h / 1D / 8D / 1M
+basins: string[]        # 可选：预创建的 basin_id 列表
+variables: string[]     # 可选：预创建的变量名列
+```
+
+- 生成标准目录树 + 示例 `attributes/attributes.csv` + 空 `timeseries/<unit>/`。
+- 用户往里填数据后，用 `register_local` 登记，用 `hydro_inspect` 校验。
+
+### 1.2 list（列出所有已登记数据集）
+
+```yaml
+# 无必填参数
+kind: string            # 可选过滤：public / selfmade / station / event / …
+```
+
+返回每条的：id、kind、reader、basinCount、timeRange、ready、source。
+
+### 1.3 status（查看某个数据集的就绪状态）
+
+```yaml
+id: string              # 必填
+```
+
+返回：id、ready（bool）、basinCount、timeRange、variables（含原始单位）、path、缺失项列表。
+
+### 1.4 remove（移除登记）
+
+```yaml
+id: string              # 必填
+```
+
+- 只删登记表条目，**不动数据文件**。
+
+---
+
+## 2. hydro_catalog —— 元数据查询
+
+**一句话**：查某个数据集里有什么（流域/站点 ID、静态属性、面积、雨量）。
+
+所有 action 第一个参数都是 `dataset`（数据集 id）。
+
+### 2.1 object_ids（列出流域/站点 ID）
+
+```yaml
+dataset: string         # 必填
+limit: number           # 可选，默认全部（数据集可能上百个站点，给 agent 截断）
+```
+
+返回：basin_id 列表 + 总数。
+
+### 2.2 attributes（读取静态属性）
+
+```yaml
+dataset: string         # 必填
+gage_ids: string[]      # 可选，默认全部
+variables: string[]     # 可选，默认全部可用属性
+```
+
+返回：每个流域的属性值表（流域×属性），含原始单位。落产物。
+
+### 2.3 area（读取流域面积）
+
+```yaml
+dataset: string         # 必填
+gage_ids: string[]      # 可选，默认全部
+```
+
+返回：每个流域的面积（km²）。
+
+### 2.4 mean_prcp（读取多年平均面雨量）
+
+```yaml
+dataset: string         # 必填
+gage_ids: string[]      # 可选
+unit: string            # 可选，默认上游值（通常 mm/year）
+```
+
+### 2.5 station_info（站点元数据——仅 station 类数据集）
+
+```yaml
+dataset: string         # 必填
+```
+
+返回：站点表（经纬度、名称、所属流域）。
+
+### 2.6 tg_info（水位站图数据——仅 tghydro 类数据集）
+
+```yaml
+dataset: string         # 必填
+```
+
+返回：节点分类、图结构摘要。
+
+### 2.7 crd_info（水库信息——仅 crd 类数据集）
+
+```yaml
+dataset: string         # 必填
+```
+
+返回：水库 GeoDataFrame（id、名称、库容等）。
+
+---
+
+## 3. hydro_series —— 时序读取
+
+**一句话**：取出某个流域在某段时间的时序数据。
+
+所有 action 的第一个参数都是 `dataset`。输出是 xarray Dataset 的摘要 + 产物路径。
+
+### 3.1 read_ts（读取时序——最常用）
+
+```yaml
+dataset: string         # 必填
+gage_ids: string[]      # 必填，要读取的流域/站点 ID
+t_range: string[]       # 必填，[起始日, 结束日]，YYYY-MM-DD
+variables: string[]     # 可选，默认全部可用变量
+```
+
+- 适用于绝大多数数据集（CAMELS/Caravan/自制/长序列/GRDC/gages 等）。
+- 内部调 `reader.read_ts_xrdataset()` 或 `reader.read_timeseries()`（视 reader 类型自动选）。
+- 产物可直喂 `hydro_diagnose`、`hydro_plot`、`hydro_convert`。
+
+### 3.2 read_multi（跨多数据集批量取）
+
+```yaml
+datasets: string[]      # 必填，多个数据集 id
+gage_ids: string[]      # 必填
+t_range: string[]       # 必填
+variables: string[]     # 可选
+```
+
+- 内部调 `MultiDatasetReader.read_data()`。
+- 适合"同一个流域在 CAMELS 和 Caravan 里都有，我想一起看"的场景。
+
+### 3.3 read_forecast（预报数据——仅 forecast 类数据集）
+
+```yaml
+dataset: string         # 必填
+gage_ids: string[]      # 必填
+t_range: string[]       # 必填（预报发布时间的范围）
+```
+
+### 3.4 read_station_ts（站点时序——仅 station 类数据集）
+
+```yaml
+dataset: string         # 必填
+station_ids: string[]   # 必填，站点 ID（不是流域 ID）
+t_range: string[]       # 必填
+variables: string[]     # 可选
+```
+
+### 3.5 read_grdc（GRDC 日流量——仅 grdc 类数据集）
+
+```yaml
+dataset: string         # 必填
+gage_ids: string[]      # 必填
+t_range: string[]       # 必填
+```
+
+### 3.6 read_rsvr_inflow（水库入流——仅 rsvrinflow 类数据集）
+
+```yaml
+dataset: string         # 必填
+rsvr_ids: string[]      # 必填，水库 ID
+t_range: string[]       # 必填
+```
+
+---
+
+## 4. 与现有 5 工具的联动
+
+现有工具（hydroutils 域）目前只接受 `{path}` 或 `{inline}` 输入。P8-3 会新增 `DataSpec` 的第三种形态：
+
+```jsonc
+// 旧：文件路径
+{ "path": "data/obs.csv", "column": "flow", "timeColumn": "date" }
+
+// 新：数据集引用——从已登记数据集直接取，不用先导出 CSV
+{ "dataset": "camels_us", "basin": "01013500", "variable": "streamflow",
+  "t_range": ["2000-01-01", "2010-12-31"] }
+```
+
+这样 agent 的一条典型工作流变成：
+
+```
+hydro_dataset register → hydro_catalog object_ids → hydro_series read_ts
+  → hydro_inspect(dataset=...) → hydro_diagnose(dataset=...) → hydro_plot(dataset=...)
+```
+
+不用中间手动导出 CSV 再导入。
+
+---
+
+## 5. 参数总结（一张表看清）
+
+| 工具 | action | 必填参数 | 可选参数 | 适用数据集 |
+|---|---|---|---|---|
+| **hydro_dataset** | register_local | id, path, reader? | timeUnit | 全部 |
+| | download | dataset | source | 公开（camels_us 等） |
+| | create_template | path, timeUnit | basins, variables | 自制 |
+| | list | — | kind | 全部 |
+| | status | id | — | 全部 |
+| | remove | id | — | 全部 |
+| **hydro_catalog** | object_ids | dataset | limit | 全部 |
+| | attributes | dataset | gage_ids, variables | 全部 |
+| | area | dataset | gage_ids | 全部 |
+| | mean_prcp | dataset | gage_ids, unit | 全部 |
+| | station_info | dataset | — | station |
+| | tg_info | dataset | — | tghydro |
+| | crd_info | dataset | — | crd |
+| **hydro_series** | read_ts | dataset, gage_ids, t_range | variables | 大部分 |
+| | read_multi | datasets, gage_ids, t_range | variables | 跨数据集 |
+| | read_forecast | dataset, gage_ids, t_range | — | forecast |
+| | read_station_ts | dataset, station_ids, t_range | variables | station |
+| | read_grdc | dataset, gage_ids, t_range | — | grdc |
+| | read_rsvr_inflow | dataset, rsvr_ids, t_range | — | rsvrinflow |
+
+> 大多数 action 只在特定 reader 类型下可用。用错时工具返回 `INVALID_INPUT` + "此数据集不支持该操作，可用操作：xxx"。
