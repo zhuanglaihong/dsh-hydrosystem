@@ -394,3 +394,62 @@ id 含 `-`（如 `basin-a`）时缓存文件名匹配不上，`read_ts_xrdataset
   "已清理 N 个过期缓存文件并重试"；清理不到文件或重试仍失败则原样抛出。
 - 清理范围严格限定为 `<dataset_name>_*.nc`（派生文件，可随时重建；不动别的数据集）。
 - 该错误若发生在 `ready` 之后（例如用户手动改数据），`status` 的列名检查仍会先给出更准的提示。
+
+### R21 目录层级自适应：用户给的路径未必是 reader 要的 `uri`（2026-11-30 真机盲测发现）
+
+**现象**：用户手工下载的官方数据包，点进去的那一层往往不是上游 reader 期望作为 `uri` 的那一层。
+
+实例（CAMELS-US，官方发布包）：
+
+```
+用户会给的：  ~/Projects/data/CAMELS_US
+上游要的：    <uri>/CAMELS_US/basin_timeseries_v1p2_metForcing_obsFlow/basin_dataset_public_v1p2/usgs_streamflow/<HUC>/<basin>_streamflow_qc.txt
+              → 正确 uri = ~/Projects/data     （比用户给的路径**高一层**）
+```
+
+`register_local` 当时对公开别名只检查"目录存在"，于是把 `.../CAMELS_US` 原样存进登记表；等真正读数据时上游拼成
+`.../CAMELS_US/CAMELS_US/...` 找不到目录。**这类确定性信息不该让 agent 反复试错去猜。**
+
+**裁决**：`register_local` 必须自己做**有界的、确定性的**根目录探测，并把探测结果落进登记表。
+原则：能靠文件系统判断的不问模型；探测有明确上界（层数、候选数、时间），失败时给出**可读的候选清单**而不是"找不到"。
+
+**探测算法（两段，先便宜后贵）**
+
+阶段 A —— 纯文件系统（零子进程，恒定执行）：
+1. `P` 归一成绝对路径 + `realpath`。
+2. 若 `P` 自身满足该 reader 的结构特征 → `root = P`（`how: 'as-given'`）。
+3. 否则看 `P` 的**直接子目录**（深度 1）：恰有 1 个满足 → `root = 该子目录`（`how: 'descend-1'`）。
+4. 否则看 `P` 的**祖先**（最多上溯 2 层）：命中 → `how: 'ascend-1' / 'ascend-2'`。
+5. **多于 1 个候选时不猜** → `INVALID_INPUT`，`details.candidates` 列出全部候选绝对路径，hint 说明"请直接把 `path` 指向其中之一"。
+
+自制布局（`selfmade` / `longterm`）的结构特征是 `attributes/attributes.csv`（复用 R18/§2.4 的判定），
+阶段 A 即可定案，**不进入阶段 B**。
+
+阶段 B —— 问上游（仅公开 reader，有上界）：
+1. 候选序列 = `[P]` + 祖先（≤2 层）+ `P` 之下深度 ≤2 的目录（最多 8 个，按名字排序保证可复现）。
+2. 先用"目录里深度 ≤3 内至少有一个普通文件"过滤空目录，减少无谓构造。
+3. 依次 `probe_dataset(reader, uri=候选)`：构造 reader 并调 `read_object_ids()`，**第一个成功者胜出**；
+   失败只记录一行原因，不抛。
+4. 命中后写登记表：`path = 胜出的 uri`、`resolvedFrom = 用户原始路径`、`resolvedHow = as-given|descend-1|ascend-1|ascend-2|probed`、
+   `basinCount = len(ids)`（`read_object_ids` 本来就要过一次）。
+5. 全不成功 → `INVALID_INPUT` + `details.tried = [{path, reason}]`（最多 5 条）+ hint 说明该 reader 期望的结构。
+
+**硬约束**
+
+- 上界必须写死在代码里：祖先 ≤2 层、下沉 ≤2 层、候选 ≤8、阶段 B 总超时 = `installTimeoutMs` 的 1/3。
+- **不联网**：一律 `download=False`；构造函数会自动下载的 reader（`caravan` 族）**跳过阶段 B**，
+  改为只做阶段 A + 明确 hint（"这个数据集需要先下载"）。
+- 探测结果**只写登记表**，不改用户目录、不复制数据。
+- 重复登记同一目录时，探测结果命中缓存（登记表里已有 `resolvedHow` 且 `path` 仍存在）→ 不再探测。
+- 阶段 A 命中时 `resolvedHow` 必须写清是"下沉"还是"上溯"，便于用户理解插件动过他的路径语义。
+
+**验收用例**
+
+| 编号 | 输入 | 期望 |
+| --- | --- | --- |
+| TC-11-34 | selfmade 数据集目录的直接父目录 | `path` 自动下沉一层到含 `attributes/attributes.csv` 的目录，`resolvedHow: 'descend-1'` |
+| TC-11-35 | 两个子目录都含 `attributes/attributes.csv` | `INVALID_INPUT`，`details.candidates` 含两条绝对路径，不写登记表 |
+| TC-11-36 | 公开别名给的是数据集目录本身（CAMELS 的 `.../CAMELS_US`） | 探测上溯一层，`path` 变成 `.../data`，`resolvedFrom` 保留原值 |
+| TC-11-37 | 公开别名给的路径完全不对（空目录） | `INVALID_INPUT`，`details.tried` 每条带原因，hint 说明期望结构；不写登记表 |
+| TC-11-38 | `caravan` 且目录为空 | 不做阶段 B（不触网），`ready:false` + hint 指向 `download` |
+| TC-11-39 | 已登记且 `path` 仍存在 | 再登记同目录不再起子进程（探测次数 0） |
