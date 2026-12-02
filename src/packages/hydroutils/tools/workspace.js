@@ -391,7 +391,7 @@ const LIST_BRANCH = {
           artifactId: { type: 'string', required: true },
           dataset: { type: 'string', required: true },
           basins: { type: 'array', items: { type: 'string' }, required: true },
-          class: { type: 'string', required: true, description: '产物类：plot / diagnose / convert / series。' },
+          class: { type: 'string', required: true, description: '产物类：plot / diagnose / convert / series / qc。' },
           kind: { type: 'string', required: true },
           createdAt: { type: 'string', required: true },
           path: { type: 'string', required: true, description: '产物目录的绝对路径。' },
@@ -497,8 +497,8 @@ export function createWorkspaceToolDefinition(deps) {
       },
       class: {
         type: 'string',
-        description: '限定产物类（list / prune 生效）：plot 图、diagnose 指标、convert 单位换算、series 时序切片。',
-        enum: ['plot', 'diagnose', 'convert', 'series'],
+        description: '限定产物类（list / prune 生效）：plot 图、diagnose 指标、convert 单位换算、series 时序切片、qc 质检结果。',
+        enum: ['plot', 'diagnose', 'convert', 'series', 'qc'],
       },
       kind: {
         type: 'string',

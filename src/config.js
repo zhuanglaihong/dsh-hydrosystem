@@ -133,6 +133,8 @@ export const Config = z.object({
   retentionConvertDays: z.natural().default(7),
   /** 时序类产物保留天数；0 表示永不删除。 */
   retentionSeriesDays: z.natural().default(30),
+  /** 质检产物的保留天数；0 表示永不删除（`hydro_qc` 的干净序列与报告）。 */
+  retentionQcDays: z.natural().default(90),
 
   /**
    * 启用的水文包；后续新增包时在此追加。

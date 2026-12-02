@@ -90,6 +90,12 @@ const DEFAULT_RETENTION_DIAGNOSE_DAYS = 90
 const DEFAULT_RETENTION_CONVERT_DAYS = 7
 /** 默认的时序类产物保留天数。 */
 const DEFAULT_RETENTION_SERIES_DAYS = 30
+
+/**
+ * 质检产物的默认保留天数。与 diagnose 同级：一次 clean 可能要重读整段
+ * 上游数据，用户常在多轮分析里回看同一份干净序列。
+ */
+const DEFAULT_RETENTION_QC_DAYS = 90
 /** 默认的启用水文包。 */
 const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils', 'hydrodataset'])
 
@@ -235,6 +241,7 @@ export function normalizeConfig(raw, env = process.env) {
       diagnose: toCount(config.retentionDiagnoseDays, DEFAULT_RETENTION_DIAGNOSE_DAYS),
       convert: toCount(config.retentionConvertDays, DEFAULT_RETENTION_CONVERT_DAYS),
       series: toCount(config.retentionSeriesDays, DEFAULT_RETENTION_SERIES_DAYS),
+      qc: toCount(config.retentionQcDays, DEFAULT_RETENTION_QC_DAYS),
     },
     enabledPackages: asStringArray(config.enabledPackages, DEFAULT_ENABLED_PACKAGES),
     enabledTools: asStringArray(config.enabledTools, []),

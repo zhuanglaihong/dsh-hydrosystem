@@ -162,6 +162,7 @@ export const REQUIRED_IMPORTS = Object.freeze([
   'hydroutils',
   'hydrodataset',
   'hydrodatasource.reader.data_source',
+  'hydrodatasource.cleaner.streamflow_cleaner',
   'aqua_fetch',
 ])
 

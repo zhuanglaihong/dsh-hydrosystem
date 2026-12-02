@@ -164,7 +164,7 @@ describe('normalizeConfig 默认值与形状', () => {
     // D2（specs/02 修订）：默认改为内容哈希 sha256；mtime-size 只作为显式选项。
     assert.equal(config.hashStrategy, 'sha256')
     assert.equal(config.mirrorDir, null)
-    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 7, series: 30 })
+    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 7, series: 30, qc: 90 })
     // P8：数据域默认开启，hydro_dataset 才会注册
     assert.deepEqual(config.enabledPackages, ['hydroutils', 'hydrodataset'])
     assert.deepEqual(config.enabledTools, [])
@@ -259,7 +259,7 @@ describe('normalizeConfig 数值字段（R6）', () => {
       { retentionPlotDays: 'x', retentionDiagnoseDays: -5, retentionConvertDays: '0' },
       ENV_NO_DSH_HOME,
     )
-    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 0, series: 30 })
+    assert.deepEqual(config.retention, { plot: 30, diagnose: 90, convert: 0, series: 30, qc: 90 })
   })
 })
 

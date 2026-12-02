@@ -1106,7 +1106,7 @@ describe('TC-04-15 探测崩溃不等于安装失败', () => {
  * TC-04-21..23 —— 快速路径实测 + hydroutils 硬否决（P2 真机验收）
  * ------------------------------------------------------------------ */
 
-describe('TC-04-21 快速路径必须实测必需 import（hydroutils + 数据层三包）', () => {
+describe('TC-04-21 快速路径必须实测必需 import（hydroutils + 数据层 + 清洗器）', () => {
   test('TC-04-21 state 有效且 import 成功 → ready:true、reused:true，仅一次 -c，不调 pip', async () => {
     const io = createFakeIo()
     await seedState(io, usableState())
@@ -1130,12 +1130,16 @@ describe('TC-04-21 快速路径必须实测必需 import（hydroutils + 数据�
     assert.deepEqual(io.ops, [], '复用路径不得有任何写入')
   })
 
-  test('TC-04-33 快速路径验证脚本必须覆盖 hydroutils + 数据层三包', () => {
+  test('TC-04-33 快速路径验证脚本必须覆盖 hydroutils + 数据层 + 清洗器', () => {
     // 旧实现只 `import hydroutils`：装过 P4 老环境的用户，venv 里没有
     // hydrodataset/aqua_fetch，快速路径仍然判「就绪」，直到调用数据工具才失败。
+    // 之后加 hydro_qc 时又碰到同一类问题：`hydrodatasource.reader.data_source`
+    // 能 import，不等于 `hydrodatasource.cleaner.streamflow_cleaner` 能 import
+    // （后者顶层还 import pywt）。所以清单必须按**能力入口**列，而不是按包名列。
     assert.deepEqual(
       [...IMPORT_CHECK_MODULES],
-      ['hydroutils', 'hydrodataset', 'hydrodatasource.reader.data_source', 'aqua_fetch'],
+      ['hydroutils', 'hydrodataset', 'hydrodatasource.reader.data_source',
+        'hydrodatasource.cleaner.streamflow_cleaner', 'aqua_fetch'],
     )
     // 脚本用 marker + `__import__(name)` 循环（见 provision.js 注释）：直接断模块清单，
     // 不断"某段字符串长什么样"，实现方式改了测试仍然守得住真正的要求。

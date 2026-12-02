@@ -55,6 +55,14 @@ export const ARTIFACT_CLASSES = Object.freeze({
    * 一次切片可能要几分钟），比 convert 贵得多。
    */
   series: Object.freeze({ mirror: false, ttlDays: 30, keepPerKey: 5 }),
+  /**
+   * 质检结果：干净序列（两列 CSV）+ 机读报告。
+   *
+   * 不镜像——reason 同 series：清洗后的序列可能几十 MB，镜像会污染工作区；
+   * 保留 90 天、同 key 5 份，因为一次 clean 需要重读整段上游数据（大流域很慢），
+   * 且用户常在多轮分析里反复回看同一份结果。
+   */
+  qc: Object.freeze({ mirror: false, ttlDays: 90, keepPerKey: 5 }),
 })
 
 /**

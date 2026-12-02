@@ -831,6 +831,12 @@ function guideAction() {
         startWith: 'kind 决定图种；layout 不填默认 auto（不超过 4 条就叠加）',
       },
       {
+        name: 'hydro_qc',
+        purpose: '质检与修复：定位缺测段/恒定段/尖峰/哨兵/越界/时间异常，按策略修复并落干净序列',
+        actions: ['check', 'clean'],
+        startWith: "先 action:'check' 看问题；确定要修再用 action:'clean'（默认 fix:'mask'）",
+      },
+      {
         name: 'hydro_convert',
         purpose: '量纲换算：流量 m^3/s ↔ 径流深 mm/d，面积换算',
         actions: [],

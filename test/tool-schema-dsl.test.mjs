@@ -180,6 +180,7 @@ const DEFINITION_FACTORIES = [
   ['hydroutils/diagnose.js', 'createDiagnoseToolDefinition', {}],
   ['hydroutils/plot.js', 'createPlotToolDefinition', {}],
   ['hydroutils/convert.js', 'createConvertToolDefinition', {}],
+  ['hydroutils/qc.js', 'createQcToolDefinition', { config: {}, env: {}, artifacts: {} }],
   ['hydrodataset/dataset.js', 'createDatasetToolDefinition', { config: {}, io: {} }],
   ['hydrodataset/catalog.js', 'createCatalogToolDefinition', { config: {}, io: {}, invoke: async () => ({}) }],
   ['hydrodataset/series.js', 'createSeriesToolDefinition', { config: {}, io: {}, artifacts: {}, invoke: async () => ({}) }],

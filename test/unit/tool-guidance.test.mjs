@@ -21,6 +21,7 @@ import { createWorkspaceToolDefinition } from '../../src/packages/hydroutils/too
 import { createCatalogToolDefinition } from '../../src/packages/hydrodataset/tools/catalog.js'
 import { createDatasetToolDefinition } from '../../src/packages/hydrodataset/tools/dataset.js'
 import { createSeriesToolDefinition } from '../../src/packages/hydrodataset/tools/series.js'
+import { createQcToolDefinition } from '../../src/packages/hydroutils/tools/qc.js'
 
 const deps = { config: {}, io: {}, artifacts: {}, invoke: async () => ({}) }
 
@@ -33,9 +34,10 @@ const FACTORIES = {
   hydro_catalog: createCatalogToolDefinition,
   hydro_dataset: createDatasetToolDefinition,
   hydro_series: createSeriesToolDefinition,
+  hydro_qc: createQcToolDefinition,
 }
 
-test('8 个工具的描述都写了「不确定先查 guide」', () => {
+test('9 个工具的描述都写了「不确定先查 guide」', () => {
   for (const [name, factory] of Object.entries(FACTORIES)) {
     const definition = factory(deps)
     assert.ok(
@@ -45,7 +47,7 @@ test('8 个工具的描述都写了「不确定先查 guide」', () => {
   }
 })
 
-test('8 个工具的描述都写了「需要用户拍板就列选项，不要自己猜」', () => {
+test('9 个工具的描述都写了「需要用户拍板就列选项，不要自己猜」', () => {
   for (const [name, factory] of Object.entries(FACTORIES)) {
     const description = factory(deps).description
     assert.match(description, /列给用户选/, `${name} 必须说明把候选项交给用户`)

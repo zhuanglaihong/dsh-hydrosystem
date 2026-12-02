@@ -29,6 +29,7 @@ import { registerConvertTool } from './tools/convert.js'
 import { registerDiagnoseTool } from './tools/diagnose.js'
 import { registerInspectTool } from './tools/inspect.js'
 import { registerPlotTool } from './tools/plot.js'
+import { registerQcTool } from './tools/qc.js'
 import { registerWorkspaceTool } from './tools/workspace.js'
 
 /**
@@ -144,6 +145,10 @@ export function registerHydroutils(ctx, deps) {
   }
   if (isToolEnabled('hydro_convert')) {
     disposers.push(registerConvertTool(ctx, toolDeps('./python/convert.py')))
+  }
+  // P-P8 之后：质检（先看后修），与 inspect 同域但会落产物
+  if (isToolEnabled('hydro_qc')) {
+    disposers.push(registerQcTool(ctx, toolDeps('./python/qc.py')))
   }
 
   // specs/04 §3.5 A1：激活即在后台准备环境。

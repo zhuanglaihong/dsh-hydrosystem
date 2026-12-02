@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { ARTIFACT_CLASSES, classPolicy } from '../../src/artifacts/classes.js'
 
 test('TC-03-23 已注册产物类齐全：plot / diagnose / convert / series', () => {
-  assert.deepEqual(Object.keys(ARTIFACT_CLASSES).sort(), ['convert', 'diagnose', 'plot', 'series'])
+  assert.deepEqual(Object.keys(ARTIFACT_CLASSES).sort(), ['convert', 'diagnose', 'plot', 'qc', 'series'])
 })
 
 test('TC-03-23b series 类策略：不镜像、30 天、同 key 保留 5 份', () => {
