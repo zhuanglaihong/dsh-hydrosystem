@@ -690,13 +690,15 @@ test('TC-04-29 status：inactive / 非法 provisioning 一律归一为 null', as
  * 并发安全标记与描述质量
  * ------------------------------------------------------------------ */
 
-test('TC-05-14 WORKSPACE_CONCURRENCY：status/list/datasets 可并发，ensure/prune 不可', () => {
+test('TC-05-14 WORKSPACE_CONCURRENCY：只读类可并发，写盘类不可', () => {
   assert.deepEqual(WORKSPACE_CONCURRENCY, {
     status: true,
     ensure: false,
     list: true,
     prune: false,
     datasets: true,
+    // guide 只读常量表，不起子进程、不写盘
+    guide: true,
   })
   assert.ok(Object.isFrozen(WORKSPACE_CONCURRENCY), '必须是冻结常量，防止运行时被改写')
   // 与 action 枚举一一对应，避免新增 action 时漏标
@@ -716,7 +718,7 @@ test('TC-05-17 description：datasets 不得承诺“已登记数据集”（W7�
   )
 })
 
-test('TC-05-15 description：含五个 action 各自一句用途，以及四条必备信息', () => {
+test('TC-05-15 description：含每个 action 各自一句用途，以及四条必备信息', () => {
   const lines = WORKSPACE_DESCRIPTION.split('\n')
 
   for (const action of WORKSPACE_ACTIONS) {

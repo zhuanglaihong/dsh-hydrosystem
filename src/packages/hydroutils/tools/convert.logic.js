@@ -24,6 +24,7 @@
  */
 
 import { isAbsolute, join as joinPath, resolve as resolvePath, sep } from 'node:path'
+import { DECISION_GUIDE } from '../../../data/guidance.js'
 
 import {
   DEFAULT_ALLOW_DATA_OUTSIDE_WORKSPACE,
@@ -180,6 +181,8 @@ export const CONVERT_DESCRIPTION = [
   '换算后会把结果反算回源单位做往返自检（相对误差 > 1e-9 视为"单位搞反"并报 INTERNAL）。',
   '缺测原样保留、不参与统计；小数据（≤ maxInlineSamples）同时返回 inline，大数据只落产物。',
   '环境未准备时会报 ENV_NOT_READY，先调用 hydro_workspace({action:"ensure"}) 再重试。',
+  '',
+  DECISION_GUIDE,
 ].join('\n')
 
 /** 内联样本下限：单个元素就是合法序列（换算不需要相关性）。 */

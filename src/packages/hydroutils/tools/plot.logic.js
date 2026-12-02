@@ -21,6 +21,7 @@
  */
 
 import { isAbsolute, join, resolve as resolvePath, sep } from 'node:path'
+import { DECISION_GUIDE } from '../../../data/guidance.js'
 
 import {
   DEFAULT_ALLOW_DATA_OUTSIDE_WORKSPACE,
@@ -28,7 +29,13 @@ import {
   DEFAULT_MAX_INPUT_BYTES,
 } from '../../../config.normalize.js'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
-import { datasetNotes, prepareDataSpec, prepareDataSpecList, sharedDatasetName } from '../../../data/series-resolver.js'
+import {
+  datasetLabel,
+  datasetNotes,
+  prepareDataSpec,
+  prepareDataSpecList,
+  sharedDatasetName,
+} from '../../../data/series-resolver.js'
 import { isSpecPathAllowed, readableRoots } from './dataspec-roots.js'
 import { artifactRoot } from '../../../artifacts/layout.js'
 // 单位表以 convert 为**单一事实来源**（specs/08 §2.4 / 边界条款 B9）：
@@ -134,6 +141,8 @@ export const PLOT_DESCRIPTION = [
   '',
   '返回 images 数组（每张图含 path、artifactId、basinIds、width、height、bytes，镜像成功时含 workspacePath）。',
   '环境未准备时会报 ENV_NOT_READY，先调用 hydro_workspace({action:"ensure"}) 再重试。',
+  '',
+  DECISION_GUIDE,
 ].join('\n')
 
 /* ------------------------------------------------------------------ *
@@ -245,9 +254,9 @@ export async function handlePlot(args, deps) {
       throw invalidField('flows', 'kind=rainfall_runoff 需要 flows（一条或多条径流序列 DataSpec）。')
     }
     rainfallSpec = assertDataSpec(preparedRainfall, 'rainfall', maxInlineSamples)
-    flowItems = normalizeSeriesList(preparedFlows, 'flows', maxInlineSamples)
+    flowItems = normalizeSeriesList(withDatasetLabels(preparedFlows), 'flows', maxInlineSamples)
   } else {
-    items = normalizeSeriesList(preparedSeries, 'series', maxInlineSamples)
+    items = normalizeSeriesList(withDatasetLabels(preparedSeries), 'series', maxInlineSamples)
     if (kind === 'scatter' && items.length < 2) {
       throw new HydroToolError(
         ERROR_CODES.INVALID_INPUT,
@@ -747,6 +756,39 @@ function assertDataSpec(raw, side, maxInlineSamples) {
  * @returns {SeriesItem[]}
  * @throws {HydroToolError} `INVALID_INPUT`。
  */
+/**
+ * dataset 形态的图例名补回序列条目上（`{dataset, basinId, variable, label}`）。
+ *
+ * `label` 不是 DataSpec 的一部分：物化器把它侧挂在解析结果上（`datasetLabel()`），
+ * 而 `normalizeSeriesList()` 是从**原始入参对象**上读 `label` 的，所以在这里补一次。
+ * 只加一个字段、不改其它内容，下游 `assertDataSpec` 会忽略它。
+ *
+ * @param {unknown} value - 单条或数组（`prepareDataSpec(List)` 的返回值）。
+ * @returns {unknown}
+ */
+function withDatasetLabels(value) {
+  const wasArray = Array.isArray(value)
+  const list = wasArray ? /** @type {any[]} */ (value) : value === undefined || value === null ? [] : [value]
+  /** @type {any[]} */
+  const out = []
+  let changed = false
+  for (const item of list) {
+    if (!isPlainObject(item) || typeof item.label === 'string') {
+      out.push(item)
+      continue
+    }
+    const label = datasetLabel(item)
+    if (label === undefined) {
+      out.push(item)
+      continue
+    }
+    changed = true
+    out.push({ ...item, label })
+  }
+  if (!changed) return value
+  return wasArray ? out : out[0]
+}
+
 function normalizeSeriesList(raw, field, maxInlineSamples) {
   if (!Array.isArray(raw)) {
     throw new HydroToolError(

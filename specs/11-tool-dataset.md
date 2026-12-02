@@ -138,6 +138,12 @@ rev1 把它放在 `stateRoot/datasets/`（插件空间，卸载即消失）是�
     missing: string[],                   // 缺失项，如 ['attributes/attributes.csv']
     license: string | null,
     preparedAt: string | null,
+    resolvedFrom: string | null,         // 原始给的路径与最终 uri 不同时有值（R21）
+    resolvedHow: 'as-given' | 'ascend-N' | 'descend-N',
+    layoutVerified: boolean,             // 目录骨架是否核对过（未核对 ≠ 不能读）
+    // 这个数据集能调哪些动作（选择题的选项来源，见 R15b）。与 readers.js 的
+    // actionsForReader() 同源，不许两处各写一份。
+    supportedActions: { catalog: string[], series: string[] },
   },
   hints: string[],
 }
@@ -250,6 +256,7 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | R12 | **并发安全**（字段名 `isConcurrencySafe`，与既有工具一致）：`list`=true、`status`=true；`register_local`=false、`download`=false、`create_template`=false、`remove`=false |
 | R13 | `download` 为长任务：超时用 `installTimeoutMs` 同量级（默认 900s），进度写 `<stateRoot>/download-progress.json` |
 | R14 | `status` 对 `ready:false` 必须给 `missing` 数组，不能只说"未就绪" |
+| R15b | **`status` 必须回 `supportedActions`**（`{catalog, series}`）：模型不该靠"调一次、看报错"反推这个数据集能干什么。表来自 `src/data/readers.js` 的 `actionsForReader()`，与 Python 侧 `_require_object_ids_support()` 必须一致（`grdc`/`crd`/`rsvrinflow` 没有 `read_object_ids`；`grdc`/`crd`/`rsvrinflow`/`station`/`forecast` 不走 `read_ts`） |
 
 ## 4. 错误与 hints
 
@@ -312,6 +319,8 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | TC-11-28 | 登记缺 units info 的自制数据集 | `ready:false` + hint 点名缺哪个文件（不是"就绪"） |
 | TC-11-29 | `create_template` 传 `basins:["basin-a"]` | `INVALID_INPUT` + hint 说明上游缓存正则限制，不写任何文件 |
 | TC-11-30 | `status` 发现目录里已有非法 id 文件名 | hint 点名这些 id 会被读成空数据集 |
+| TC-11-43 | `status {id:'camels_us'}`（reader=camels_us） | `supportedActions.catalog` 含 object_ids/attributes/area/mean_prcp、`series` 为 `['read_ts','read_multi']`；整体仍含 `output.schema`（R15b） |
+| TC-11-44 | `status` 一个 grdc 数据集 | `supportedActions.catalog` 为空、`series:['read_grdc']`（不许推荐必然会 AttributeError 的动作） |
 | TC-11-31 | `register_local` 就地扫元信息 | 登记表与返回值都带 `basinCount` / `timeRange` / `variables` |
 | TC-11-32 | CSV 列名与 units info 交集为空 | `ready:false` + hint 说"列名改成与登记名完全一致" |
 | TC-11-33 | 上游缓存里是空变量批次 | 清理该数据集缓存、重试一次成功，`warnings` 披露清理数量 |

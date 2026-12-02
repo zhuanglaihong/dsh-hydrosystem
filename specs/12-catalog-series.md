@@ -11,7 +11,7 @@
 
 三大交付：
 1. **hydro_catalog**：7 个 action，只读元数据（流域 ID、属性、面积、雨量、站点/拓扑/水库信息），**不落产物**。
-2. **hydro_series**：5 个 action，取时序，落产物（新产物类 `series`）。
+2. **hydro_series**：6 个 action，取时序，落产物（新产物类 `series`）。
 3. **DataSpec 第三形态**：让 4 个消费工具直接吃数据集引用，不必先导出 CSV。
 
 ### 1.1 上游事实（本节是 rev2 的核心修订，全部核对自 0.3.0 wheel）
@@ -267,6 +267,7 @@ DataSpec{dataset,basinId,variable}
 | R20 | 物化 CSV 落在 `<cacheRoot>/series/<key16>.csv`，同键 `.json` 副文件记 `unit`/`rows`；该目录是可信根，消费工具的边界检查必须豁免它（否则物化文件会被判越界）。豁免必须**两侧都做**：JS 侧 `isSpecPathAllowed()`，且把同一目录作为 `allowedRoots` 传给 Python（每个脚本各自 `realpath` 复核，漏传就报「path 越界」——真机事故）。白名单只认显式列出的目录，不放宽整个 `cacheRoot`。 |
 | R20b | 产物归属：数据集形态喂进来的语料，`hydro_plot` / `hydro_convert` 的产物应落在 `<artifactsDir>/<dataset>/…`。未显式给 `dataset` 参数时，若所有 DataSpec 都指向同一数据集，就取该名字；混用多个数据集则回退原派生逻辑（`auto-<父目录>-<hash8>`）。 |
 | R26 | **物化告警必须传达到用户**：Python 在裁剪区间（请求超出数据集覆盖范围）时返回 `warnings`，信封层的告警不能到此为止。实现用 `WeakMap` 把告警挂在解析后的 DataSpec 上（**不能**给返回对象加字段：`assertDataSpec` 对未知字段报 `INVALID_INPUT`），四个消费工具通过 `datasetNotes(spec)` 取到并并入自己的 `warnings`。 |
+| R27 | **dataset 形态也要能起图例名**：`{dataset, basinId, variable, label?}` 的 `label` 是表现字段，不是 DataSpec 的一部分。实现同 R26 用 `WeakMap` 侧挂（`datasetLabel(spec)`），**不得**变成解析结果的自有字段——`assertDataSpec` 会按未知字段拒绝。真机事故：`hydro_plot` 用 dataset 形态起名时报「input 的 dataset 形态只接受 dataset / basinId / variable / timeRange / unit，不认识 "label"」。 |
 | R22 | **reader ↔ action 必须显式配对**：`read_forecast` 只对 `forecast`、`read_station_ts` 只对 `station`、`read_grdc` 只对 `grdc`、`read_rsvr_inflow` 只对 `rsvrinflow`；不匹配 → `INVALID_INPUT` 并点名适用的 reader。否则用户拿到 `AttributeError: 'X' object has no attribute 'read_station_ts_xrdataset'` 这种既看不懂也改不了的 INTERNAL。 |
 | R23 | **显式 `timeUnit` 不在数据集的 `unit_map` 里时不得静默改用别的步长**：调用方与产物 meta 记着 requested，实际写另一段步长的数据会造成两处不一致。必须 `INVALID_INPUT` 并列出可用值。 |
 | R24 | **日历日期必须校验**：`2024-02-30` 能过"月 1..12 / 日 1..31"这层，随后 pandas 抛 `TypeError: cannot do slice indexing on DatetimeIndex` → INTERNAL。必须按闰年规则算出当月天数并在 JS 侧拒绝。 |
@@ -329,6 +330,8 @@ DataSpec{dataset,basinId,variable}
 | TC-12-46 | — | `input.timeRange:['2024-02-30','2024-03-01']` | `INVALID_INPUT`「不是合法日期」（R24）；`2024-02-29` 合法 |
 | TC-12-47 | 单位 mm/d 的数据集 | `{dataset, basinId, variable, unit:'mm/h'}` | `UNIT_MISMATCH`，且不起 Python 子进程（R25） |
 | TC-12-48 | 数据集覆盖 2020-01 整月 | `{dataset, basinId, variable, timeRange:['2020-01-01','2020-12-31']}` | 物化成功；`datasetNotes(spec)` 含「已裁剪」；consumers 的 `warnings` 里看得到（R26） |
+| TC-12-49 | 已登记数据集 | `hydro_series {action:'read_grdc', dataset:<selfmade>}` | `INVALID_INPUT` 点名 reader 与 `supportedActions`（R22）；`hydro_dataset status` 的 `supportedActions` 与实际能调的 action 一致 |
+| TC-12-50 | 数据集覆盖 2020-01 整月 | `plot series:[{dataset,basinId,variable,label:'上游站'}]` | 图例显示「上游站」；`datasetLabel(spec)` 可取到，且 `label` **不出现**在解析后的 DataSpec 自有字段里（否则 `assertDataSpec` 判未知字段）（R27） |
 | TC-12-38 | `_format_times_series` 三种入参 | 单测 | Series / DatetimeIndex / 空数组都返回 `list` |
 | TC-12-39 | 物化单 id 单变量 | 单测 | CSV 为 `time,value` 两列，缺测写空单元格 |
 | TC-12-40 | 物化缓存在会话工作区之外 | 四工具真机 | `allowedRoots` 同时下发给 Python；白名单内的路径通过、白名单外仍拒（R20） |

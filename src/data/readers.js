@@ -166,3 +166,59 @@ export const STREAMFLOW_UNIT_BY_TIME_UNIT = Object.freeze({
   '8D': 'mm/8d',
   '1M': 'mm/M',
 })
+// ----------------------------------------------------------------------
+// reader → 支持的 action（"选择题的选项来源"）
+// ----------------------------------------------------------------------
+
+/**
+ * 上游**没有** `read_object_ids` 的 reader（0.3.0 源码核对）。
+ *
+ * 这三个只继承 `HydroData`，`catalog` 的 object_ids / attributes / area /
+ * mean_prcp 都建立在 `read_object_ids()` 之上，直接调会 `AttributeError`。
+ * Python 侧 `_require_object_ids_support()` 与这里必须一致（有测试守护）。
+ * @type {readonly string[]}
+ */
+export const READERS_WITHOUT_OBJECT_IDS = Object.freeze(['grdc', 'crd', 'rsvrinflow'])
+
+/**
+ * 有专门时序读取方法、**不能**用通用 `read_ts` 的 reader。
+ *
+ * `read_ts` 走 `obj.read_ts_xrdataset(...)`：`grdc`/`crd`/`rsvrinflow` 没有这个方法
+ * （只有 `read_streamflow_xrdataset` / `read_rsvr_inflow`），`station` 与 `forecast`
+ * 则各有专用方法（维度名也不同：`station` 不是 `basin`）。
+ * @type {readonly string[]}
+ */
+export const READERS_WITHOUT_READ_TS = Object.freeze(['grdc', 'crd', 'rsvrinflow', 'station', 'forecast'])
+
+/**
+ * 某个 reader 实际支持哪些 action。
+ *
+ * 存在的意义：**不问模型、不让模型试错**——`hydro_dataset status` 直接回这张表，
+ * 模型（和用户）一眼就能看到"这个数据集能用哪几个动作"。原先只能靠调用失败后
+ * 的报错反推，多花一轮对话。
+ *
+ * @param {unknown} reader
+ * @returns {{catalog: string[], series: string[]}}
+ */
+export function actionsForReader(reader) {
+  const name = typeof reader === 'string' ? reader : ''
+  const known = isKnownReader(name)
+  if (!known) return { catalog: [], series: [] }
+
+  const catalog = []
+  if (!READERS_WITHOUT_OBJECT_IDS.includes(name)) {
+    catalog.push('object_ids', 'attributes', 'area', 'mean_prcp')
+  }
+  if (name === 'station') catalog.push('station_info')
+  if (name === 'tghydro') catalog.push('tg_info')
+  if (name === 'crd') catalog.push('crd_info')
+
+  const series = []
+  if (!READERS_WITHOUT_READ_TS.includes(name)) series.push('read_ts', 'read_multi')
+  if (name === 'forecast') series.push('read_forecast')
+  if (name === 'station') series.push('read_station_ts')
+  if (name === 'grdc') series.push('read_grdc')
+  if (name === 'rsvrinflow') series.push('read_rsvr_inflow')
+
+  return { catalog, series }
+}

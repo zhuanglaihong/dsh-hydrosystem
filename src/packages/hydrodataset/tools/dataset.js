@@ -21,6 +21,7 @@
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { DECISION_GUIDE } from '../../../data/guidance.js'
 
 import {
   DATASET_ACTIONS,
@@ -222,6 +223,26 @@ const STATUS_BRANCH = {
         resolvedHow: { type: 'string', required: true, description: '数据根判定方式：as-given，或 ascend-N / descend-N（相对你给的路径上溯/下沉 N 层）。' },
         layoutVerified: { type: 'boolean', required: true, description: '数据根是否经核对过的目录骨架验证过。' },
         preparedAt: { ...nullableString(), required: true, description: '数据准备/下载完成时间（ISO8601）；未知为 null。' },
+        supportedActions: {
+          type: 'object',
+          additionalProperties: false,
+          required: true,
+          description: '这个数据集实际支持的 action（catalog 与 series 分开列）。按它选 action，不要试错。',
+          properties: {
+            catalog: {
+              type: 'array',
+              items: { type: 'string' },
+              required: true,
+              description: '可用的 hydro_catalog action；空数组表示该 reader 不支持元数据查询。',
+            },
+            series: {
+              type: 'array',
+              items: { type: 'string' },
+              required: true,
+              description: '可用的 hydro_series action；空数组表示该 reader 只能取元数据。',
+            },
+          },
+        },
       },
     },
     hints: HINTS_PROPERTY,
@@ -301,6 +322,8 @@ export function createDatasetToolDefinition(deps) {
       '  只返回 requiresUserConsent 与预计体积——必须先把体积告诉用户并得到同意。',
       '',
       '典型流程：register_local → hydro_catalog 看流域/属性 → hydro_series 取时序 → hydro_diagnose / hydro_plot。',
+      '',
+      DECISION_GUIDE,
     ].join('\n'),
     parameters: {
       action: {

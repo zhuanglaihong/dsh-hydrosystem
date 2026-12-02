@@ -81,7 +81,11 @@ kind: string            # 可选过滤：public / selfmade / station / event / �
 id: string              # 必填
 ```
 
-返回：id、ready（bool）、basinCount、timeRange、variables（含原始单位）、path、缺失项列表。
+返回：id、ready（bool）、basinCount、timeRange、variables（含原始单位）、path、缺失项列表、
+`supportedActions`（`{catalog, series}`：这个数据源能调哪些动作，是"选择题"的选项来源）。
+
+不要靠"调一次看报错"来发现某个动作不可用——先看 `supportedActions`；不确定该用哪个工具时先看
+`hydro_workspace({action:'guide'})`。
 
 ### 1.4 remove（移除登记）
 

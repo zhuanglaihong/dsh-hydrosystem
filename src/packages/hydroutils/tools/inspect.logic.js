@@ -22,6 +22,7 @@
  */
 
 import { isAbsolute, resolve as resolvePath, sep } from 'node:path'
+import { DECISION_GUIDE } from '../../../data/guidance.js'
 
 import {
   DEFAULT_ALLOW_DATA_OUTSIDE_WORKSPACE,
@@ -106,6 +107,8 @@ export const INSPECT_DESCRIPTION = [
     + '同类 warning 会按 code 聚合（带数量与示例），不会每列刷一条。',
   '超过 maxInspectColumns（默认 500）的宽表只返回前 N 列，并给 columnsTruncated/columnsTotal。',
   '环境未准备时会报 ENV_NOT_READY，先调用 hydro_workspace({action:"ensure"}) 再重试。',
+  '',
+  DECISION_GUIDE,
 ].join('\n')
 
 /** 内联样本的硬下限（少于 2 个无法判断步长/常量等）。 */

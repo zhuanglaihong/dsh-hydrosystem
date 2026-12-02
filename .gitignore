@@ -28,6 +28,7 @@ test/robustness/.tmp/
 .smoke-p4/
 .smoke-p8-2/
 .smoke-p8-3/
+.smoke-determinism/
 
 # Python 字节码
 __pycache__/

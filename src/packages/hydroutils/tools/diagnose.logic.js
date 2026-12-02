@@ -21,6 +21,7 @@
  */
 
 import { isAbsolute, resolve as resolvePath, sep } from 'node:path'
+import { DECISION_GUIDE } from '../../../data/guidance.js'
 
 import {
   DEFAULT_ALLOW_DATA_OUTSIDE_WORKSPACE,
@@ -95,6 +96,8 @@ export const DIAGNOSE_DESCRIPTION = [
   '返回 metrics（仅请求的键，无法计算时为 null）、nValid、nMissing、nDropped',
   '（因时间无交集/重复时间/timeRange 未参与的行数），以及 observed/simulated 各侧文件真实行数。',
   '环境未准备时会报 ENV_NOT_READY，先调用 hydro_workspace({action:"ensure"}) 再重试。',
+  '',
+  DECISION_GUIDE,
 ].join('\n')
 
 /** 内联样本的硬下限：少于 2 个样本无法算相关系数（spec R8）。 */

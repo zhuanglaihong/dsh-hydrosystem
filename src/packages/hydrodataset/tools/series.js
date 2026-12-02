@@ -20,6 +20,7 @@
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { DECISION_GUIDE } from '../../../data/guidance.js'
 
 import { SERIES_ACTIONS, SERIES_CONCURRENCY, handleSeriesAction } from './series.logic.js'
 
@@ -230,6 +231,8 @@ export function createSeriesToolDefinition(deps) {
       '',
       '典型流程：hydro_catalog {action:"object_ids"} → hydro_series {action:"read_ts"} '
       + '→ hydro_diagnose。',
+      '',
+      DECISION_GUIDE,
     ].join('\n'),
     parameters: {
       action: ACTION_PROPERTY,

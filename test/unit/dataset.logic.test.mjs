@@ -521,6 +521,25 @@ describe('hydro_dataset.list / status / remove（TC-11-16…22）', () => {
     assert.deepEqual(result.dataset.missing, [])
   })
 
+  it('TC-11-43 status 回 supportedActions（选择题的选项来源）', async () => {
+    const io = selfmadeIo()
+    await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })
+
+    const result = await run(io, { action: 'status', id: 'my-basins' })
+    assert.deepEqual(result.dataset.supportedActions, {
+      catalog: ['object_ids', 'attributes', 'area', 'mean_prcp'],
+      series: ['read_ts', 'read_multi'],
+    })
+  })
+
+  it('TC-11-44 grdc 数据集不许推荐 object_ids 类动作', async () => {
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR, join(DATASETS_DIR, 'grdc-set')] })
+    await run(io, { action: 'register_local', id: 'grdc-set', reader: 'grdc', path: join(DATASETS_DIR, 'grdc-set') })
+
+    const result = await run(io, { action: 'status', id: 'grdc-set' })
+    assert.deepEqual(result.dataset.supportedActions, { catalog: [], series: ['read_grdc'] })
+  })
+
   it('status 数据目录被删 → ready:false 并列出缺失项', async () => {
     const io = selfmadeIo()
     await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins'), timeUnit: '1D' })

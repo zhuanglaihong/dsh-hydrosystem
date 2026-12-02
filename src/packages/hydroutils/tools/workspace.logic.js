@@ -18,6 +18,8 @@
  */
 
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
+import { DECISION_GUIDE } from '../../../data/guidance.js'
+import * as readersModule from '../../../data/readers.js'
 
 /* ------------------------------------------------------------------ *
  * 常量（单一事实来源：workspace.js 从这里取值）
@@ -25,10 +27,10 @@ import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/e
 
 /**
  * 合法 action 枚举，顺序即文档顺序（status → ensure → list → prune → datasets）。
- * @type {readonly ['status', 'ensure', 'list', 'prune', 'datasets']}
+ * @type {readonly ['status', 'ensure', 'list', 'prune', 'datasets', 'guide']}
  */
 export const WORKSPACE_ACTIONS = Object.freeze(
-  /** @type {const} */ (['status', 'ensure', 'list', 'prune', 'datasets']),
+  /** @type {const} */ (['status', 'ensure', 'list', 'prune', 'datasets', 'guide']),
 )
 
 /**
@@ -38,7 +40,7 @@ export const WORKSPACE_ACTIONS = Object.freeze(
  * 允许并行以缩短模型的一轮等待。
  * `workspace.js` 的 `isConcurrencySafe` **必须**从这里取值，不得另写字面量。
  *
- * @type {Readonly<Record<'status'|'ensure'|'list'|'prune'|'datasets', boolean>>}
+ * @type {Readonly<Record<'status'|'ensure'|'list'|'prune'|'datasets'|'guide', boolean>>}
  */
 export const WORKSPACE_CONCURRENCY = Object.freeze({
   status: true,
@@ -46,6 +48,7 @@ export const WORKSPACE_CONCURRENCY = Object.freeze({
   list: true,
   prune: false,
   datasets: true,
+  guide: true,
 })
 
 /**
@@ -59,14 +62,17 @@ export const WORKSPACE_CONCURRENCY = Object.freeze({
 export const WORKSPACE_DESCRIPTION = [
   '管理本插件的 Python 运行环境与产物库，是环境/产物相关操作的唯一入口。',
   '',
-  '五个 action：',
+  '六个 action：',
   '- status：只读查看环境是否就绪、解释器来源、可用图种与产物占用，不会修改任何东西。',
   '- ensure：准备 Python 环境（首次约 3–8 分钟，需网络）；已就绪时立即返回、不重复安装。',
   '- list：按数据集/流域/产物类筛选历史产物，返回路径与体积，默认每页 20 条。',
   '- prune：按保留期清理过期产物，默认真删；先传 dryRun:true 可预演清单。',
   '- datasets：列出已登记的数据集（id / kind / reader / path / basinCount / timeRange）；用 hydro_dataset 登记新数据集，用 list 看产物。',
+  '- guide：列出全部工具的能力清单（每个工具的 action、每个 reader 能调哪些 action、典型流程），不确定该用哪个工具或参数时先看它。',
   '',
   '产物按数据集/流域组织在 $DSH_HOME 下，不在当前工作区；工作区里只有图的镜像副本。',
+  '',
+  DECISION_GUIDE,
 ].join('\n')
 
 /** `list` 默认每页条数。 */
@@ -220,6 +226,8 @@ export async function handleWorkspaceAction(args, deps) {
       return pruneAction(input, safeDeps)
     case 'datasets':
       return datasetsAction(safeDeps)
+    case 'guide':
+      return guideAction()
     /* c8 ignore next 2 -- assertAction 已保证不可达 */
     default:
       throw invalidAction(action)
@@ -233,7 +241,7 @@ export async function handleWorkspaceAction(args, deps) {
 /**
  * 校验并归一 `action`（R1）。
  * @param {unknown} raw
- * @returns {'status'|'ensure'|'list'|'prune'|'datasets'}
+ * @returns {'status'|'ensure'|'list'|'prune'|'datasets'|'guide'}
  * @throws {HydroToolError} `INVALID_INPUT`，message 列出五个合法值。
  */
 function assertAction(raw) {
@@ -761,6 +769,102 @@ function describeRetention(retention) {
  * @param {WorkspaceDeps} deps
  * @returns {Promise<Record<string, any>>}
  */
+/**
+ * `guide`：一次把"有哪些工具、每个工具能做什么、什么数据能用哪些动作"列全。
+ *
+ * 存在理由（用户明确要求「确定性交给 agent、不要让模型猜」）：模型第一次接触
+ * 这套工具时，参数含义、action 与数据集的搭配都属于**可枚举的事实**，不应该
+ * 靠试错或推测。返回体同时是"给用户的选择题"的选项来源——模型可以把它整理成
+ * 三五个选项问用户，而不是让用户填空。
+ *
+ * @returns {Record<string, any>}
+ */
+function guideAction() {
+  const { PUBLIC_READERS, SELFMADE_READERS, actionsForReader, kindForReader } = readersModule
+  /** @type {Array<{reader: string, kind: string}>} */
+  const readers = [...PUBLIC_READERS, ...SELFMADE_READERS]
+    .sort()
+    .map((reader) => ({ reader, kind: String(kindForReader(reader) ?? '') }))
+    .map((item) => ({
+      reader: item.reader,
+      kind: item.kind,
+      actions: actionsForReader(item.reader),
+    }))
+
+  return {
+    action: 'guide',
+    tools: [
+      {
+        name: 'hydro_dataset',
+        purpose: '登记数据集、生成自制数据骨架、下载公开数据集、查看/移除登记',
+        actions: ['register_local', 'download', 'create_template', 'list', 'status', 'remove'],
+        startWith: 'register_local 登记已有目录；create_template 从零建自制数据集骨架',
+      },
+      {
+        name: 'hydro_catalog',
+        purpose: '查元数据：流域/站点清单、属性列、面积、年均降水、站点映射、河网、水库',
+        actions: ['object_ids', 'attributes', 'area', 'mean_prcp', 'station_info', 'tg_info', 'crd_info'],
+        startWith: '先 object_ids 拿到 id，再按需查 area / attributes / mean_prcp',
+      },
+      {
+        name: 'hydro_series',
+        purpose: '把时序读成 CSV 产物（可再喂给 inspect / diagnose / plot）',
+        actions: ['read_ts', 'read_multi', 'read_forecast', 'read_station_ts', 'read_grdc', 'read_rsvr_inflow'],
+        startWith: 'read_ts 最常用；跨数据集用 read_multi；其余动作按 reader 选',
+      },
+      {
+        name: 'hydro_inspect',
+        purpose: '数据体检：行数、步长、缺测率、极值、异常（不改数据）',
+        actions: [],
+        startWith: '拿到任何 CSV/内联/dataset 形态的数据，先跑一次 inspect',
+      },
+      {
+        name: 'hydro_diagnose',
+        purpose: '算 NSE / KGE / RMSE / Bias / ubRMSE / Corr / R2 / FHV / FLV',
+        actions: [],
+        startWith: '给 observed + simulated 两条序列，metrics 可子集',
+      },
+      {
+        name: 'hydro_plot',
+        purpose: '出图：时序、降水-径流、散点、箱线、ECDF、热图、FDC、地图',
+        actions: ['timeseries', 'rainfall_runoff', 'scatter', 'box', 'ecdf', 'heatmap', 'fdc', 'map'],
+        startWith: 'kind 决定图种；layout 不填默认 auto（不超过 4 条就叠加）',
+      },
+      {
+        name: 'hydro_convert',
+        purpose: '量纲换算：流量 m^3/s ↔ 径流深 mm/d，面积换算',
+        actions: [],
+        startWith: '跨量纲（体积流量 ↔ 深度）必须给 area',
+      },
+      {
+        name: 'hydro_workspace',
+        purpose: '环境与产物管理：状态、装环境、列产物、清理、列数据集、本清单',
+        actions: ['status', 'ensure', 'list', 'prune', 'datasets', 'guide'],
+        startWith: '不确定就调 guide；环境没装好用 ensure',
+      },
+    ],
+    readers,
+    workflow: [
+      '1. hydro_dataset register_local 登记数据目录（公开数据集省略 path，默认 <datasetsDir>/<id>）',
+      '2. hydro_dataset status 看 ready / basinCount / timeRange / supportedActions',
+      '3. hydro_catalog object_ids 拿到要分析的流域或站点 id',
+      '4. hydro_series read_ts 读成 CSV（或直接在 plot/inspect/diagnose 里用 dataset 形态）',
+      '5. hydro_plot / hydro_diagnose / hydro_inspect 消费数据',
+    ],
+    askUserInsteadOfGuessing: [
+      '流域/站点 id 有多个候选时：列出前几个让用户选，不要自己挑一个',
+      '变量名不确定时：先 hydro_catalog attributes 或 dataset status 的 variables，再让用户确认',
+      '时间范围超出数据范围时：报告真实范围，让用户决定裁剪还是换区间',
+      'kind / metrics 这类枚举参数：把可选项（guide 的 tools[].actions 或 metrics 列表）摆给用户选',
+      '多个数据集都能用时：列出 dataset list 的 id 与 kind，让用户指定',
+    ],
+    hints: [
+      '工具描述与这里的清单是同一份事实；两者冲突时以返回体为准并反馈。',
+      '任何 action 用错都会得到可行动的报错（例如"该 reader 不支持 read_grdc"），但那要多花一轮——先查 guide 更快。',
+    ],
+  }
+}
+
 async function datasetsAction(deps) {
   if (typeof deps.datasets?.list !== 'function') {
     return {

@@ -27,6 +27,10 @@ export const DATASET_SPEC_KEYS = Object.freeze([
   'variable',
   'timeRange',
   'unit',
+  // `label` 不是 DataSpec 的一部分，而是"图例名"这类表现字段。放行它是为了让
+  // dataset 形态和 path 形态一样能起名；值本身由 `datasetLabel()` 侧挂（见下），
+  // 不会混进下游 `assertDataSpec` 的严格字段白名单。
+  'label',
 ])
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/
@@ -329,6 +333,8 @@ export function createDatasetResolver({ config, io, invoke }) {
     if (!isDatasetSpec(spec)) return spec
     if (!isPlainObject(spec)) return spec
     const normalized = normalizeDatasetSpec(/** @type {any} */ (spec))
+    // 表现字段不进 DataSpec（下游会按"未知字段即报错"校验），单独挂在返回值上。
+    const label = typeof spec.label === 'string' && spec.label.trim() !== '' ? spec.label.trim() : null
 
     const found = await readDatasetRecord(io, config.registryDir, normalized.dataset)
     if (found.ok !== true) {
@@ -400,7 +406,7 @@ export function createDatasetResolver({ config, io, invoke }) {
 
     if (await io.fs.exists(target)) {
       const cached = await readSidecar(io, sidecar)
-      return buildResolved(effective, target, cached, true)
+      return buildResolved(effective, target, cached, true, label)
     }
 
     // 物化：真的要起 Python（要构造上游 reader）。
@@ -415,7 +421,7 @@ export function createDatasetResolver({ config, io, invoke }) {
       invoke,
     })
     await writeSidecar(io, sidecar, data)
-    return buildResolved(effective, target, data, false)
+    return buildResolved(effective, target, data, false, label)
   }
 }
 
@@ -442,6 +448,28 @@ export function datasetNotes(spec) {
 }
 
 /**
+ * 物化时用户给的图例名（`{dataset, basinId, variable, label}` 里的 label）。
+ *
+ * 与 `datasetNotes` 同样的理由用 WeakMap：解析后的 DataSpec 要过
+ * `assertDataSpec` 的严格字段白名单，多一个 `label` 就变成 `INVALID_INPUT`；
+ * 但绘图确实需要这个名字（真机报过"dataset 形态不认识 label"）。
+ *
+ * @type {WeakMap<object, string>}
+ */
+const DATASET_LABELS = new WeakMap()
+
+/**
+ * 取某个已解析 DataSpec 上挂的图例名（没有则 `undefined`）。
+ *
+ * @param {unknown} spec
+ * @returns {string|undefined}
+ */
+export function datasetLabel(spec) {
+  if (spec === null || typeof spec !== 'object') return undefined
+  return DATASET_LABELS.get(/** @type {object} */ (spec))
+}
+
+/**
  * 从登记表里读出某个变量的声明单位。
  *
  * 登记表的 `variables` 是 `{变量名: 单位}`；自制数据来自 `units_info.json`，
@@ -465,7 +493,7 @@ function readDeclaredUnit(record, variable) {
  * @param {boolean} cached
  * @returns {Record<string, any>}
  */
-function buildResolved(spec, path, info, cached) {
+function buildResolved(spec, path, info, cached, label = null) {
   /** @type {Record<string, any>} */
   const resolved = {
     path,
@@ -485,6 +513,7 @@ function buildResolved(spec, path, info, cached) {
   if (cached && info !== null) resolved.cached = true
   const notes = Array.isArray(info?.notes) ? info.notes.map(String) : []
   if (notes.length > 0) DATASET_NOTES.set(resolved, notes)
+  if (typeof label === 'string' && label !== '') DATASET_LABELS.set(resolved, label)
   return resolved
 }
 

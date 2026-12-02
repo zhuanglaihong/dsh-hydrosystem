@@ -98,6 +98,31 @@ test('list / datasets / prune 分支输出符合 schema', async () => {
     assert.deepEqual(errors, [], `action=${action} 输出不符合 schema：\n${errors.join('\n')}`)
   }
 })
+test('guide 分支输出符合 schema，且覆盖全部 8 个工具 / 全部 reader', async () => {
+  const value = await handleWorkspaceAction({ action: 'guide' }, createDeps('system'))
+  assert.deepEqual(validate(value, outputSchema), [])
+  assert.equal(value.tools.length, 8, 'guide 必须列出全部 8 个工具')
+  assert.ok(value.readers.length >= 38, 'guide 必须覆盖全部 reader 别名')
+  // 选择题的选项来源：每个 reader 都得说清能调哪些 action
+  for (const entry of value.readers) {
+    assert.ok(Array.isArray(entry.actions.catalog))
+    assert.ok(Array.isArray(entry.actions.series))
+  }
+  assert.ok(value.askUserInsteadOfGuessing.length > 0, '必须给出"不确定就问用户"的场景')
+})
+
+test('TC-05-20 guide 的 reader 能力与 actionsForReader() 同源（不许两处各写一份）', async () => {
+  const { actionsForReader, ALL_READERS } = await import('../../src/data/readers.js')
+  const value = await handleWorkspaceAction({ action: 'guide' }, createDeps('system'))
+  assert.equal(value.readers.length, ALL_READERS.length)
+  for (const entry of value.readers) {
+    assert.deepEqual(entry.actions, actionsForReader(entry.reader), `${entry.reader} 的能力与表不一致`)
+  }
+  // 反向也要成立：表里的每个 reader 都必须在清单里出现
+  const listed = new Set(value.readers.map((entry) => entry.reader))
+  for (const reader of ALL_READERS) assert.ok(listed.has(reader), `guide 漏了 ${reader}`)
+})
+
 /* ------------------------------------------------------------------ *
  * dataLayer（specs/10 §2.5）—— 必须用**真实** collectDataLayer 输出喂 schema
  * ------------------------------------------------------------------ */

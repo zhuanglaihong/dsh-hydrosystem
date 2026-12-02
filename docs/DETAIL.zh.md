@@ -8,7 +8,7 @@ dsh-hydrosystem 在 DSH agent 里加了 8 个水文工具，底层是 Python 包
 
 | 工具 | 作用 |
 | --- | --- |
-| `hydro_workspace` | 环境与产物管理。动作：`status`（环境就绪状态、解释器来源与版本、可选能力、产物计数）、`ensure`（准备私有 Python 环境）、`list`（按数据集/流域/类型/图种筛选产物）、`prune`（按保留期清理，支持 dryRun）。是唯一会写环境状态或删产物的工具。 |
+| `hydro_workspace` | 环境与产物管理。动作：`status`（环境就绪状态、解释器来源与版本、可选能力、产物计数）、`ensure`（准备私有 Python 环境）、`list`（按数据集/流域/类型/图种筛选产物）、`prune`（按保留期清理，支持 dryRun）、`datasets`（列出已登记的数据集）、`guide`（列出全部工具、每个数据源能调哪些动作、典型流程——不确定该用什么时先看它）。是唯一会写环境状态或删产物的工具。 |
 | `hydro_inspect` | 只读体检：时间步长、时间单调性、重复时间戳、各列缺测比例、全常量列、负值径流、极端值。不算指标、不画图、不落产物。 |
 | `hydro_diagnose` | 把模拟序列与观测序列按时间对齐，返回 NSE、KGE、RMSE、Bias、ubRMSE、Corr、R²、FHV、FLV。只出数，绝不出图。 |
 | `hydro_plot` | 绘制 `timeseries`、`rainfall_runoff`、`scatter`（观测-模拟对照并带 1:1 线）、`box`、`ecdf`、`heatmap`、`fdc`、`map`。只出图，绝不算指标。 |
@@ -21,7 +21,7 @@ dsh-hydrosystem 在 DSH agent 里加了 8 个水文工具，底层是 Python 包
 
 1. 从 DSH 插件市场安装，或把 npm 包加入某个 profile。安装后即使不启用，也能在插件详情里看到标题、描述与图标。
 2. 环境由插件自己在后台准备：在 `$DSH_HOME/data/hydrosystem/venv/` 下建私有虚拟环境，按锁文件安装 104 个包（约 420 MB，实测 75 秒），逐项校验能否导入，再记录版本。通常不需要手动触发；`hydro_workspace({action:'status'})` 能看到进度与结果。也可以显式调用 `ensure` 手动重建。不会向 DSH 自带的 Python 运行时安装任何包。
-3. 数据有三种传法（三选一）：文件路径（CSV、JSON、NPZ，可带列名、时间列与单位）；小序列用内联数组（默认上限 4096 个点）；或者直接指数据集 `{dataset, basinId, variable, timeRange?}`，由插件物化成两列 CSV 再交给工具，不需要手动导出。
+3. 数据有三种传法（三选一）：文件路径（CSV、JSON、NPZ，可带列名、时间列与单位）；小序列用内联数组（默认上限 4096 个点）；或者直接指数据集 `{dataset, basinId, variable, timeRange?}`（绘图时可加 `label` 起图例名），由插件物化成两列 CSV 再交给工具，不需要手动导出。
 4. 用可选的 `dataset` 与 `basinId` 给结果归位。未传 `dataset` 时，由输入文件的父目录名加短哈希派生，并登记进一个小型数据集注册表，使产物目录名稳定可读。
 5. 产物按「工具、工具版本、归一化参数、输入指纹、环境指纹」共同定址。同样输入再调一次会返回已有产物而不重算；`force: true` 强制重建；输入文件或依赖版本变化时旧产物自动失效。
 6. 产物落在全局库 `$DSH_HOME/hydrosystem/artifacts/`，依次按数据集、流域、类型组织。图类产物同时复制到工作区的 `.dsh-hydrosystem/plots/` 方便直接打开；权威副本始终是全局库。

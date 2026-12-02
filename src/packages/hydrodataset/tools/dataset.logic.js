@@ -25,6 +25,7 @@ import { isAbsolute, join } from 'node:path'
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
 import {
   DATASET_KINDS,
+  actionsForReader,
   READERS_REQUIRING_TIME_UNIT,
   SELFMADE_READERS,
   STREAMFLOW_UNIT_BY_TIME_UNIT,
@@ -1008,6 +1009,8 @@ async function statusAction(params, deps) {
       resolvedHow: typeof record.resolvedHow === 'string' ? record.resolvedHow : 'as-given',
       layoutVerified: record.layoutVerified === true,
       preparedAt: typeof record.preparedAt === 'string' ? record.preparedAt : null,
+      // 选择题的选项来源：这个数据集能用的 action 一次列全，别让模型靠报错反推。
+      supportedActions: actionsForReader(reader),
     },
     hints,
   }

@@ -260,6 +260,59 @@ const HINTS_PROPERTY = {
 }
 
 /** status 分支。 */
+const STRING_ARRAY = { type: 'array', items: { type: 'string' }, required: true }
+
+const GUIDE_BRANCH = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: { type: 'string', const: 'guide', required: true },
+    tools: {
+      type: 'array',
+      required: true,
+      description: '八个工具各自能做什么、有哪些 action、从哪个 action 起步。',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          name: { type: 'string', required: true, description: '工具名。' },
+          purpose: { type: 'string', required: true, description: '一句话用途。' },
+          actions: { ...STRING_ARRAY, description: '该工具支持的 action / kind；空数组表示没有子动作。' },
+          startWith: { type: 'string', required: true, description: '最常见的起步方式。' },
+        },
+      },
+    },
+    readers: {
+      type: 'array',
+      required: true,
+      description: '38 个 reader 各自支持的 catalog / series action（选 action 的依据，不用试错）。',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          reader: { type: 'string', required: true, description: 'reader 别名。' },
+          kind: { type: 'string', required: true, description: '派生类别：public / selfmade / station / event / forecast / other。' },
+          actions: {
+            type: 'object',
+            additionalProperties: false,
+            required: true,
+            properties: {
+              catalog: { ...STRING_ARRAY, description: '可用的 hydro_catalog action。' },
+              series: { ...STRING_ARRAY, description: '可用的 hydro_series action。' },
+            },
+          },
+        },
+      },
+    },
+    workflow: { ...STRING_ARRAY, description: '从登记到出图的五步主流程。' },
+    askUserInsteadOfGuessing: {
+      ...STRING_ARRAY,
+      description: '这些情况下应当把选项摆给用户让他选，而不是自己猜（给用户的选择题来源）。',
+    },
+    hints: HINTS_PROPERTY,
+  },
+}
+
 const STATUS_BRANCH = {
   type: 'object',
   additionalProperties: false,
@@ -431,8 +484,8 @@ export function createWorkspaceToolDefinition(deps) {
       action: {
         type: 'string',
         required: true,
-        description: '要执行的动作：status 查状态（含数据层体检）、ensure 装环境、list 列产物、prune 清过期、datasets 列已登记的数据集。',
-        enum: ['status', 'ensure', 'list', 'prune', 'datasets'],
+        description: '要执行的动作：status 查状态（含数据层体检）、ensure 装环境、list 列产物、prune 清过期、datasets 列已登记的数据集、guide 列全部工具与能力清单（不确定该用哪个工具/参数时先看它）。',
+        enum: ['status', 'ensure', 'list', 'prune', 'datasets', 'guide'],
       },
       dataset: {
         type: 'string',
@@ -469,7 +522,7 @@ export function createWorkspaceToolDefinition(deps) {
     },
     output: {
       schema: {
-        oneOf: [STATUS_BRANCH, ENSURE_BRANCH, LIST_BRANCH, PRUNE_BRANCH, DATASETS_BRANCH],
+        oneOf: [STATUS_BRANCH, ENSURE_BRANCH, LIST_BRANCH, PRUNE_BRANCH, DATASETS_BRANCH, GUIDE_BRANCH],
       },
       // 面向模型：一次给全，不截断；产物清单一页最多 200 条，量级可控。
       render(_args, value) {

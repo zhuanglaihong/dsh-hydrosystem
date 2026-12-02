@@ -20,6 +20,7 @@
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { DECISION_GUIDE } from '../../../data/guidance.js'
 
 import {
   CATALOG_ACTIONS,
@@ -267,6 +268,8 @@ export function createCatalogToolDefinition(deps) {
       '',
       '典型流程：hydro_dataset {action:"list"} → hydro_catalog {action:"object_ids"} → '
       + 'hydro_series {action:"read_ts"} → hydro_diagnose / hydro_plot。',
+      '',
+      DECISION_GUIDE,
     ].join('\n'),
     parameters: {
       action: ACTION_PROPERTY,

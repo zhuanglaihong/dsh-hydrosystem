@@ -20,7 +20,7 @@
 
 | 参数 | 类型 | 必填 | 默认 | 说明 |
 |---|---|---|---|---|
-| `action` | `'status' \| 'ensure' \| 'list' \| 'prune' \| 'datasets'` | ✅ | — | 动作 |
+| `action` | `'status' \| 'ensure' \| 'list' \| 'prune' \| 'datasets' \| 'guide'` | ✅ | — | 动作 |
 | `dataset` | string | — | — | `list`/`prune` 过滤 |
 | `basin` | string | — | — | `list` 过滤 |
 | `class` | `'plot' \| 'diagnose' \| 'convert' \| 'series'` | — | — | `list`/`prune` 过滤（与 `src/artifacts/classes.js` 的注册表同源，新增类必须同步此处与 `workspace.js` 的枚举） |
@@ -84,6 +84,16 @@
 // prune
 { action: 'prune', dryRun: boolean, removed: string[], kept: number, bytesFreed: number, hints: string[] }
 
+// guide —— 能力清单：让模型"查菜单"而不是"试出来"（选择题的选项来源）
+{
+  action: 'guide',
+  tools: Array<{ name, purpose, actions: string[], startWith: string }>,   // 8 个工具
+  readers: Array<{ reader, kind, actions: { catalog: string[], series: string[] } }>, // 全部 reader 别名
+  workflow: string[],                    // 典型顺序（register_local → status → object_ids → read_ts → 分析）
+  askUserInsteadOfGuessing: string[],    // 该把选择权交给用户的场景
+  hints: string[],
+}
+
 // datasets —— 列出已登记的**数据源**（登记表见 specs/11 §2.4；P8-2 起生效）
 { action: 'datasets', items: Array<{ id, kind, reader, path, basinCount: number|null, timeRange: [string,string]|null }>, total: number, hints: string[] }
 ```
@@ -91,11 +101,16 @@
 ### 2.3 模型可读描述（description 必含）
 
 1. 一句话定位：管理插件的运行环境与产物库。
-2. 五个 action 各自何时用（**一句一个**）。
+2. 每个 action 各自何时用（**一句一个**），含 `guide`（说明它列全部工具与 reader 能力，不确定时先看它）。
 3. 明确：`ensure` 首次约需数分钟且需网络；`status` 不会修改任何东西。
 4. 明确：产物按数据集/流域组织在 `$DSH_HOME`，不在工作区；工作区只有图的镜像。
 5. 面向模型的文案（description 与 hints）**不得出现内部代号**（里程碑编号、规格章节号、
    实现术语如"槽位"）；用户看不懂的缩写一律换成可执行的说法。
+7. **每条工具描述都要写"不确定先查 guide、要用户拍板就列选项"**（用户 m05322）：
+   模型只看得见 `name` + `description` + `parameters`。descriptions 里没有这条，
+   模型就会替用户猜一个值，用户看到的是"参数不对"而不是"这里有三个选项"。
+   这条文案由 `src/data/guidance.js` 的 `DECISION_GUIDE` 统一下发，8 个工具各引用一次；
+   `test/unit/tool-guidance.test.mjs` 保证没人漏写。
 6. **`datasets` 的描述必须与实现一致**：P8-2 之前没有数据集登记表，该 action 恒返回
    空列表；描述要写明这一点并建议用 `{action:'list'}` 查看实际产物，
    **不得**承诺"已登记数据集"（用户实测的 W7）。
@@ -152,11 +167,14 @@
 | TC-05-11 | 同上 | `prune` | 超期项被删，`bytesFreed>0`，未超期项 `kept` |
 | TC-05-12 | 存在 `ttlDays:null` 的类 | `prune` | 该类产物**一件都不删** |
 | TC-05-13 | 注册表为空 | `datasets` | `items:[]` + 提示，不报错 |
-| TC-05-14 | 并发安全标记 | 检查工具定义 | `status/list/datasets` 为 true，`ensure/prune` 为 false |
+| TC-05-14 | 并发安全标记 | 检查工具定义 | `status/list/datasets/guide` 为 true，`ensure/prune` 为 false |
 | TC-05-15 | `dataLayer` 进 schema | 把 `dataLayer:null` 与 `dataLayer:{...}` 两种真实 status 返回喂 `output.schema` | 两者都通过；`additionalProperties:false` 不得拒收（曾因漏声明字段导致整包校验失败，见 `test/tool-schema-dsl.test.mjs`） |
-| TC-05-15 | 描述质量 | 读 description | 含全部五个 action 名，且每人一句用途 |
+| TC-05-15 | 描述质量 | 读 description | 含全部 action 名，且每人一句用途 |
 | TC-05-16 | 产物库有 2 个 meta.json 损坏、1 个正常 | `list` | 正常项照常返回；`skippedCorrupt===2`；hints 含"损坏"与 `prune`；**不含**"运行 diagnose"（D6） |
 | TC-05-17 | 读 `WORKSPACE_DESCRIPTION` | 静态断言 | `datasets` 一行写明"当前版本没有注册表"并建议用 `list`；**不出现**"已登记数据集"（W7） |
+| TC-05-19 | 真实 `guide` 输出 | 喂 `output.schema` | 通过；`tools` 恰 8 条；`readers` 覆盖全部别名；每项都有 `actions.catalog/series` 数组 |
+| TC-05-21 | 8 个工具描述 | `createXToolDefinition().description` | 每个都含 `hydro_workspace({action:"guide"})`、`列给用户选`、`不要自己猜`（`test/unit/tool-guidance.test.mjs`） |
+| TC-05-20 | `guide` 的 reader 能力与实现同源 | 单测对比 `actionsForReader()` | 两者逐项相等（不许两处各写一份表）；`grdc/crd/rsvrinflow` 不给 `object_ids`，`station` 不给 `read_ts` |
 
 ## 7. 未决问题
 

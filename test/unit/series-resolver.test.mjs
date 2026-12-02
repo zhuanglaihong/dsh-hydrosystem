@@ -16,6 +16,7 @@ import { datasetRecordPath } from '../../src/data/registry.js'
 import {
   createDatasetResolver,
   isDatasetSpec,
+  datasetLabel,
   datasetNotes,
   materializeKey,
   sharedDatasetName,
@@ -235,6 +236,48 @@ describe('datasetNotes：物化告警必须能传出去', () => {
     // 非第三形态没有告警
     assert.deepEqual(datasetNotes({ path: 'x.csv' }), [])
     assert.deepEqual(datasetNotes(null), [])
+  })
+})
+
+describe('datasetLabel：dataset 形态也能起图例名', () => {
+  it('label 挂在返回值侧，不混进 DataSpec 字段白名单', async () => {
+    const { resolve } = makeResolver({}, {
+      invoke: async (_script, params) => ({
+        ok: true,
+        data: { path: params.outPath, rows: 1, bytes: 20, timeUnit: '1D', unit: 'mm/d' },
+      }),
+    })
+    const resolved = await resolve({
+      dataset: 'my-basins',
+      basinId: 'b1',
+      variable: 'flow',
+      timeRange: ['2020-01-01', '2020-01-31'],
+      label: '上游站',
+    })
+    assert.equal(datasetLabel(resolved), '上游站')
+    // 关键：不能变成自己的可枚举字段，否则 assertDataSpec 会判"未知字段"
+    assert.equal(Object.prototype.hasOwnProperty.call(resolved, 'label'), false)
+    assert.deepEqual(datasetLabel({ path: 'x.csv' }), undefined)
+    assert.deepEqual(datasetLabel(null), undefined)
+  })
+
+  it('label 为空字符串/非字符串时不产生图例名', async () => {
+    const { resolve } = makeResolver({}, {
+      invoke: async (_script, params) => ({
+        ok: true,
+        data: { path: params.outPath, rows: 1, bytes: 20, timeUnit: '1D' },
+      }),
+    })
+    const base = {
+      dataset: 'my-basins',
+      basinId: 'b1',
+      variable: 'flow',
+      timeRange: ['2020-01-01', '2020-01-31'],
+    }
+    const empty = await resolve({ ...base, label: '   ' })
+    assert.equal(datasetLabel(empty), undefined)
+    const numeric = await resolve({ ...base, label: 42 })
+    assert.equal(datasetLabel(numeric), undefined)
   })
 })
 

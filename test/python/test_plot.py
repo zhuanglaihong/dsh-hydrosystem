@@ -595,6 +595,7 @@ class TimeAxisReadabilityTest(PlotTestBase):
     图面糊成灰色。
     """
 
+    @unittest.skipUnless(_have_render_stack(), '需要 numpy（venv 环境）')
     def test_tc_08_45_datetime_axis_converts_date_strings(self):
         axis = plot._datetime_axis(['2020-01-01', '2020-01-02', '2020-01-03'])
         self.assertIsNotNone(axis)
@@ -605,6 +606,7 @@ class TimeAxisReadabilityTest(PlotTestBase):
         self.assertIsNone(plot._datetime_axis([1, 2, 3]))
         self.assertIsNone(plot._datetime_axis([]))
 
+    @unittest.skipUnless(_have_render_stack(), '需要 numpy（venv 环境）')
     def test_tc_08_45c_datetime_axis_tolerates_already_converted(self):
         """已转换的 datetime64 再传进来不能抛 "truth value of an array is ambiguous"。"""
         first = plot._datetime_axis(['2020-01-01', '2020-01-02'])

@@ -36,7 +36,7 @@ hydro_workspace({ action: 'ensure' })
 
 | 工具 | 作用 |
 | --- | --- |
-| `hydro_workspace` | 环境与产物管理：`status` 环境与产物概览、`ensure` 准备环境、`list` 按数据集/流域/类型筛选产物、`prune` 按保留期清理。唯一会写环境、删产物的工具。 |
+| `hydro_workspace` | 环境与产物管理：`status` 环境与产物概览、`ensure` 准备环境、`list` 按数据集/流域/类型筛选产物、`prune` 按保留期清理、`datasets` 列已登记数据集、`guide` 列全部工具与每个数据源能调哪些动作（不确定时先看它）。唯一会写环境、删产物的工具。 |
 | `hydro_inspect` | 数据体检：时间步长、时间单调性、重复时间戳、缺测比例、全常量列、负值径流、极端值。只读，不算指标、不画图、不落产物。 |
 | `hydro_diagnose` | 模拟效果诊断：把模拟序列与观测序列对齐后给出 NSE、KGE、RMSE、Bias、ubRMSE、Corr、R²、FHV、FLV。只出数，不出图。 |
 | `hydro_plot` | 水文图：`timeseries`、`rainfall_runoff`、`scatter`、`box`、`ecdf`、`heatmap`、`fdc`、`map`（`map` 需 cartopy）。只出图，不算指标。 |
@@ -46,7 +46,8 @@ hydro_workspace({ action: 'ensure' })
 | `hydro_series` | 时序读取：`read_ts`、`read_multi`、`read_forecast`、`read_station_ts`、`read_grdc`、`read_rsvr_inflow`，产物落「series」类，按参数复用。 |
 
 数据有三种传法（**三选一**）：文件路径（CSV / JSON / NPZ）、小规模内联数组（默认上限 4096 点）、或直接指数据集
-`{dataset, basinId, variable, timeRange?}` —— 第三种由插件物化成两列 CSV 再交给工具，不需要你手动导出。
+`{dataset, basinId, variable, timeRange?, unit?, label?}` —— 第三种由插件物化成两列 CSV 再交给工具，不需要你手动导出
+（`label` 只是绘图图例名，不是数据字段）。
 
 典型流程：
 
