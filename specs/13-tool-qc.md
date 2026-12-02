@@ -1,6 +1,6 @@
 # 13 — 工具 `hydro_qc`：时序质检与修复
 
-> 状态：approved（rev2：按两路独立审阅意见重写；6 类检测、重叠口径、退化兜底、平滑语义均已定死）
+> 状态：implemented（rev2：按两路独立审阅意见重写；6 类检测、重叠口径、退化兜底、平滑语义均已定死；TC-13-44…46 为真机复用回落修复）
 > 阶段：P9-a（数据质检）
 > 依赖：03-artifact-store · 04-env-provision · 06-tool-inspect · 12-catalog-series
 > 对应实现：`src/packages/hydroutils/tools/qc.{js,logic.js}` · `src/packages/hydroutils/python/qc.py` · `src/packages/hydroutils/python/anomaly_vocab.py`

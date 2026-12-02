@@ -138,7 +138,7 @@ $DSH_HOME/hydrosystem/artifacts/
 - 依赖全部按 `packaging/requirements.lock.txt` 锁定（105 包 / 约 426 MB），`node scripts/sync-lock.mjs` 生成运行期清单。
 - 上游包的已知缺陷在 `docs/UPSTREAM-API.md` 里逐条记录（例如 `MultiDatasetReader.read_data` 在 0.3.0 恒返回 `{}`），插件都绕开或自实现了。
 
-尚未做的：数据清洗（`hydro_qc`）、洪水事件识别（`hydro_events`）、模型率定（`hydromodel`）、深度学习（`torchhydro`）。
+数据清洗已有 `hydro_qc`（检查 7 类问题、4 档修复）。尚未做的：洪水事件识别（`hydro_events`）、模型率定（`hydromodel`）、深度学习（`torchhydro`）。
 
 开发相关：
 

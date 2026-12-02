@@ -224,7 +224,7 @@ $DSH_HOME/hydrosystem/calibrate/
 | 并发与锁 | 产物库/锁/复用 | 无需感知 |
 | 错误分类 | `INVALID_INPUT` / `DATA_PARSING_FAILED` / `UNIT_MISMATCH` … | 工具报错里的 code |
 
-**数据侧 3 个工具**（`hydro_dataset` / `hydro_catalog` / `hydro_series`），加上现有 5 个共 8 个。清洗 (`hydro_qc`) 和事件切分 (`hydro_events`) 延后。
+**数据侧 3 个工具**（`hydro_dataset` / `hydro_catalog` / `hydro_series`）+ 清洗 `hydro_qc`，加上 A 域 5 个共 9 个。事件切分 (`hydro_events`) 延后。
 
 ## 6. 数据下载与自制数据构建（新增）
 
