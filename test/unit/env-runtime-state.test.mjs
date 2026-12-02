@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 
 import {
+  LOCK_DIGEST,
   PLUGIN_VERSION,
   SCHEMA_VERSION,
   computeFingerprint,
@@ -320,5 +321,19 @@ describe('fingerprint 形状与敏感度', () => {
       fingerprintForState({ ...state, packages: { ...state.packages, matplotlib: '3.10.0' } }),
       state.fingerprint,
     )
+  })
+
+  test('TC-04-35 锁文件摘要参与指纹（锁变了必须重建）', () => {
+    // 缺省用当前锁文件摘要（16 位 hex）
+    assert.match(LOCK_DIGEST, /^[0-9a-f]{16}$/)
+    assert.equal(computeFingerprint({}), computeFingerprint({ lockDigest: LOCK_DIGEST }))
+
+    // 换了摘要 → 换指纹；同摘要 → 同指纹（这就是"锁文件新增一个包 → 老环境不得复用"的机制）
+    const base = { baseVersion: '3.12.14', hydroutilsVersion: '0.2.0', packages: { hydroutils: '0.2.0' } }
+    const oldLock = computeFingerprint({ ...base, lockDigest: 'deadbeefdeadbeef' })
+    assert.equal(oldLock, computeFingerprint({ ...base, lockDigest: 'deadbeefdeadbeef' }))
+    assert.notEqual(oldLock, computeFingerprint({ ...base, lockDigest: 'cafebabecafebabe' }))
+    assert.notEqual(oldLock, computeFingerprint(base))
+    assert.equal(computeFingerprint(base), computeFingerprint({ ...base, lockDigest: LOCK_DIGEST }))
   })
 })

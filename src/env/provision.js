@@ -12,7 +12,7 @@
  *      └─ 锁 stale → 删锁重试一次
  * 3. locateBasePython（显式 pythonPath 失败即报错，绝不降级）
  * 4. <base> -m venv <dataRoot>/venv.tmp-<8hex>      ← 先写临时目录
- * 5. <tmp>/bin/python -m pip install --no-deps <packaging/requirements.lock.txt 的 104 个包>
+ * 5. <tmp>/bin/python -m pip install --no-deps <packaging/requirements.lock.txt 的 105 个包>
  * 6. probeCapabilities(<tmp>/bin/python)             ← 一次子进程拿全部能力
  * 7. 硬否决：missing 含 hydroutils → ENV_NOT_READY（即使 unknown）
  * 8. 校验 → 删除不可用的旧 venv → rename(tmp → venv)   ← 原子就位

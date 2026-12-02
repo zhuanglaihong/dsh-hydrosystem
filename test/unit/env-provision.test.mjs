@@ -429,6 +429,57 @@ describe('TC-04-06 已 ready 直接复用', () => {
 })
 
 /* ------------------------------------------------------------------ *
+ * TC-04-35 锁文件摘要进指纹（P9 修订）
+ *
+ * 事故现场：给 hydro_qc 加 pywavelets 后，老 venv 里没有 pywt，
+ * `streamflow_cleaner.py:12` 的顶层 import 直接失败。但两侧指纹都从
+ * `state.packages` 复算，于是"一致"→ 复用旧环境 → 新工具一调就炸，
+ * 而 status 仍报 ready:true。
+ * ------------------------------------------------------------------ */
+
+describe('TC-04-35 锁文件摘要参与指纹', () => {
+  /** 造一个"锁文件还是老样子时写下的"状态（指纹用旧 lockDigest 算）。 */
+  function staleLockState() {
+    const state = usableState()
+    state.fingerprint = computeFingerprint({
+      baseVersion: state.base.version,
+      hydroutilsVersion: state.packages.hydroutils,
+      packages: state.packages,
+      pluginVersion: PLUGIN_VERSION,
+      slimEnvironment: state.slimEnvironment === true,
+      lockDigest: '0000000000000000',
+    })
+    return state
+  }
+
+  test('TC-04-35 锁文件变了（指纹记的是旧摘要）→ 不得复用，必须重建', async () => {
+    const io = createFakeIo()
+    seedOldVenv(io)
+    await seedState(io, staleLockState())
+
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+
+    assert.equal(result.ready, true)
+    assert.equal(result.changed.reused, false, '指纹不匹配必须重建')
+    assert.equal(result.changed.venvCreated, true)
+    assert.ok(pipRuns(io).length > 0, '必须重新安装依赖')
+    // 旧 venv 里的标记文件不得被沿用（重建走 tmp → rename）
+    assert.equal(io.files.has(path.join(VENV_DIR, 'OLD_MARKER')), false)
+  })
+
+  test('TC-04-35 锁文件没变（指纹用当前摘要）→ 仍可复用，不得每次重建', async () => {
+    const io = createFakeIo()
+    io.files.set(VENV_PYTHON, '')
+    await seedState(io, usableState()) // usableState 用的就是当前 LOCK_DIGEST
+
+    const result = await ensureEnvironment({ config: makeConfig(), io })
+
+    assert.equal(result.changed.reused, true)
+    assert.deepEqual(pipRuns(io), [])
+  })
+})
+
+/* ------------------------------------------------------------------ *
  * TC-04-07 / TC-08 —— 首次安装：tmp → rename，写入边界
  * ------------------------------------------------------------------ */
 

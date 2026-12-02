@@ -22,8 +22,28 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
+import { LOCK_PACKAGES } from './lock.js'
+
 /** 状态形状版本；不匹配即视为失效。 */
 export const SCHEMA_VERSION = 1
+
+/**
+ * 锁文件摘要（16 位 hex）。
+ *
+ * 为什么它必须进指纹：`state.packages` 只记录几个"能力探测"关心的包
+ * （hydroutils / matplotlib / cartopy…），而**真正决定环境内容的是锁文件**。
+ * 指纹若只由 `state.packages` 复算，锁文件新增一个包时两侧都"一致"，
+ * 于是老环境被复用——新代码一 import 就 `ModuleNotFoundError`，而
+ * `hydro_workspace status` 仍报 `ready:true`。这是 P9 实撞的假绿：
+ * 给 `hydro_qc` 加 `pywavelets==1.10.0` 后，`streamflow_cleaner.py:12`
+ * 的顶层 `import pywt` 老环境里没有。
+ *
+ * 取 16 位是为了够短（写进 runtime.json 可读），冲突概率在此用途下可忽略。
+ */
+export const LOCK_DIGEST = createHash('sha256')
+  .update(LOCK_PACKAGES.join('\n'), 'utf8')
+  .digest('hex')
+  .slice(0, 16)
 
 /**
  * 插件版本，参与指纹计算。
@@ -66,6 +86,12 @@ export const STATE_FILE = 'runtime.json'
  *   3. 排序后的 packages 键值（排序保证状态文件被重排不会误判失效）
  *   4. 插件版本
  *   5. **`slimEnvironment`**（是否最小依赖 + 清理）
+ *   6. **`lockDigest`**（锁文件内容摘要 {@link LOCK_DIGEST}）
+ *
+ * 为什么锁文件摘要必须进指纹：决定环境内容的是 `packaging/requirements.lock.txt`
+ * （105 个包的具体版本），而 `state.packages` 只记录少数被探测的包。锁文件新增
+ * 一个包时，旧指纹算法会让两侧都"一致"→ 复用旧环境 → 新代码 import 立刻失败。
+ * 详见 {@link LOCK_DIGEST} 的注释（P9 给 qc 加 pywavelets 时实撞）。
  *
  * 为什么瘦身开关必须进指纹：它会实打实改变环境内容——装不装文档工具
  * （mkdocs/gitpython/numba/rich/tqdm）、清不清 tests/__pycache__/pip。
@@ -82,6 +108,7 @@ export const STATE_FILE = 'runtime.json'
  * @param {Record<string, string|null|undefined>} [input.packages] - 包名 → 版本。
  * @param {string} [input.pluginVersion] - 插件版本，默认 {@link PLUGIN_VERSION}。
  * @param {boolean} [input.slimEnvironment] - 是否采用最小依赖 + 清理；缺省 false（老状态兼容）。
+ * @param {string} [input.lockDigest] - 锁文件摘要，默认 {@link LOCK_DIGEST}（**生产路径不要覆盖**）。
  * @returns {string} `sha256:<32 位 hex>`。
  */
 export function computeFingerprint({
@@ -90,13 +117,15 @@ export function computeFingerprint({
   packages = {},
   pluginVersion = PLUGIN_VERSION,
   slimEnvironment = false,
+  lockDigest = LOCK_DIGEST,
 } = {}) {
   const packageLines = Object.keys(packages)
     .sort()
     .map((name) => `${name}=${packages[name] ?? ''}`)
     .join(';')
   const slimLine = `slim=${slimEnvironment === true ? 'true' : 'false'}`
-  const material = [baseVersion, hydroutilsVersion, packageLines, pluginVersion, slimLine].join('\n')
+  const lockLine = `lock=${lockDigest}`
+  const material = [baseVersion, hydroutilsVersion, packageLines, pluginVersion, slimLine, lockLine].join('\n')
   const digest = createHash('sha256').update(material, 'utf8').digest('hex')
   return `sha256:${digest.slice(0, 32)}`
 }

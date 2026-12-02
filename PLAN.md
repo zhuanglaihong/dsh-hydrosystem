@@ -1240,7 +1240,7 @@ cleaner 层走**文件进出适配**：序列→临时 CSV→cleaner→读回→
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
-| P8-1 环境与锁 ✅ 提交 `7ee6705` | `hydrosystemRoot` 配置（静态仓库 `$DSH_HOME/hydrosystem/`）+ locations.json（双空间路径）+ `~/hydro_setting.yml` 生态桥 + 锁文件整装（104 包 / venv 420 MB）+ doctor `dataLayer` | 全新安装后 `import hydrodataset` / `aqua_fetch` / `hydrodatasource.reader.data_source` 均成功；5 个 hydroutils 工具在 pandas 2.3.3 下回归通过 |
+| P8-1 环境与锁 ✅ 提交 `7ee6705` | `hydrosystemRoot` 配置（静态仓库 `$DSH_HOME/hydrosystem/`）+ locations.json（双空间路径）+ `~/hydro_setting.yml` 生态桥 + 锁文件整装（105 包 / venv 426 MB）+ doctor `dataLayer` | 全新安装后 `import hydrodataset` / `aqua_fetch` / `hydrodatasource.reader.data_source` 均成功；5 个 hydroutils 工具在 pandas 2.3.3 下回归通过 |
 | P8-2 数据集管理 ✅ 提交 `4e8c4a4`/`f36c652`/`3dac760` | 登记表读写（`<hydrosystemRoot>/registry/datasets/<id>.json`）+ `hydro_dataset` 六动作（register_local/download/create_template/list/status/remove） | 自建布局登记→读取→断言流域数/变量/单位（`.live-check` 2 basin × 180 天真机通过） |
 | P8-4 真实数据接入 ✅ 提交 `fd8411d`/`cf190a5`/`ecf8117`/`3ce3c1b` | 目录层级自适应（R21 阶段 A：锚点搜索 + 有界枚举流域数）+ 属性列发现第三档（`_load_attr_dataset`）+ `converted` 按家族归因 + 时序步长实测回填 + `read_multi` 真实统计 | 原始 CAMELS-US 包（`~/Projects/data`，72 GB）真机走通：登记自动纠正 `ascend-1` 并枚举 671 个流域 → `object_ids` 525 ms（盲测里同样调用曾 900 s 超时）→ 面积/年均降水 → 两年日流量 → 体检 → 自比诊断 → 绘图，全部通过；详见 `docs/ACCEPTANCE-P8.md` §8 |
 | P8-3 读取 ✅ 提交 `f0083d8` + 收尾修复 | `hydro_catalog`（7 动作）+ `hydro_series`（6 动作）；`DataSpec.dataset` 第三形态（物化 CSV）+ `docs/SELF-MADE-DATASET.md` | series 产物可直喂 diagnose/plot；dataset 形态在 `hydro_inspect`/`hydro_diagnose`/`hydro_plot`/`hydro_convert` 真机通过 |

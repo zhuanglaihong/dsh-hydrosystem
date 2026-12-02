@@ -98,6 +98,7 @@ export const LOCK_PACKAGES = Object.freeze([
   "pyshp==3.1.10",
   "python-dateutil==2.9.0.post0",
   "pytz==2026.6",
+  "pywavelets==1.10.0",
   "pyyaml-env-tag==1.1",
   "pyyaml==6.0.4",
   "requests==2.34.2",

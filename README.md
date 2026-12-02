@@ -27,7 +27,7 @@ dsh plugin --profile <profile> add dsh-hydrosystem
 hydro_workspace({ action: 'ensure' })
 ```
 
-- 约需 **1–2 分钟**，**需要网络**：按锁文件安装 **104 个包，约 420 MB**（实测 75 秒）。通常不需要手动调用——插件激活时会在后台自动准备，`status` 里能看到进度。
+- 约需 **1–2 分钟**，**需要网络**：按锁文件安装 **105 个包，约 426 MB**（实测 75 秒）。通常不需要手动调用——插件激活时会在后台自动准备，`status` 里能看到进度。
 - 环境建在 `$DSH_HOME/data/hydrosystem/venv/`。基底解释器按平台探测（macOS 上优先独立 Python，因为 DSH 自带的 Python 是 hardened runtime，装不了二进制 wheel）；需要 Python ≥ 3.10。
 - 必须是 Python ≥ 3.10：`hydrodataset` / `hydrodatasource` 0.3.0 的 `Requires-Python` 就是 `>=3.10`，低于此版本会在 `ensure` 阶段直接被拒并说明原因。
 - 安装失败会按网络 / 权限 / 编译 / 版本分类给出提示。网络受限时可通过 `pipIndexUrl` 指定镜像。
@@ -135,7 +135,7 @@ $DSH_HOME/hydrosystem/artifacts/
 
 - A 域（核验可视化）：`hydro_workspace` / `hydro_inspect` / `hydro_diagnose` / `hydro_plot` / `hydro_convert`。
 - B 域（数据管理）：`hydro_dataset` / `hydro_catalog` / `hydro_series`。
-- 依赖全部按 `packaging/requirements.lock.txt` 锁定（104 包 / 约 420 MB），`node scripts/sync-lock.mjs` 生成运行期清单。
+- 依赖全部按 `packaging/requirements.lock.txt` 锁定（105 包 / 约 426 MB），`node scripts/sync-lock.mjs` 生成运行期清单。
 - 上游包的已知缺陷在 `docs/UPSTREAM-API.md` 里逐条记录（例如 `MultiDatasetReader.read_data` 在 0.3.0 恒返回 `{}`），插件都绕开或自实现了。
 
 尚未做的：数据清洗（`hydro_qc`）、洪水事件识别（`hydro_events`）、模型率定（`hydromodel`）、深度学习（`torchhydro`）。

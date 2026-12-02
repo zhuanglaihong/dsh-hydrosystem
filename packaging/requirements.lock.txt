@@ -28,6 +28,9 @@
 #                        1.30.0 是单包 104MB（含 32MB wheel），且 1.x 无 polars-runtime 依赖。
 #                        我们只用到一个**死导入**（hydrodatasource/reader/data_source.py:12
 #                        `import polars as pl`，全文零 `pl.` 调用），所以选最省的一版
+#   pywavelets==1.10.0   P9 加入：hydrodatasource/cleaner/streamflow_cleaner.py:12 是**模块顶层**
+#                        `import pywt`，缺它整个 StreamflowCleaner 都 import 不了（不是只有
+#                        wavelet 方法不可用）。macOS arm64 wheel 4.3MB，可以接受。
 #
 # 实测体积：venv 433MB（裁 tests/pycache 后）。其中 polars 104MB 纯属上游死导入。
 #
@@ -113,6 +116,7 @@ pyproj==3.8.0
 pyshp==3.1.10
 python-dateutil==2.9.0.post0
 pytz==2026.6
+pywavelets==1.10.0
 pyyaml-env-tag==1.1
 pyyaml==6.0.4
 requests==2.34.2
