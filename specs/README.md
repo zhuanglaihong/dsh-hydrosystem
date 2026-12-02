@@ -91,6 +91,7 @@ Python 运行脚本时会把**脚本所在目录**插入 `sys.path[0]`。因此 
 | [10-env-data](10-env-data.md) | `env` + 数据层配置 | P8-1 | implemented（锁文件真机装 104 包） |
 | [11-tool-dataset](11-tool-dataset.md) | `tools/dataset` | P8-2 | implemented（真机冒烟） |
 | [12-catalog-series](12-catalog-series.md) | `tools/catalog` + `tools/series` | P8-3 | implemented（真机冒烟） |
+| [13-tool-qc](13-tool-qc.md) | `tools/qc` | P9-a | draft（待两路独立审阅） |
 
 ## 豁免
 

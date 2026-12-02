@@ -201,6 +201,13 @@ win32: <runtimeDir>/dependencies/python/python.exe
 不纳入会出现"切换开关后仍复用旧环境"的状态撒谎。`autoProvision` **不**纳入：
 它不改变环境内容，纳入只会让"关掉自动安装"触发一次分钟级重建。
 
+**锁文件摘要必须纳入指纹（rev4，P9 修订）**：`lockDigest = sha256(LOCK_PACKAGES.join('\n')).slice(0,16)`。
+理由是一个真实的假绿：写入侧与期望侧都从 `state.packages` 复算，锁文件新增一个包时
+两侧都"一致"，于是老环境被复用——新工具一调就 `ModuleNotFoundError`，而 `status` 仍报
+`ready:true`。锁文件就是环境的**唯一权威内容清单**，它变了就必须重建。
+（第一次踩到是给 `hydro_qc` 加 `pywavelets==1.10.0`：`streamflow_cleaner.py:12` 顶层
+`import pywt`，缺它整个 `StreamflowCleaner` 都 import 不了。）
+
 **探测后二次清扫**：`probe` 会 import 各包、重新生成 `.pyc`（实测约 43 MB）。因此在探测成功后再扫一次
 `__pycache__`，使**安装痕迹**停在 211 MB；首次实际调用后 Python 会重新生成字节码，稳态约 254 MB
 （属解释器缓存机制，与包内容无关）。
@@ -309,6 +316,7 @@ win32: <runtimeDir>/dependencies/python/python.exe
 | TC-04-30 | 轻量就绪 + 后台 import 失败 | 激活 | 状态被标记失效，并触发一次真实重建（pip 被调用） |
 | TC-04-33 | 快速路径验证脚本 | 读 `IMPORT_CHECK_MODULES`/`IMPORT_CHECK_SCRIPT` | 四模块齐且有序；脚本遍历该清单且每项真的被 `__import__`；每项前打 marker |
 | TC-04-34 | venv 只有 hydroutils、缺数据层三包 | `ensureEnvironment` | **不得复用**：`reused:false`、pip 被调用、warning 点名 `hydrodataset` |
+| TC-04-35 | 锁文件新增一个包（`lockDigest` 变化） | `ensureEnvironment` | **不得复用**：指纹不匹配 → 重建；锁文件不变时仍可复用（防"每次都重建"） |
 | TC-04-31 | 轻量就绪 + 后台 import 成功 | 激活 | 零写入、零 pip、零重建 |
 | TC-04-32 | 仅切换 `slimEnvironment` | 指纹计算 | fingerprint 变化 → 不复用旧环境 |
 

@@ -231,6 +231,7 @@ const artifacts = createArtifactStore({ config, io, pluginVersion?, envFingerpri
 | `diagnose` | false | 90 | 5 | `retentionDiagnoseDays` | 指标 |
 | `convert` | false | 7 | 2 | `retentionConvertDays` | 量纲换算中间产物 |
 | **`series`** | false | 30 | 5 | `retentionSeriesDays` | **时序数据（`data.nc`）；不镜像（体积大，且用户真实数据在数据集目录，产物只是切片）** |
+| **`qc`** | false | 90 | 5 | `retentionQcDays` | **质检结果（`data.csv` 干净序列 + `report.json` 机读报告）；不镜像（与 diagnose 同级保留，用户可能在多轮分析里反复回看）** |
 
 规则（rev2 强调）：`classPolicy()` 对**未注册的类抛错**，所以新增 `series` 必须同步改 `classes.js`，否则 `hydro_series` 第一次落盘就会 `INTERNAL`。这是审阅抓到的 P0。载荷类型：`series` 落 `data.nc` + `meta.json`，**不参与** §3.4 的「只复制图片类载荷」——因为 `mirror:false` 直接跳过镜像。
 
@@ -376,7 +377,7 @@ staging/<payload files>            ← 由工具层 + Python 写好
 ## 5. 配置项
 
 `artifactsDir`（默认 `<hydrosystemRoot>/artifacts`，回退 `<dataRoot>/artifacts`） · `dataRoot` · `stateRoot` · `cacheRoot` · `hashStrategy`（`mtime-size`|`sha256`） ·
-`mirrorPlots` · `mirrorDir` · `retention.{plot,diagnose,convert,series}`（`0` = 永不删）。
+`mirrorPlots` · `mirrorDir` · `retention.{plot,diagnose,convert,series,qc}`（`0` = 永不删）。
 
 ## 6. 验收用例
 
