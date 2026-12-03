@@ -270,7 +270,7 @@ const GUIDE_BRANCH = {
     tools: {
       type: 'array',
       required: true,
-      description: '八个工具各自能做什么、有哪些 action、从哪个 action 起步。',
+      description: '九个工具各自能做什么、有哪些 action、从哪个 action 起步。',
       items: {
         type: 'object',
         additionalProperties: false,
@@ -305,9 +305,27 @@ const GUIDE_BRANCH = {
       },
     },
     workflow: { ...STRING_ARRAY, description: '从登记到出图的五步主流程。' },
+    intents: {
+      type: 'array',
+      required: true,
+      description: '模糊意图 → 推荐动作链（用户说"看看数据""算准确度"时照着走，不必自己发明顺序）。',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          intent: { type: 'string', required: true, description: '用户可能说的一句模糊需求。' },
+          chain: { ...STRING_ARRAY, description: '推荐的动作顺序（给模型看，可直接执行）。' },
+          reply: { type: 'string', required: true, description: '可转述给用户的说明（不含工具名）。' },
+        },
+      },
+    },
+    canSay: {
+      ...STRING_ARRAY,
+      description: '可以直接转述给用户的示例话术：首次接触时用它代替工具清单。',
+    },
     askUserInsteadOfGuessing: {
       ...STRING_ARRAY,
-      description: '这些情况下应当把选项摆给用户让他选，而不是自己猜（给用户的选择题来源）。',
+      description: '这些情况下应当把选项摆给用户让他选（每个选项附一句说明），而不是自己猜。',
     },
     hints: HINTS_PROPERTY,
   },

@@ -87,10 +87,12 @@
 // guide —— 能力清单：让模型"查菜单"而不是"试出来"（选择题的选项来源）
 {
   action: 'guide',
-  tools: Array<{ name, purpose, actions: string[], startWith: string }>,   // 8 个工具
+  tools: Array<{ name, purpose, actions: string[], startWith: string }>,   // 9 个工具
   readers: Array<{ reader, kind, actions: { catalog: string[], series: string[] } }>, // 全部 reader 别名
   workflow: string[],                    // 典型顺序（register_local → status → object_ids → read_ts → 分析）
-  askUserInsteadOfGuessing: string[],    // 该把选择权交给用户的场景
+  intents: Array<{ intent, chain: string[], reply: string }>,  // 模糊意图 → 推荐动作链（specs/14 §2.3）
+  canSay: string[],                      // 可直接转述给用户的示例话术（不含工具名）
+  askUserInsteadOfGuessing: string[],    // 四类可问用户的信息 + 五条具体场景（每选项须附说明）
   hints: string[],
 }
 
@@ -109,7 +111,7 @@
 7. **每条工具描述都要写"不确定先查 guide、要用户拍板就列选项"**（用户 m05322）：
    模型只看得见 `name` + `description` + `parameters`。descriptions 里没有这条，
    模型就会替用户猜一个值，用户看到的是"参数不对"而不是"这里有三个选项"。
-   这条文案由 `src/data/guidance.js` 的 `DECISION_GUIDE` 统一下发，8 个工具各引用一次；
+   这条文案由 `src/data/guidance.js` 的 `DECISION_GUIDE` 统一下发，9 个工具各引用一次；
    `test/unit/tool-guidance.test.mjs` 保证没人漏写。
 6. **`datasets` 的描述必须与实现一致**：P8-2 之前没有数据集登记表，该 action 恒返回
    空列表；描述要写明这一点并建议用 `{action:'list'}` 查看实际产物，
@@ -172,8 +174,9 @@
 | TC-05-15 | 描述质量 | 读 description | 含全部 action 名，且每人一句用途 |
 | TC-05-16 | 产物库有 2 个 meta.json 损坏、1 个正常 | `list` | 正常项照常返回；`skippedCorrupt===2`；hints 含"损坏"与 `prune`；**不含**"运行 diagnose"（D6） |
 | TC-05-17 | 读 `WORKSPACE_DESCRIPTION` | 静态断言 | `datasets` 一行写明"当前版本没有注册表"并建议用 `list`；**不出现**"已登记数据集"（W7） |
-| TC-05-19 | 真实 `guide` 输出 | 喂 `output.schema` | 通过；`tools` 恰 8 条；`readers` 覆盖全部别名；每项都有 `actions.catalog/series` 数组 |
-| TC-05-21 | 8 个工具描述 | `createXToolDefinition().description` | 每个都含 `hydro_workspace({action:"guide"})`、`列给用户选`、`不要自己猜`（`test/unit/tool-guidance.test.mjs`） |
+| TC-05-19 | 真实 `guide` 输出 | 喂 `output.schema` | 通过；`tools` 恰 9 条；`readers` 覆盖全部别名；每项都有 `actions.catalog/series` 数组 |
+| TC-05-22 | `guide` 携带 `intents` / `canSay` | 单测对比 `data/onboarding.js` | 两项与常量逐项相等；`intents[].reply` 不含 `hydro_`；`askUserInsteadOfGuessing` 含四类且要求附说明（`test/unit/onboarding.test.mjs` TC-14-08） |
+| TC-05-21 | 9 个工具描述 | `createXToolDefinition().description` | 每个都含 `hydro_workspace({action:"guide"})`、`列给用户选`、`不要自己猜`（`test/unit/tool-guidance.test.mjs`） |
 | TC-05-20 | `guide` 的 reader 能力与实现同源 | 单测对比 `actionsForReader()` | 两者逐项相等（不许两处各写一份表）；`grdc/crd/rsvrinflow` 不给 `object_ids`，`station` 不给 `read_ts` |
 
 ## 7. 未决问题

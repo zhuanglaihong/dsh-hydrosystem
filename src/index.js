@@ -18,6 +18,7 @@ import { defaultRoots, normalizeConfig } from './config.normalize.js'
 import { createNodeIo } from './bridge/node-io.js'
 import { startAutoProvision } from './env/provision.js'
 import { createDataContext } from './data/context.js'
+import { registerPromptSection } from './data/prompt-section.js'
 import { registerHydrodataset } from './packages/hydrodataset/index.js'
 import { registerHydroutils } from './packages/hydroutils/index.js'
 
@@ -47,7 +48,7 @@ export const inject = ['tools']
  * @type {Record<string, (ctx: any, deps: any) => Array<() => void>>}
  */
 const PACKAGE_REGISTRARS = {
-  // A 域（核验与可视化）：hydroutils 的 5 个工具
+  // A 域（核验与可视化）：hydroutils 的 6 个工具
   hydroutils: registerHydroutils,
   // B 域（数据管理）：hydro_dataset（P8-2 起；catalog/series 在 P8-3 接入）
   hydrodataset: registerHydrodataset,
@@ -112,6 +113,11 @@ export function apply(ctx, config) {
 
     /** @type {Array<() => void>} */
     const disposers = []
+
+    // 系统提示注入：让模型知道「用户不会说工具名」以及模糊意图的默认路径。
+    // 放在包装配之前注册，卸载时最后释放（工具都注销了，说明也该先撤）。
+    const promptDisposer = registerPromptSection(ctx, io.logger)
+    if (promptDisposer !== null) disposers.push(promptDisposer)
 
     for (const packageName of resolved.enabledPackages) {
       const register = PACKAGE_REGISTRARS[packageName]

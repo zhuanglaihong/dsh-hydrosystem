@@ -19,6 +19,7 @@
 
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
 import { DECISION_GUIDE } from '../../../data/guidance.js'
+import { ASK_USER_CATEGORIES, GUIDE_EXAMPLES, GUIDE_INTENTS } from '../../../data/onboarding.js'
 import * as readersModule from '../../../data/readers.js'
 
 /* ------------------------------------------------------------------ *
@@ -857,7 +858,14 @@ function guideAction() {
       '4. hydro_series read_ts 读成 CSV（或直接在 plot/inspect/diagnose 里用 dataset 形态）',
       '5. hydro_plot / hydro_diagnose / hydro_inspect 消费数据',
     ],
+    intents: GUIDE_INTENTS.map((item) => ({
+      intent: item.intent,
+      chain: [...item.chain],
+      reply: item.reply,
+    })),
+    canSay: [...GUIDE_EXAMPLES],
     askUserInsteadOfGuessing: [
+      ...ASK_USER_CATEGORIES.map((item) => `${item}——列出候选并给每个选项附一句说明（体积/耗时/结果差别）`),
       '流域/站点 id 有多个候选时：列出前几个让用户选，不要自己挑一个',
       '变量名不确定时：先 hydro_catalog attributes 或 dataset status 的 variables，再让用户确认',
       '时间范围超出数据范围时：报告真实范围，让用户决定裁剪还是换区间',

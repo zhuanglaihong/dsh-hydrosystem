@@ -2,10 +2,10 @@
 
 **Hydrology toolkit for DeepSeek Harness** — data inspection, simulation diagnostics, hydro-meteorological plots, unit conversion, and a reusable artifact library.
 
-面向 DeepSeek Harness 的水文工具集：数据体检、模拟效果诊断、水文图绘制、单位换算，外加数据集管理与时序读取，共 8 个工具；产物按「数据集 / 流域 / 类型」组织，可跨对话、跨工作区复用。
+面向 DeepSeek Harness 的水文工具集：数据体检、模拟效果诊断、水文图绘制、单位换算，外加数据集管理与时序读取，共 9 个工具；产物按「数据集 / 流域 / 类型」组织，可跨对话、跨工作区复用。
 
 - 版本：`0.1.0`
-- 状态：**hydroutils + hydrodataset + hydrodatasource 三个包已接入，8 个工具全部可用**（见文末「当前状态」）
+- 状态：**hydroutils + hydrodataset + hydrodatasource 三个包已接入，9 个工具全部可用**（见文末「当前状态」）
 - 要求：DSH `>=0.2.2-rc.1 <0.3.0`，Node.js `>=22`
 - 许可证：MIT
 
@@ -19,16 +19,30 @@ dsh plugin --profile <profile> add dsh-hydrosystem
 
 插件的运行时文件都在 `$DSH_HOME` 下的两个空间里（见「目录」一节），不会往你的仓库里写东西；禁用插件后，注册的工具与资源会一并释放，**但你的数据集与产物不会被删**。
 
-## 首次使用
+## 首次使用：不用记工具名
 
-首次调用水文工具前，先准备插件自己的 Python 环境：
+**你只需要说出想做什么**，比如：
 
-```js
-hydro_workspace({ action: 'ensure' })
-```
+- 「帮我看看这份数据的质量，有问题先别改」
+- 「算一下这个模拟的 NSE 和 KGE，再画一条 2005–2014 的过程线」
+- 「把这份 m³/s 的流量换成 mm/d，面积 383.82 km²」
+- 「把 CAMELS-US 里 01052500 的日流量读出来，做个流量历时曲线」
 
-- 约需 **1–2 分钟**，**需要网络**：按锁文件安装 **105 个包，约 426 MB**（实测 75 秒）。通常不需要手动调用——插件激活时会在后台自动准备，`status` 里能看到进度。
-- 环境建在 `$DSH_HOME/data/hydrosystem/venv/`。基底解释器按平台探测（macOS 上优先独立 Python，因为 DSH 自带的 Python 是 hardened runtime，装不了二进制 wheel）；需要 Python ≥ 3.10。
+模型会自己选工具、自己排顺序。插件在激活时就把一份能力说明注入系统提示，所以**不需要**
+在新对话里先让 agent 跑 `guide`，也不需要记住任何工具名或参数名。
+
+真正无法从上下文推断的只有四类，模型会用**选项**问你（每个选项附一句说明，例如体积、
+耗时、结果差别）：用哪个数据集或文件、要不要下载公开数据集、画哪种图或算哪些指标、
+取哪段时间。
+
+### 环境是自动准备的
+
+首次使用前插件会自己装 Python 环境（约 **1–2 分钟**，**需要网络**，按锁文件 **105 个包
+约 426 MB**，实测 75 秒）。**不需要你手动执行任何命令**：插件激活时就在后台准备，
+`hydro_workspace {action:"status"}` 能看到进度；只有报 `ENV_NOT_READY` 时才需要
+`{action:"ensure"}` 催一次。
+
+- 环境建在 `$DSH_HOME/data/hydrosystem/venv/`。基底解释器按平台探测（macOS 上优先独立 Python，因为 DSH 自带的 Python 是 hardened runtime，装不了二进制 wheel）。
 - 必须是 Python ≥ 3.10：`hydrodataset` / `hydrodatasource` 0.3.0 的 `Requires-Python` 就是 `>=3.10`，低于此版本会在 `ensure` 阶段直接被拒并说明原因。
 - 安装失败会按网络 / 权限 / 编译 / 版本分类给出提示。网络受限时可通过 `pipIndexUrl` 指定镜像。
 
@@ -131,7 +145,7 @@ $DSH_HOME/hydrosystem/artifacts/
 
 ## 当前状态
 
-**8 个工具全部可用，P8（数据层）已完成。**
+**9 个工具全部可用，P8（数据层）与 P9-a（质检）已完成。**
 
 - A 域（核验可视化）：`hydro_workspace` / `hydro_inspect` / `hydro_diagnose` / `hydro_plot` / `hydro_convert`。
 - B 域（数据管理）：`hydro_dataset` / `hydro_catalog` / `hydro_series`。

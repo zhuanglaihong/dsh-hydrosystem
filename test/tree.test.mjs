@@ -89,6 +89,9 @@ const REQUIRED_FILES = [
   'src/data/registry.js',
   'src/data/readers.js',
   'src/data/doctor.js',
+  // 上手引导（specs/14）：能力说明注入 + 模糊意图默认路径
+  'src/data/onboarding.js',
+  'src/data/prompt-section.js',
   'src/packages/hydrodataset/tools/dataset.js',
   'src/packages/hydrodataset/python/dataset_download.py',
   ...CONFIG_FILES,

@@ -1,6 +1,6 @@
 # 水文分析工具集
 
-dsh-hydrosystem 在 DSH agent 里加了 8 个水文工具，底层是 Python 包 hydroutils 0.2.0、hydrodataset 0.3.0 与 hydrodatasource 0.3.0。它管理数据集（登记、查元数据、读时序），在任何计算之前说清数据有什么问题，把模拟与观测对照打分，画出本来要手工拼的水文图，并把每次结果存进一个库，后续同样输入的调用直接复用而不重算。
+dsh-hydrosystem 在 DSH agent 里加了 9 个水文工具，底层是 Python 包 hydroutils 0.2.0、hydrodataset 0.3.0 与 hydrodatasource 0.3.0。它管理数据集（登记、查元数据、读时序），在任何计算之前说清数据有什么问题，把模拟与观测对照打分，画出本来要手工拼的水文图，并把每次结果存进一个库，后续同样输入的调用直接复用而不重算。
 
 三个 Python 包按锁文件安装（105 个包、约 426 MB），版本固定、行为可复现。
 
