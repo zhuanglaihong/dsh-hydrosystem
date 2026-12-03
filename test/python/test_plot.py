@@ -258,10 +258,16 @@ class TestLayout(PlotTestBase):
         layout, _warnings = plot.resolve_layout('timeseries', 'overlay', values)
         self.assertEqual(layout, 'overlay')
 
-    def test_tc_08_28_rainfall_runoff_forced_facet(self):
+    def test_tc_08_28_rainfall_runoff_single_flow_is_one_panel(self):
+        # 单条流量 = 一屏双轴（降水倒挂），不是分面；只有多条流量才分面。
+        layout, warnings = plot.resolve_layout('rainfall_runoff', 'overlay', [[1.0, 2.0]])
+        self.assertEqual(layout, 'overlay')
+        self.assertEqual(warnings, [])
+
+    def test_tc_08_28b_rainfall_runoff_multi_flow_is_facet(self):
         layout, warnings = plot.resolve_layout('rainfall_runoff', 'overlay', [[1.0, 2.0], [3.0, 4.0]])
         self.assertEqual(layout, 'facet')
-        self.assertTrue(any('facet' in warning for warning in warnings))
+        self.assertTrue(any('分面' in warning for warning in warnings))
 
     def test_tc_08_28_single_series_always_overlay(self):
         for requested in ('auto', 'overlay', 'facet'):
@@ -422,7 +428,8 @@ class TestEnvelope(PlotTestBase):
         code, envelope, _stdout, _stderr = self.run_request(params, renderer=renderer)
         self.assertEqual(code, 0)
         job = renderer.jobs[0]
-        self.assertEqual(job['layout'], 'facet')
+        # 单条流量由上游 plot_rainfall_runoff 画成「一屏 + 次坐标轴」，不是分面。
+        self.assertEqual(job['layout'], 'overlay')
         self.assertIsNotNone(job['rainfall'])
         self.assertEqual(len(job['flows']), 1)
         self.assertEqual(job['rainfall']['values'], [1.0, 2.0, 3.0])

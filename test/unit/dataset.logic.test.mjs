@@ -237,12 +237,31 @@ describe('hydro_dataset.register_local：登记结果（TC-11-07…12）', () =>
     assert.ok(result.hints.some((hint) => hint.includes('timeseries')))
   })
 
+  it('TC-11-45 公开数据集的空目录不能报 ready:true（否则用户在错路径上收到"就绪"）', async () => {
+    const emptyRoot = join(DATASETS_DIR, 'caravan')
+    // 只有目录本身、里面一个条目都没有 —— 用户把路径指错了（或下载没解压）
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR, emptyRoot] })
+    const result = await run(io, { action: 'register_local', id: 'caravan', path: emptyRoot })
+    assert.equal(result.registered.ready, false, '空目录不代表数据可用')
+    assert.ok(
+      result.registered.missing.some((item) => item.includes('空的')),
+      `missing 必须点名"目录是空的"，实际：${JSON.stringify(result.registered.missing)}`,
+    )
+    assert.ok(
+      result.hints.some((hint) => hint.includes('下载') || hint.includes('解压')),
+      'hint 要说明怎么补齐（下载/解压/换路径）',
+    )
+  })
+
   it('公开别名可省 path，默认 <datasetsDir>/<id>，且不 mkdir', async () => {
-    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR, join(DATASETS_DIR, 'camels_us')] })
+    const publicRoot = join(DATASETS_DIR, 'camels_us')
+    const io = createFakeIo({
+      dirs: [DATASETS_DIR, REGISTRY_DIR, publicRoot, join(publicRoot, 'usgs_streamflow')],
+    })
     const result = await run(io, { action: 'register_local', id: 'camels_us' })
     assert.equal(result.registered.path, join(DATASETS_DIR, 'camels_us'))
     assert.equal(result.registered.kind, 'public')
-    assert.equal(result.registered.ready, true, '公开数据集目录存在即算就绪（结构由上游决定）')
+    assert.equal(result.registered.ready, true, '公开数据集目录有内容即算就绪（结构由上游决定）')
 
     const ghostIo = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
     await assert.rejects(
@@ -649,10 +668,25 @@ describe('hydro_dataset.list / status / remove（TC-11-16…22）', () => {
 
   it('非自制成因的 reader 不要求 attributes.csv（station/grdc 等结构由上游决定）', async () => {
     const root = join(DATASETS_DIR, 'station-data')
-    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR, root] })
+    const io = createFakeIo({
+      dirs: [DATASETS_DIR, REGISTRY_DIR, root],
+      // 目录里至少要有它自己的数据文件；空目录不算就绪（TC-11-45 的同一规则）
+      files: { [join(root, 'stations.csv')]: 'STCD,name\n1,a\n' },
+    })
     const result = await run(io, { action: 'register_local', id: 'my-station', reader: 'station', path: root })
     assert.equal(result.registered.ready, true, `实际 missing：${JSON.stringify(result.registered.missing)}`)
     assert.ok(result.hints.some((hint) => hint.includes('由上游包决定')))
+  })
+
+  it('TC-11-45b 非自制 reader 的空目录同样不算就绪', async () => {
+    const root = join(DATASETS_DIR, 'station-empty')
+    const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR, root] })
+    const result = await run(io, { action: 'register_local', id: 'my-station-empty', reader: 'station', path: root })
+    assert.equal(result.registered.ready, false)
+    assert.ok(
+      result.registered.missing.some((item) => item.includes('空的')),
+      JSON.stringify(result.registered.missing),
+    )
   })
 
   it('list 的 ready 现算：数据目录被删 → ready:false（不再硬编码 true）', async () => {
@@ -736,7 +770,18 @@ describe('hydro_dataset.download（TC-11-23…25）', () => {
     assert.equal(result.requiresUserConsent, true)
     assert.equal(result.registered, null)
     assert.equal(result.downloaded.bytes, 0)
-    assert.equal(result.estimatedBytes, 400 * 1024 * 1024)
+    // 体积必须来自上游真身（Zenodo record 7944025 的 Caravan.zip = 12,515,557,400 字节）。
+    // 曾经写成 400MB，比真身小 30 倍，用户会以为「随手点一下」。
+    assert.equal(result.estimatedBytes, 12_515_557_400)
+    assert.equal(result.largeDownload, true, '超过 1 GiB 必须标记，提示语要显式给体积')
+    assert.ok(
+      result.hints.some((hint) => hint.includes('11.7 GB')),
+      '提示语必须写出人能读的体积，不能只说字节',
+    )
+    assert.ok(
+      result.hints.some((hint) => hint.includes('必须原样告诉用户')),
+      '大文件必须要求把体积与耗时告诉用户',
+    )
     assert.equal(calls.length, 0, '未确认不得起 Python 下载')
     assert.equal(writeCount(io, datasetRecordPath(REGISTRY_DIR, 'caravan')), 0, '未确认不得写登记表')
   })

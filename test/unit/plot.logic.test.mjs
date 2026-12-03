@@ -321,8 +321,10 @@ test('TC-08-11 rainfall_runoff 缺 rainfall / flows → INVALID_INPUT', async ()
  * TC-08-12 … 15：布局与分流域
  * ------------------------------------------------------------------ */
 
-test('TC-08-12 rainfall_runoff 强制 facet（即使传 overlay）', async () => {
-  const { deps, calls } = makeDeps({ invokePython: async () => envelope({ layout: 'facet' }) })
+test('TC-08-12 rainfall_runoff 单条流量 → overlay（一屏双轴，不假称 facet）', async () => {
+  // 单条流量走上游 plot_rainfall_runoff：一个面板 + 次坐标轴，降水倒挂画在同一屏。
+  // 早期实现无条件下发 facet，会把单图描述成两张图，还与实际渲染矛盾。
+  const { deps, calls } = makeDeps({ invokePython: async () => envelope({ layout: 'overlay' }) })
   const result = await handlePlot(
     {
       kind: 'rainfall_runoff',
@@ -332,9 +334,25 @@ test('TC-08-12 rainfall_runoff 强制 facet（即使传 overlay）', async () =>
     },
     deps,
   )
+  assert.equal(calls.invoke[0].params.layout, 'overlay')
+  assert.equal(result.layout, 'overlay')
+  assert.ok(!result.warnings.some((warning) => /facet/.test(warning)))
+})
+
+test('TC-08-12b rainfall_runoff 多条流量 → facet（即使传 overlay）', async () => {
+  const { deps, calls } = makeDeps({ invokePython: async () => envelope({ layout: 'facet' }) })
+  const result = await handlePlot(
+    {
+      kind: 'rainfall_runoff',
+      rainfall: { inline: [1, 2, 3, 4], unit: 'mm/d' },
+      flows: [series(), series({ basinId: 'b2' })],
+      layout: 'overlay',
+    },
+    deps,
+  )
   assert.equal(calls.invoke[0].params.layout, 'facet')
   assert.equal(result.layout, 'facet')
-  assert.ok(result.warnings.some((warning) => /facet/.test(warning)))
+  assert.ok(result.warnings.some((warning) => /分面/.test(warning)))
 })
 
 test('TC-08-13 layout 省略 → 下发 auto，最终布局取 Python 的 data.layout', async () => {

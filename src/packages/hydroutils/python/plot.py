@@ -139,7 +139,7 @@ DEFAULT_LABELS = {
     'box': {'title': 'Distribution', 'xlabel': '', 'ylabel': 'Value'},
     'ecdf': {'title': 'Empirical CDF', 'xlabel': 'Value', 'ylabel': 'Cumulative probability'},
     'heatmap': {'title': 'Heatmap', 'xlabel': 'Sample', 'ylabel': 'Series'},
-    'fdc': {'title': 'Flow duration curve', 'xlabel': 'Exceedance probability', 'ylabel': 'Flow'},
+    'fdc': {'title': 'Flow duration curve', 'xlabel': 'Exceedance probability (%)', 'ylabel': 'Flow'},
     'map': {'title': 'Map', 'xlabel': 'Longitude', 'ylabel': 'Latitude'},
 }
 
@@ -763,8 +763,15 @@ def resolve_layout(kind, requested, series_values):
     """
     warnings = []
     if kind == 'rainfall_runoff':
+        # 只有一条流量时走上游 plot_rainfall_runoff：单面板 + 次坐标轴，降水倒挂。
+        # 多条流量才需要分面（上游只画单面板）。
+        count = len(series_values)
+        if count <= 1:
+            return 'overlay', warnings
         if requested != 'facet':
-            warnings.append('kind=rainfall_runoff 强制 facet（降水与径流必须分面，避免双轴误读）。')
+            warnings.append(
+                'kind=rainfall_runoff 有 %d 条流量序列，按流域分面（共享时间轴）。' % count
+            )
         return 'facet', warnings
 
     count = len(series_values)
@@ -1102,6 +1109,25 @@ class MatplotlibRenderer(object):
             self._style_time_axes(axes[index][0], times, dated)
         self._save(fig, job)
 
+    @staticmethod
+    def _style_scalar_axes(ax):
+        """把数值轴从上游的「每 0.1 一个刻度 + 灰底」压回可读状态。
+
+        上游 ``plot_scatter_with_11line`` 里是 ``plt.xticks(np.arange(x0, x1, 0.1))``：
+        数据范围 0–15 时会画 150 个刻度标签并互相重叠，还把 axes 底色设成 whitesmoke。
+        真机 CADELS 观测/模拟散点即如此（与用户此前反馈的"横坐标重叠 + 背景发灰"同源）。
+        """
+        from matplotlib.ticker import MaxNLocator
+
+        ax.set_facecolor('white')
+        for axis in (ax.xaxis, ax.yaxis):
+            axis.set_major_locator(MaxNLocator(nbins=6))
+        ax.tick_params(labelsize=10)
+        ax.grid(True, color='0.85', linewidth=0.6)
+        for side in ('left', 'bottom'):
+            ax.spines[side].set_visible(True)
+            ax.spines[side].set_linewidth(0.8)
+
     def _render_scatter(self, job, lib):
         numpy = self._numpy()
         series = job['series']
@@ -1125,6 +1151,7 @@ class MatplotlibRenderer(object):
                 xlabel=job['xlabel'] or None,
                 ylabel=job['ylabel'] or None,
             )
+            self._style_scalar_axes(_ax)
             self._save(fig, job)
             return
 
@@ -1139,7 +1166,7 @@ class MatplotlibRenderer(object):
             ax.set_ylim(low, high)
             ax.set_xlabel(left_label)
             ax.set_ylabel(right_label)
-            ax.set_facecolor('whitesmoke')
+            self._style_scalar_axes(ax)
         if job['title']:
             fig.suptitle(job['title'])
         fig.tight_layout()
@@ -1262,7 +1289,9 @@ class MatplotlibRenderer(object):
             padded[index, : len(row)] = row
         quantiles = 100
         curves = cal_fdc(padded, quantile_num=quantiles)
-        exceedance = numpy.arange(quantiles) / float(quantiles)
+        # 横轴用百分数（0–100），与水文惯例和轴标签一致。
+        # 早期实现是 0–0.99 的小数却配了「超过概率 (%)」的标签，读图像 100 倍偏差。
+        exceedance = numpy.arange(quantiles) / float(quantiles) * 100.0
 
         plt = self._pyplot()
         if job['layout'] == 'facet' and len(series) > 1:

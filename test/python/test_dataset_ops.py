@@ -417,6 +417,32 @@ class MaterializeVectorTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_DATA_LIBS, '需要 numpy/pandas/xarray（在插件 venv 下才具备）')
+class OptionalHeavyDependencyTest(unittest.TestCase):
+    """瘦身环境里刻意没装的依赖，报错必须说清原因与出路（真机 crd 事故）。"""
+
+    def test_geo_stack_missing_gets_actionable_hint(self):
+        error = dataset_ops._upstream_error(
+            'crd',
+            RuntimeError(
+                "The 'read_file' function requires the 'pyogrio' or 'fiona' package, "
+                'but neither is installed or imports correctly.'
+            ),
+        )
+        payload = error.to_dict() if hasattr(error, 'to_dict') else error.details
+        details = payload.get('details', payload)
+        self.assertEqual(details.get('optionalDependency'), 'pyogrio')
+        self.assertIn('未捆绑', details.get('hint', ''))
+        self.assertIn('pyogrio', details.get('hint', ''))
+        self.assertIs(details.get('retryable'), False, '缺依赖重试也不会好，不能标 retryable')
+
+    def test_unrelated_upstream_error_has_no_optional_hint(self):
+        error = dataset_ops._upstream_error('grdc', FileNotFoundError(2, 'No such file', '/x'))
+        payload = error.to_dict() if hasattr(error, 'to_dict') else error.details
+        details = payload.get('details', payload)
+        self.assertNotIn('optionalDependency', details)
+        self.assertIs(details.get('retryable'), True)
+
+
 class ReaderInteractionTest(unittest.TestCase):
     """用假 reader 验证"省略 gageIds 要物化"等与上游的交互约定。"""
 
@@ -762,6 +788,182 @@ class LayoutReadinessTest(unittest.TestCase):
     def test_non_layout_reader_is_not_checked(self):
         # 公开数据集 / 站点类数据的目录结构由上游包决定，不能拿自制布局去卡它
         dataset_ops._assert_layout_ready('camels_us', '/definitely/not/here', ['1D'])
+
+
+
+
+@unittest.skipUnless(HAVE_DATA_LIBS, '需要 numpy/pandas/xarray')
+class EmptyResultDiagnosisTest(unittest.TestCase):
+    """「读到 0 行」必须能区分「对象不存在」和「区间越界」（真机盲测 2026-12-03）。"""
+
+    def _reader(self, *, ids=('bsn_a', 'bsn_b'), units=None, coverage=None):
+        invocations = []
+
+        class Fake:
+            default_t_range = coverage
+
+            def read_object_ids(self):
+                return list(ids)
+
+            def read_ts_xrdataset(self, id_lst, t_range, var_lst, **kwargs):
+                import numpy as np
+                import pandas as pd
+                import xarray as xr
+
+                invocations.append(list(id_lst))
+                keep = [item for item in id_lst if item in ids]
+                if not keep:
+                    keep = []
+                if not keep:
+                    return {'1D': xr.Dataset(
+                        {'flow': (('basin', 'time'), np.zeros((0, 0)))},
+                        coords={'basin': [], 'time': []},
+                    )}
+                times = pd.date_range('2024-01-01', periods=2)
+                return {'1D': xr.Dataset(
+                    {'flow': (('basin', 'time'), np.ones((len(keep), 2)))},
+                    coords={'basin': keep, 'time': times},
+                )}
+
+        fake = Fake()
+        fake.invocations = invocations
+        return fake
+
+    def test_unknown_ids_are_named_in_a_warning(self):
+        """部分 id 不存在时仍有数据可读 → 不该失败，但必须点名被跳过的 id。
+
+        与"全空"分开：全部 id 都不存在才是错误（见上一个用例），
+        这里一个存在一个不存在，静默跳过会让用户以为两个流域都有数据。
+        """
+        fake = self._reader()
+        dataset_ops._construct_reader = lambda params: fake
+        directory = tempfile.mkdtemp(prefix='ops-empty-')
+        try:
+            data, warnings = dataset_ops.series_read({
+                'reader': 'selfmade', 'uri': '/x',
+                'gageIds': ['bsn_a', 'ghost'],
+                'timeRange': ['2024-01-01', '2024-01-02'],
+                'variables': ['flow'],
+            }, directory)
+            text = ' '.join(warnings)
+            self.assertIn('ghost', text, '必须点名不存在的 id')
+            summary = data['summary']
+            objects = summary.get('objects', summary.get('basins'))
+            self.assertEqual(objects, 1, '存在的那个 id 仍要读到')
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_empty_window_mentions_coverage(self):
+        fake = self._reader(coverage=['1980-01-01', '2014-12-31'])
+
+        def read_ts(id_lst, t_range, var_lst, **kwargs):
+            import numpy as np
+            import xarray as xr
+            return {'1D': xr.Dataset(
+                {'flow': (('basin', 'time'), np.zeros((0, 0)))},
+                coords={'basin': [], 'time': []},
+            )}
+
+        fake.read_ts_xrdataset = read_ts
+        dataset_ops._construct_reader = lambda params: fake
+        directory = tempfile.mkdtemp(prefix='ops-empty2-')
+        try:
+            with self.assertRaises(dataset_ops.HydroError) as caught:
+                dataset_ops.series_read({
+                    'reader': 'selfmade', 'uri': '/x',
+                    'gageIds': ['bsn_a'],
+                    'timeRange': ['2015-01-01', '2016-12-31'],
+                    'variables': ['flow'],
+                }, directory)
+            self.assertIn('2015-01-01', str(caught.exception))
+            self.assertIn('1980-01-01', str(caught.exception), '必须报出数据集真实覆盖范围')
+            self.assertEqual(caught.exception.code, 'INVALID_INPUT')
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def test_partial_unknown_ids_only_warns(self):
+        fake = self._reader()
+        dataset_ops._construct_reader = lambda params: fake
+        directory = tempfile.mkdtemp(prefix='ops-empty3-')
+        try:
+            data, warnings = dataset_ops.series_read({
+                'reader': 'selfmade', 'uri': '/x',
+                'gageIds': ['bsn_a', 'ghost'],
+                'timeRange': ['2024-01-01', '2024-01-02'],
+                'variables': ['flow'],
+            }, directory)
+            self.assertEqual(data['summary']['basins'], 1)
+            self.assertTrue(any('ghost' in item for item in warnings), warnings)
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+
+
+@unittest.skipUnless(HAVE_DATA_LIBS, '需要 numpy/pandas/xarray')
+class AttributeAreaAliasTest(unittest.TestCase):
+    """面积别名：`attributes` 要能取 area，并把 p_mean 一起并出来。
+
+    注意 setUp/tearDown 的成对恢复——本类替换的是模块级函数，漏恢复会污染
+    同一进程里后面执行的用例（真实事故：AttributeColumnDiscoveryTest 三例被打挂）。
+    """
+
+    def setUp(self):
+        self._original_construct = dataset_ops._construct_reader
+        self._original_columns = dataset_ops._attribute_columns
+
+    def tearDown(self):
+        dataset_ops._construct_reader = self._original_construct
+        dataset_ops._attribute_columns = self._original_columns
+
+    """`attributes{["area"]}` 必须能用（文档示例就是这么写的）。"""
+
+    def test_area_alias_falls_back_to_read_area(self):
+        class Fake:
+            def read_object_ids(self):
+                return ['bsn_a']
+
+            def read_attr_xrdataset(self, ids, vars):
+                import numpy as np
+                import xarray as xr
+                return xr.Dataset(
+                    {'p_mean': ('basin', np.array([3.1]))},
+                    coords={'basin': list(ids)},
+                )
+
+            def read_area(self, ids):
+                import numpy as np
+                import xarray as xr
+                return xr.Dataset(
+                    {'area': ('basin', np.array([383.82]))},
+                    coords={'basin': list(ids)},
+                )
+
+        dataset_ops._construct_reader = lambda params: Fake()
+        dataset_ops._attribute_columns = lambda obj: ['p_mean']
+        data, warnings = dataset_ops.catalog_attributes({
+            'reader': 'camels_us', 'uri': '/x',
+            'gageIds': ['bsn_a'], 'variables': ['area', 'p_mean'],
+        })
+        attrs = data['data'][0]['attrs']
+        self.assertEqual(attrs['area'], 383.82)
+        self.assertEqual(attrs['p_mean'], 3.1)
+        self.assertEqual(data['units']['area'], 'km^2')
+        self.assertEqual(warnings, [])
+
+    def test_unknown_column_lists_available_and_routes(self):
+        class Fake:
+            def read_object_ids(self):
+                return ['bsn_a']
+
+        dataset_ops._construct_reader = lambda params: Fake()
+        dataset_ops._attribute_columns = lambda obj: ['p_mean', 'frac_snow']
+        with self.assertRaises(dataset_ops.HydroError) as caught:
+            dataset_ops.catalog_attributes({
+                'reader': 'camels_us', 'uri': '/x', 'variables': ['q_mean'],
+            })
+        hint = caught.exception.details.get('hint', '')
+        self.assertIn('p_mean', hint, '必须列出可用列')
+        self.assertIn('area', hint, '要指出面积走哪个 action')
+        self.assertEqual(caught.exception.code, 'INVALID_INPUT')
 
 
 if __name__ == '__main__':

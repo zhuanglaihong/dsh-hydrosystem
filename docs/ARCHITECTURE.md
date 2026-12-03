@@ -231,7 +231,7 @@ $DSH_HOME/hydrosystem/calibrate/
 ### 6.1 数据下载
 
 - `hydro_dataset register` 支持 `action: "download"` 下载已知公开数据集（CAMELS-US、Caravan 等）。
-- **下载前必须经用户确认**——数据集体积可能极大（CAMELS-US ≈ 2GB+）。
+- **下载前必须经用户确认**——数据集体积可能极大（Caravan 首版 11.7 GiB、CAMELS-US 10–20 GB、HYSETS 30 GB+）；**超过 1 GiB 必须把体积与预计耗时原样告诉用户**。
 - 下载目标：`$DSH_HOME/hydrosystem/dataset/<数据集名>/`。
 
 ### 6.2 "用户已有机器的数据"——登记不解复制

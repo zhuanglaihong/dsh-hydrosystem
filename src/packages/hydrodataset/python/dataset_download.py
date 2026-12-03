@@ -30,7 +30,7 @@
 上游 27 个别名里只有 ``Caravan.__init__`` 自带下载（``caravan.py:50-60``：
 ``is_data_ready()`` 抛 ``FileNotFoundError`` → ``download_data_source()``）。
 其余数据集要么要求用户自己去 aqua-fetch / 官网下载，要么体积数 GB 且受许可约束
-（CAMELS-US ≈ 2GB+），不适合由插件代下。
+（CAMELS-US 10–20 GB、HYSETS 30 GB+），不适合由插件代下。
 
 **体积大、要联网：调用方必须已经拿到用户确认**（JS 侧 logic 层的
 ``confirm:true`` 门禁），本脚本只负责执行下载与统计。

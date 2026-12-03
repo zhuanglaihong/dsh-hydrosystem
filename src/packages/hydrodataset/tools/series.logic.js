@@ -177,7 +177,15 @@ export async function handleSeriesAction(args, deps) {
       params: storeParams,
       inputs: [],
     })
-    if (found?.hit === true && isPlainObject(found.meta)) {
+    // 早期版本会把"空结果"当成功落盘（timeSteps 0 的 22 字节 CSV），那份产物会一直被复用，
+    // 让"数据不存在"永久伪装成"读到 0 行"（真机盲测 2026-12-03 抓到）。空产物一律不复用。
+    const cachedSummary = isPlainObject(found?.meta?.extra?.summary) ? found.meta.extra.summary : null
+    const cachedObjects = cachedSummary === null
+      ? null
+      : (cachedSummary.objects ?? cachedSummary.basins ?? null)
+    const cachedEmpty = cachedSummary !== null
+      && (cachedSummary.timeSteps === 0 || cachedObjects === 0)
+    if (found?.hit === true && isPlainObject(found.meta) && cachedEmpty !== true) {
       return shapeResult(action, {
         records,
         ids,

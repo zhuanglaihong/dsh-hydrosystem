@@ -10,7 +10,7 @@
 
 - 自动化测试 `890` 项全绿（JS）+ 6 个 Python 套件全 OK（含 26 例因缺 numpy/pandas 在系统 Python 3.9 下跳过）。
 - 真机端到端：8 个工具在真实 DSH 里注册成功并逐个调用通过，产物落在 `~/.dsh/hydrosystem/artifacts/`，可直接打开。
-- 真实公开数据集下载仍未验证（Caravan ≈400 MB 需要你点头）；但**用你机器上现成的原始 CAMELS-US 包走通了全链路**，见第 8 节。
+- 真实公开数据集下载仍未验证（Caravan **≈11.7 GiB**，需要你点头）；但**用你机器上现成的原始 CAMELS-US 包走通了全链路**，见第 8 节。
 
 ---
 
@@ -218,7 +218,7 @@ cat ~/.dsh/hydrosystem/registry/datasets/live-basin.json
 
 ## 7. 已知缺口（明确没做/没验）
 
-1. **公开数据集未真下载。** CAMELS-US ≈2 GB、Caravan ≈400 MB。下载流程的代码与授权门禁（`confirm:true` 才下）已实现并有单测，但没有真跑过网络下载。
+1. **公开数据集未真下载。** CAMELS-US 10–20 GB、Caravan **≈11.7 GiB**（Zenodo record 7944025 实测 12,515,557,400 字节）。下载流程的代码与授权门禁（`confirm:true` 才下）已实现并有单测，但没有真跑过网络下载。
 2. **图内文字未肉眼确认。** 当前模型没有图像输入能力，画图工具也读不了图；只能确认「无字体缺失 warning、`chineseFont:true`、1350×675 / 75,500 bytes」。
 3. **`hydro_series` 的宽表产物不能直接喂 diagnose。** 两流域以上的宽表有重复时间戳，diagnose 会明确报错（不是静默错算）。单流域请用 `{dataset, basinId, variable}` 形态，文档已写明。
 4. **dataset 形态不支持 `label`。** 想改图例名只能用文件路径形态。

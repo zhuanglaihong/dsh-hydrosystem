@@ -346,12 +346,37 @@ def _construct_reader(params):
         raise _upstream_error(reader, error)
 
 
+#: 瘦身环境里**故意没有装**的依赖 → 该 reader 在本插件里不可用，但要说清原因与出路。
+#: 目前只有地理矢量栈：``crd``（水库）用 geopandas 读 shp，底层要 pyogrio 或 fiona，
+#: 两者合计约 120 MB；为了把运行时 venv 控制在 ~450 MB，锁文件里剔除了它们。
+_OPTIONAL_HEAVY_DEPS = {
+    'pyogrio': '读取矢量文件需要 pyogrio（约 75 MB）',
+    'fiona': '读取矢量文件需要 fiona（约 47 MB）',
+}
+
+
 def _upstream_error(reader, error):
     first_line = str(error).splitlines()[0] if str(error) else type(error).__name__
+    details = {'reader': reader, 'retryable': True}
+    lowered = first_line.lower()
+    for module, reason in _OPTIONAL_HEAVY_DEPS.items():
+        if module in lowered:
+            # 真机实测（2026-12-03）：reader=crd 构造时报
+            # "The 'read_file' function requires the 'pyogrio' or 'fiona' package…"
+            # 用户看到这句只会以为环境坏了，其实是插件为瘦身刻意没装。
+            details['hint'] = (
+                '%s，本插件为控制体积（运行时 venv ≈450 MB）未捆绑它。'
+                '要继续用 %s，请在插件 venv 里手动安装 pyogrio 或 fiona；'
+                '否则改用不需要矢量文件的 reader（例如 selfmade / camels_us）。'
+                % (reason, reader)
+            )
+            details['optionalDependency'] = module
+            details['retryable'] = False
+            break
     return HydroError(
         'UPSTREAM_ERROR',
         '构造 reader "%s" 失败：%s' % (reader, first_line),
-        {'reader': reader, 'retryable': True},
+        details,
     )
 
 
@@ -663,58 +688,107 @@ def catalog_object_ids(params):
     }, []
 
 
+#: 面积的两个常用写法。用户/文档会写 `area`，CAMELS 的属性表里叫 `area_gages2`，
+#: 而上游标准名是 `area_km2`（`read_area` 的内部列名）。真机盲测（2026-12-03）发现：
+#: 文档示例 `attributes{["area"]}` 直接报"属性表里没有这些列"，只能靠 area 动作兜回来。
+#: 这里统一收口：`area` / `area_km2` 都走 `read_area`，与 `{action:"area"}` 同源。
+AREA_ALIASES = ('area', 'area_km2')
+
+
 def catalog_attributes(params):
     variables = _require(params, 'variables', 'list')
     reader = _require(params, 'reader')
     obj = _construct_reader(params)
     _require_object_ids_support(obj, reader, 'attributes')
+
+    requested = [str(name) for name in variables]
+    want_area = [name for name in requested if name in AREA_ALIASES]
+    table_names = [name for name in requested if name not in AREA_ALIASES]
+
     # 列名先校验：未知列会让上游抛 KeyError → INTERNAL（应为 INVALID_INPUT）
     columns = _attribute_columns(obj)
-    if columns:
-        unknown = [name for name in variables if str(name) not in columns]
+    if columns and table_names:
+        unknown = [name for name in table_names if name not in columns]
         if unknown:
             raise HydroError(
                 'INVALID_INPUT',
-                '属性表里没有这些列：%s。' % ', '.join(str(name) for name in unknown),
-                {'hint': '可用属性列：%s' % ', '.join(columns)},
+                '属性表里没有这些列：%s。' % ', '.join(unknown),
+                {
+                    'hint': '可用属性列：%s。面积请用 "area"（或直接调 {action:"area"}），'
+                            '年均降水请调 {action:"mean_prcp"}。' % ', '.join(columns),
+                    'availableColumns': columns,
+                },
             )
-    gage_ids = _optional_list(params, 'gageIds') or _all_object_ids(obj)
-    dataset = obj.read_attr_xrdataset([str(item) for item in gage_ids], [str(v) for v in variables])
-    if dataset is None:
-        raise HydroError(
-            'INVALID_INPUT',
-            '读取属性失败：上游返回 None（通常是变量名未被 units info 登记）。',
-            {'hint': '先确认 hydro_dataset status 返回的 variables 里有哪些属性列。'},
-        )
-    obj_dim = _object_dim(dataset) or 'basin'
-    frame = _flatten_frame(dataset, obj_dim, _time_dim(dataset) or 'time')
-    units = {}
-    for var in dataset.data_vars:
-        attrs = getattr(dataset[var], 'attrs', None) or {}
-        if 'units' in attrs:
-            units[str(var)] = str(attrs['units'])
 
+    gage_ids = _optional_list(params, 'gageIds') or _all_object_ids(obj)
+    ids = [str(item) for item in gage_ids]
     rows = []
-    ids = [str(item) for item in frame[obj_dim].tolist()] if obj_dim in frame.columns else []
-    for position, basin_id in enumerate(ids):
-        attrs_row = {}
+    units = {}
+    emitted = []
+
+    dataset = None
+    if table_names:
+        dataset = obj.read_attr_xrdataset(ids, table_names)
+        if dataset is None:
+            raise HydroError(
+                'INVALID_INPUT',
+                '读取属性失败：上游返回 None（通常是变量名未被 units info 登记）。',
+                {'hint': '先确认 hydro_dataset status 返回的 variables 里有哪些属性列。'},
+            )
+        obj_dim = _object_dim(dataset) or 'basin'
+        frame = _flatten_frame(dataset, obj_dim, _time_dim(dataset) or 'time')
         for var in dataset.data_vars:
-            column = frame[var] if var in frame.columns else None
-            if column is None:
-                continue
-            value = column.iloc[position]
-            if hasattr(value, 'item'):
-                try:
-                    value = value.item()
-                except Exception:  # pragma: no cover
-                    value = str(value)
-            if isinstance(value, float) and value != value:  # NaN
-                value = None
-            attrs_row[str(var)] = value
-        rows.append({'basinId': basin_id, 'attrs': attrs_row})
+            attrs = getattr(dataset[var], 'attrs', None) or {}
+            if 'units' in attrs:
+                units[str(var)] = str(attrs['units'])
+        row_ids = [str(item) for item in frame[obj_dim].tolist()] if obj_dim in frame.columns else []
+        for position, basin_id in enumerate(row_ids):
+            attrs_row = {}
+            for var in dataset.data_vars:
+                column = frame[var] if var in frame.columns else None
+                if column is None:
+                    continue
+                value = column.iloc[position]
+                if hasattr(value, 'item'):
+                    try:
+                        value = value.item()
+                    except Exception:  # pragma: no cover
+                        value = str(value)
+                if isinstance(value, float) and value != value:  # NaN
+                    value = None
+                attrs_row[str(var)] = value
+            rows.append({'basinId': basin_id, 'attrs': attrs_row})
+        emitted.extend(str(var) for var in dataset.data_vars)
+        ids = row_ids
+
+    if want_area:
+        area_dataset = obj.read_area(ids)
+        if area_dataset is None:
+            raise HydroError(
+                'INVALID_INPUT',
+                '该数据集的属性表没有 area 列，无法读取面积。',
+                {'hint': '用 hydro_catalog {action:"attributes"} 看可用属性列。'},
+            )
+        area_dim = _object_dim(area_dataset) or 'basin'
+        area_ids = [str(item) for item in area_dataset[area_dim].values.tolist()]
+        areas = area_dataset['area'].values.tolist()
+        by_id = {}
+        for basin_id, value in zip(area_ids, areas):
+            number = float(value)
+            by_id[basin_id] = None if number != number else number
+        if not rows:
+            rows = [{'basinId': basin_id, 'attrs': {}} for basin_id in area_ids]
+            ids = area_ids
+        for row in rows:
+            value = by_id.get(str(row['basinId']))
+            for name in want_area:
+                row['attrs'][name] = value
+        units['area'] = 'km^2'
+        emitted.extend(want_area)
+
     return {
         'gageIds': ids,
-        'variables': [str(var) for var in dataset.data_vars],
+        'variables': list(dict.fromkeys(emitted)),
         'data': rows,
         'units': units,
     }, []
@@ -1063,6 +1137,94 @@ def _series_read_one(params, action, reader, obj):
     )
 
 
+
+#: 上游对"要了不存在的对象"的处理是静默过滤（`valid_gage_ids` 过一遍就没了），
+#: 对"区间越界"的处理是返回空 Dataset —— 两者都不会报错。
+#: 于是"读到 0 行"和"数据不存在"在返回值上完全一样，agent 会拿空 CSV 去画图/诊断。
+#: 下面两个函数把这两种"合法但空"换成能行动的说明（真机盲测 2026-12-03 抓到）。
+def _requested_objects(params, action):
+    """本次请求里用户点名要的对象 id 列表（gage 或 station）。"""
+    if action == 'read_station_ts' or action == 'read_grdc':
+        items = _optional_list(params, 'stationIds')
+    else:
+        items = _optional_list(params, 'gageIds')
+    return [str(item) for item in items]
+
+
+def _available_objects(obj):
+    """上游声明的对象 id 全集；拿不到就返回 None（不把"不支持"当成"全都不存在"）。"""
+    getter = getattr(obj, 'read_object_ids', None)
+    if not callable(getter):
+        return None
+    try:
+        ids = getter()
+    except Exception:
+        return None
+    if ids is None:
+        return None
+    try:
+        return [str(item) for item in ids]
+    except TypeError:
+        return None
+
+
+def _dataset_coverage(obj):
+    """数据集的声明时间范围（上游 `default_t_range`），拿不到返回 None。"""
+    for name in ('default_t_range',):
+        value = getattr(obj, name, None)
+        if isinstance(value, (list, tuple)) and len(value) == 2:
+            return [str(value[0]), str(value[1])]
+    return None
+
+
+def _assert_not_silently_empty(params, action, obj, summary, warnings):
+    """读到空结果时给出可行动的错误；对象部分被跳过时给出 warning。"""
+    # summary 的键名有两套：`_write_unit` 写 `basins`，catalog 系写 `objects`。
+    # 这里两个都认，否则"有数据也判空"（写完立刻被自己的断言打回，测试抓到的）。
+    object_count = summary.get('objects', summary.get('basins', 0)) or 0
+    requested = _requested_objects(params, action)
+    available = _available_objects(obj)
+    unknown = []
+    if available is not None and requested:
+        known = set(available)
+        unknown = [item for item in requested if item not in known]
+
+    empty = object_count == 0 or (summary.get('timeSteps', 0) or 0) == 0
+    unknown_note = ''
+    if unknown:
+        sample = ', '.join(unknown[:5]) + ('（共 %d 个）' % len(unknown) if len(unknown) > 5 else '')
+        unknown_note = '其中 %s 不在该数据集里（共 %d 个对象）' % (sample, len(available))
+
+    if not empty:
+        # 有数据但部分对象被上游静默过滤 → warning，不要吞掉
+        if unknown:
+            warnings.append('%s，已跳过。可用 hydro_catalog {action:"object_ids"} 查看真实 id。'
+                            % unknown_note)
+        return
+
+    coverage = _dataset_coverage(obj)
+    time_range = params.get('timeRange') or ['?', '?']
+    parts = []
+    if unknown_note:
+        parts.append(unknown_note)
+    # 区间越界单独成句：只有"已知对象 + 空区间"时它是唯一原因，不能让用户以为 id 错了
+    parts.append('区间 %s ~ %s 内没有数据' % (time_range[0], time_range[-1]))
+    detail = '；'.join(parts) + '。'
+    if coverage:
+        detail += '该数据集实际覆盖 %s ~ %s。' % (coverage[0], coverage[1])
+    raise HydroError(
+        'INVALID_INPUT',
+        detail,
+        {
+            'hint': '把 timeRange 缩到数据覆盖范围内；先用 hydro_dataset status 或 '
+                    'hydro_catalog object_ids 确认时间与对象。',
+            'requestedTimeRange': time_range,
+            'coverage': coverage,
+            'unknown': unknown[:20],
+        },
+    )
+
+
 def _series_result(params, action, artifact_dir):
     """执行一次 series 读取，返回 (data, warnings)。"""
     reader = _require(params, 'reader')
@@ -1117,6 +1279,8 @@ def _series_result(params, action, artifact_dir):
         data, part_summary = _write_unit(dataset, unit_name, artifact_dir, len(unit_map) > 1)
         files.append(data)
         summary = part_summary
+    # 空结果不是成功：这里必须能区分"没有数据"和"数据不存在"。
+    _assert_not_silently_empty(params, action, obj, summary or {}, warnings)
     return {
         'action': action,
         'summary': summary,

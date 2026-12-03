@@ -162,7 +162,7 @@ export function createPlotToolDefinition(deps) {
         default: 'auto',
         description:
           'auto：≤4 条同单位叠加（overlay），超过 4 条或量级差 >10 倍自动分面（facet）；'
-          + 'rainfall_runoff 强制 facet。',
+          + 'rainfall_runoff 单条流量为一屏双轴（降水倒挂），多条流量按流域分面。',
       },
       separate: {
         type: 'boolean',

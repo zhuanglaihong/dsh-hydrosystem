@@ -100,7 +100,7 @@
 | kind | 数据要求 | 说明 |
 |---|---|---|
 | `timeseries` | `series` ≥1 | 时间轴取 `timeColumn`；无时间列时用序号 |
-| `rainfall_runoff` | `rainfall` + `flows` ≥1 | 双轴、降水倒挂；**强制 `facet`** |
+| `rainfall_runoff` | `rainfall` + `flows` ≥1 | 双轴、降水倒挂；**单条流量 → `overlay`（一屏双轴）**，≥2 条 → `facet`（每流域一面板，共享时间轴） |
 | `scatter` | `series` ≥1 | 单序列时 x=序号？**否**：单序列按「序列值为 y、同类序列 x」无意义，故 `scatter` 要求 **≥2 条**（第 1 条为观测、第 2 条为模拟）或单条序列带 `timeColumn` 时按前后半段配对？——见 §7-Q2，当前实现：≥2 条时取前两条配对，>2 条时逐对分面板 |
 | `box` | `series` ≥1 | 每序列一组 |
 | `ecdf` | `series` ≥1 | 每序列一条 ECDF 曲线 |
@@ -114,7 +114,7 @@
 |---|---|
 | ≤4 条序列、单位一致、量级比 ≤10 | `overlay` |
 | >4 条，或最大/最小量级比 >10 | `facet`（共享 x 轴；Python 按数据解析） |
-| `kind='rainfall_runoff'` | **强制 `facet`**（即使传 `overlay`，也 facet + warning） |
+| `kind='rainfall_runoff'` | 单条流量恒 `overlay`（上游 `plot_rainfall_runoff` 只支持单面板 + 次坐标轴）；≥2 条流量强制 `facet`（即使传 `overlay`，也 facet + warning） |
 | `separate: true` | 每流域独立**文件**（JS 侧拆分，每个一次提交） |
 | 单位不一致 | **拒绝**：`UNIT_MISMATCH`，提示先 `hydro_convert` |
 
@@ -263,7 +263,8 @@ deps = {
 | TC-08-09 | 环境未就绪 | 调用 | `ENV_NOT_READY` + ensure 提示，且**未调用** Python |
 | TC-08-10 | `capabilities.plotKinds` 无 `map`，请求 `map` | 调用 | `INVALID_INPUT`，hint 含 cartopy |
 | TC-08-11 | `rainfall_runoff` 缺 `rainfall` / 缺 `flows` | 调用 | `INVALID_INPUT` |
-| TC-08-12 | `rainfall_runoff` + `layout:'overlay'` | 调用 | 请求里的 `layout` 仍被强制为 `facet`，返回 `layout:'facet'` |
+| TC-08-12 | `rainfall_runoff` + 单条流量 + `layout:'overlay'` | 调用 | 请求 `layout` 保持 `overlay`、返回 `layout:'overlay'`、无 facet warning（早期实现无条件下发 facet，与「一屏双轴」的实际渲染矛盾） |
+| TC-08-12b | `rainfall_runoff` + 2 条流量 + `layout:'overlay'` | 调用 | 强制改 `facet`、warning 说明「按流域分面」 |
 | TC-08-13 | 2 条同单位序列，`layout` 省略 | 调用 | 下发 `layout:'auto'`；结果 `layout` 取 Python 的 `data.layout` |
 | TC-08-14 | 5 条序列，`layout` 省略 | 调用 | JS 预判为 `facet` 下发（条数规则） |
 | TC-08-15 | 3 条不同 `basinId` + `separate:true` | 调用 | 3 次提交、3 张图、`basinIds` 各自单流域、`artifactId` 互不相同 |
@@ -289,7 +290,8 @@ deps = {
 | TC-08-25 | 非法 `kind` / 非法 `format` / `dpi` 越界 | `main` | `ok:false` + `INVALID_INPUT`，退出码 2 |
 | TC-08-26 | 2 条同量级序列、`layout:'auto'` | `resolve_layout` | `overlay` |
 | TC-08-27 | 量级比 >10（同单位）、5 条序列 | `resolve_layout` | 两者都 `facet` |
-| TC-08-28 | `kind='rainfall_runoff'` + `layout:'overlay'` | `resolve_layout` | `facet` + warning |
+| TC-08-28 | `kind='rainfall_runoff'` + 单条流量 + `layout:'overlay'` | `resolve_layout` | `overlay`、无 warning |
+| TC-08-28b | `kind='rainfall_runoff'` + 多条流量 + `layout:'overlay'` | `resolve_layout` | `facet` + warning（含「分面」） |
 | TC-08-29 | `chineseFont:false` + 中文标题 | 渲染请求 | renderer 收到英文回退标签 + warning |
 | TC-08-30 | CSV（含 timeColumn）+ `timeRange` | 加载 | `times` 过滤生效、`values` 正确；缺列 → `DATA_PARSING_FAILED` |
 | TC-08-31 | 假 renderer 写一个 PNG 头 | `main` | 信封含 `images[{name,path,width,height,bytes}]` + `artifacts` 条目；stdout 单行 |

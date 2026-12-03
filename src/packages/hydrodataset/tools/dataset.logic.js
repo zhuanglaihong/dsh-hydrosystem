@@ -82,10 +82,44 @@ export const DATASET_CONCURRENCY = Object.freeze({
 /** `caravan` 是唯一能自动下载的别名（上游 `Caravan.__init__` 自带下载）。 */
 const AUTO_DOWNLOAD_READERS = Object.freeze(['caravan'])
 
-/** 下载体积提示（字节）。首版只给量级，用于"必须用户确认"的提示语。 */
+/**
+ * 下载体积预估（字节）。**必须来自上游真身，不能凭印象。**
+ *
+ * `hydrodataset 0.3.0` 的 `Caravan` reader 把 URL 固化成
+ * `https://zenodo.org/record/7944025/files/Caravan.zip`（源码注释写明「下载的是 0.3 版，
+ * 1.6 版尚未接入」）。该文件在 Zenodo API 上的真实大小是 **12,515,557,400 字节（≈11.7 GiB）**，
+ * 2026-12-03 实测。
+ *
+ * 历史上这里写的是 `400 * 1024 * 1024`（400 MB），比真身小 30 倍 —— 那会让用户以为
+ * 「几百兆，随手点一下」，实际要下十几个 GB。这类数字必须现场查，不能估。
+ *
+ * 同批实测参考：Caravan 1.6 的 netCDF 包 24.78 GB、CSV 包 28.95 GB；上游文档分档：
+ * CAMELS-CL/COL < 1 GB，CAMELS-AUS/BR 1–5 GB，CAMELS-US/LamaH-CE 10–20 GB，HYSETS > 30 GB。
+ */
 const DOWNLOAD_ESTIMATE_BYTES = Object.freeze({
-  caravan: 400 * 1024 * 1024,
+  caravan: 12_515_557_400,
 })
+
+/**
+ * 「大文件」红线：超过这个体积必须在回复里**显式告诉用户**体积与预计耗时。
+ *
+ * 1 GiB 是用户明确要求的线（「超过 1G 都要提醒用户」）。
+ */
+export const LARGE_DOWNLOAD_BYTES = 1024 ** 3
+
+/**
+ * 把字节数渲染成人能读的体积（零依赖，1 位小数）。
+ *
+ * @param {number} bytes
+ * @returns {string} 例如 `11.7 GB` / `820 MB`。
+ */
+export function formatBytes(bytes) {
+  const value = Number.isFinite(bytes) && bytes > 0 ? bytes : 0
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`
+  if (value >= 1024 ** 2) return `${Math.round(value / 1024 ** 2)} MB`
+  if (value >= 1024) return `${Math.round(value / 1024)} KB`
+  return `${value} B`
+}
 
 /** `attributes.csv` 的表头必须含这两列（`SelfMadeHydroDataset` 硬性要求）。 */
 const ATTRIBUTES_HEADER = Object.freeze(['basin_id', 'area'])
@@ -501,7 +535,19 @@ async function checkReadiness(io, { path, reader, publicAlias, timeUnits }) {
     return { ready: false, missing, hints }
   }
   if (publicAlias === true) {
-    // 公开数据集目录结构由上游决定，这里只确认目录在
+    // 公开数据集的内部结构由上游包决定，插件不假装能核对（layoutVerified=false 时另给 hint）。
+    // 但「空目录」必须挡住：真机实测把 camels_us 指到一个空目录，此前会报 ready:true，
+    // 用户以为登记成功，下一步读取才收到上游的原始 FileNotFoundError。
+    const entries = await readDirectoryEntries(io, path)
+    if (entries !== null && entries.length === 0) {
+      missing.push('数据目录是空的')
+      hints.push(
+        `${path} 里什么都没有。公开数据集需要先下载并解压到该目录`
+          + '（Caravan 约 11.7 GiB、CAMELS-US 10–20 GB）；'
+          + '如果你已经把数据放在别处，用 register_local 指向真正的数据根。',
+      )
+      return { ready: false, missing, hints }
+    }
     return { ready: true, missing, hints }
   }
   if (!selfMadeLayoutReaders().includes(reader)) {
@@ -509,6 +555,12 @@ async function checkReadiness(io, { path, reader, publicAlias, timeUnits }) {
       `reader=${reader} 的目录结构由上游包决定，插件只确认数据目录存在；`
         + '读不出来时的报错来自上游，请按上游文档检查目录内容。',
     )
+    const entries = await readDirectoryEntries(io, path)
+    if (entries !== null && entries.length === 0) {
+      missing.push('数据目录是空的')
+      hints.push(`${path} 里什么都没有；reader=${reader} 需要它自己的数据文件，请确认路径指向数据根。`)
+      return { ready: false, missing, hints }
+    }
     return { ready: true, missing, hints }
   }
 
@@ -1164,6 +1216,7 @@ async function downloadAction(params, deps) {
 
   const estimatedBytes = DOWNLOAD_ESTIMATE_BYTES[id] ?? null
   const targetPath = join(deps.config.datasetsDir, id)
+  const largeDownload = estimatedBytes !== null && estimatedBytes >= LARGE_DOWNLOAD_BYTES
   if (params.confirm !== true) {
     return {
       action: 'download',
@@ -1172,9 +1225,16 @@ async function downloadAction(params, deps) {
       registered: null,
       requiresUserConsent: true,
       estimatedBytes,
+      largeDownload,
       hints: [
-        `下载 ${id} 约 ${Math.round((estimatedBytes ?? 0) / (1024 * 1024))} MB，且受该数据集许可约束：`
+        `下载 ${id} 约 ${formatBytes(estimatedBytes ?? 0)}，且受该数据集许可约束：`
         + '请先向用户确认，再带 confirm:true 调用。',
+        ...(largeDownload
+          ? [`这个体积（${formatBytes(estimatedBytes)}）**必须原样告诉用户**，`
+            + '并说明预计耗时（按 10 MB/s 约 '
+            + `${Math.max(1, Math.round((estimatedBytes ?? 0) / (10 * 1024 * 1024) / 60))} 分钟起，`
+            + '实际取决于网络），不要替用户决定。']
+          : []),
         `目标目录：${targetPath}`,
       ],
     }
@@ -1241,6 +1301,7 @@ async function downloadAction(params, deps) {
     },
     requiresUserConsent: false,
     estimatedBytes,
+    largeDownload,
     hints: ['下载完成并已登记。'],
   }
 }
@@ -1356,4 +1417,22 @@ async function writeRegistryRecord(deps, record) {
  */
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+/**
+ * 读一层目录条目；读不出来（权限/不存在/io 没实现）时返回 null。
+ *
+ * 为什么不直接 `await io.fs.readdir`：就绪判定是诊断，不是门禁——
+ * 目录读不出来不该变成异常，而应退回"无法判断"（不误报未就绪，也不误报就绪）。
+ *
+ * @param {any} io
+ * @param {string} path
+ * @returns {Promise<string[] | null>}
+ */
+async function readDirectoryEntries(io, path) {
+  try {
+    const entries = await io.fs.readdir(path)
+    return Array.isArray(entries) ? entries : null
+  } catch {
+    return null
+  }
 }

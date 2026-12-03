@@ -378,6 +378,27 @@ describe('hydro_series：落产物与复用（TC-12-12）', () => {
     assert.equal(second.artifacts.length, 1)
   })
 
+  it('TC-12-32 空结果产物不得被复用（否则"数据不存在"永久伪装成"0 行"）', async () => {
+    const deps = await setupTracked({}, { summary: { objects: 0, timeSteps: 0, timeRange: null } })
+    await registerDataset('ds-empty-reuse')
+    const args = {
+      action: 'read_ts',
+      dataset: 'ds-empty-reuse',
+      gageIds: ['b1'],
+      variables: ['flow'],
+      timeRange: ['2015-01-01', '2016-12-31'],
+    }
+    const first = await handleSeriesAction(args, deps)
+    assert.equal(first.reused, false)
+    const second = await handleSeriesAction(args, deps)
+    assert.equal(
+      second.reused,
+      false,
+      '空产物（timeSteps/objects 为 0）即使内容键相同也不能复用：会一直返回"读到 0 行"',
+    )
+    assert.equal(deps.requests.length, 2, '必须重新问一次 Python，让它给出真正的空原因')
+  })
+
   it('force:true → 重跑并覆盖同一槽位', async () => {
     const deps = await setupTracked()
     await registerDataset('ds-force')

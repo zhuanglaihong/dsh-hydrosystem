@@ -11,7 +11,7 @@
  * 职责：
  *   1. 参数形状校验（kind / series / layout / dpi / format / timeRange）
  *   2. 单位一致性（别名归一；不一致拒绝并指向 hydro_convert）
- *   3. 布局预判（>4 条 → facet；rainfall_runoff 强制 facet；量级由 Python 解析）
+ *   3. 布局预判（>4 条 → facet；rainfall_runoff 多条流量 → facet；量级由 Python 解析）
  *   4. 分流域编排（separate → 每流域一次提交）
  *   5. 复用查找 → staging → 调 Python → 提交 → 镜像 → 结果整形
  *
@@ -115,7 +115,7 @@ export const PLOT_DESCRIPTION = [
   '',
   '八种 kind：',
   '- timeseries：时间序列叠加（最常用）；',
-  '- rainfall_runoff：降水-径流双轴图（降水倒挂，强制 facet）；',
+  '- rainfall_runoff：降水-径流双轴图（降水倒挂；单流量一屏双轴，多流量按流域分面）；',
   '- scatter：观测-模拟 1:1 散点（需要 2 条序列）；',
   '- box：多组箱线图；',
   '- ecdf：经验累积分布；',
@@ -331,10 +331,18 @@ export async function handlePlot(args, deps) {
   let requestedLayout = layout
   const count = valueItems.length
   if (kind === 'rainfall_runoff') {
-    if (layout !== 'facet') {
-      warnings.push('kind=rainfall_runoff 强制 facet（降水与径流必须同图不同面板）。')
+    // 单条流量走上游 plot_rainfall_runoff：**一个面板 + 次坐标轴**，降水倒挂画在同一屏里
+    // （这是水文上图惯例，也是上游唯一支持的形态）。只有多条流量时才按流域分面，
+    // 因为上游只画单面板。所以"强制 facet"是错的：会把单流量图描述成两张图。
+    if (count > 1) {
+      if (layout !== 'facet') {
+        warnings.push('kind=rainfall_runoff 有 ' + count + ' 条流量序列，按流域分面（共享时间轴）；'
+          + '每个面板内降水都倒挂画在自己的次坐标轴上。')
+      }
+      requestedLayout = 'facet'
+    } else {
+      requestedLayout = 'overlay'
     }
-    requestedLayout = 'facet'
   } else if (layout === 'auto' && count > 4) {
     requestedLayout = 'facet'
   }

@@ -128,7 +128,7 @@ Python 侧（一次启动构造好 ctx）
 ## 6. 数据下载
 
 - `hydro_dataset register` 支持 `action: "download"`，下载 CAMELS-US / Caravan 等已知公开数据集。
-- **下载前必须经用户确认**（数据集体积极大，CAMELS-US ≈ 2GB+）。
+- **下载前必须经用户确认**（数据集体积极大：Caravan 11.7 GiB、CAMELS-US 10–20 GB、HYSETS 30 GB+）；**超过 1 GiB 必须把体积与预计耗时原样告诉用户**，不要替他决定。
 - 下载目标：`$DSH_HOME/hydrosystem/dataset/<数据集名>/`。
 - 下载完成后自动登记 → `hydro_dataset list` 可见。
 

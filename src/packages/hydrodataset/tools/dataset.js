@@ -289,6 +289,11 @@ const DOWNLOAD_BRANCH = {
       description: 'true 表示还没下载：必须先向用户确认，再带 confirm:true 重新调用。',
     },
     estimatedBytes: { ...nullableInteger(), required: true, description: '预计下载体积（字节）；未知为 null。' },
+    largeDownload: {
+      type: 'boolean',
+      required: true,
+      description: '预估体积是否超过 1 GiB：为 true 时必须把体积与预计耗时原样告诉用户，不要替他决定。',
+    },
     hints: HINTS_PROPERTY,
   },
 }

@@ -329,7 +329,7 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 
 ## 7. 未决问题
 
-- Q1：`download` 首版只支持 caravan。CAMELS 系列经 aqua-fetch 在外部下载后 `register_local`。若用户希望插件内一键下载 CAMELS，P9 再做（要处理 aqua-fetch 的 API 与 2GB+ 体积）。
+- Q1：`download` 首版只支持 caravan。CAMELS 系列经 aqua-fetch 在外部下载后 `register_local`。若用户希望插件内一键下载 CAMELS，P9 再做（要处理 aqua-fetch 的 API 与 10–20 GB 体积）。
 - Q2：**已决定并实现**——`basinCount` 只读 `attributes.csv` 行数（O(1)），`timeRange` 只读每个步长目录里**第一个** CSV 的首末行（O(1) 文件），不逐文件遍历；671 basin 的 CAMELS 也只是一次小 IO。代价是范围是"近似"（其他流域可能多几天），hint 里已如实说明。
 - Q3：登记表要不要支持 `fingerprint`（内容指纹）用于"数据变了"的提示？首版不做（成本高、收益低），靠 `status` 的 `updatedAt` 与用户自查。
 

@@ -41,12 +41,27 @@ dataset: string         # 上游数据集 id；首版只支持 caravan
 confirm: boolean         # 必须显式 true，否则只返回体积与 requiresUserConsent
 ```
 
-- 首版只自动下载 `caravan`（≈400 MB）。`camels_us` 等会返回 `INVALID_INPUT` 并提示用
-  aqua-fetch 在外部下载后 `register_local` 登记（体积 2 GB+，且各有许可约束）。
+- 首版只自动下载 `caravan`（**≈11.7 GiB**，见下方体积表）。`camels_us` 等会返回 `INVALID_INPUT` 并提示用
+  aqua-fetch 在外部下载后 `register_local` 登记（体积 10–20 GB，且各有许可约束）。
 
-- **下载前必须经用户确认**（数据极大，CAMELS-US ≈ 2GB+）。
+- **下载前必须经用户确认**；**超过 1 GiB 必须把体积与预计耗时原样告诉用户**。
 - 下载目标：`$DSH_HOME/hydrosystem/dataset/<数据集名>/`。
 - 下载完成后自动调 `register_local` 登记。
+
+#### 数据集体积表（实测，不是估算）
+
+| 数据集 | 体积 | 说明 |
+|---|---|---|
+| `caravan`（本插件首版下载的就是它） | **11.7 GiB**（12,515,557,400 B） | `hydrodataset 0.3.0` 固定下载 Zenodo record `7944025` 的 `Caravan.zip`（v0.3）；2026-12-03 用 Zenodo API 实测 |
+| Caravan 1.6（上游尚未接入） | netCDF 24.78 GB / CSV 28.95 GB | 同一个数据集的官方最新版，供对照 |
+| `camels_us` | 10–20 GB | 上游文档给的量级；本机官方包 72 GB（含未压缩的中间产物） |
+| `lamah_ce` | 10–20 GB | 同上 |
+| `camels_aus` / `camels_br` | 1–5 GB | 同上 |
+| `camels_cl` / `camels_col` | < 1 GB | 同上 |
+| `hysets` | 30 GB+ | 同上 |
+
+**规则**：超过 1 GiB 的下载，插件返回体里 `largeDownload: true`，提示语要求把「体积 + 预计耗时」原样告诉用户；
+按 10 MB/s 估算，11.7 GiB 约 20 分钟起（真实耗时取决于网络）。
 
 #### C. 生成自制数据模板骨架
 
