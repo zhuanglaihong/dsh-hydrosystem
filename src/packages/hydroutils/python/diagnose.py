@@ -1117,6 +1117,10 @@ def _execute(argv, stat_fn):
     simulated_problems = []
     observed = load_series(observed_spec, root, allow_outside, max_bytes, observed_problems)
     simulated = load_series(simulated_spec, root, allow_outside, max_bytes, simulated_problems)
+    # 方案 A：同族单位在 JS 侧算好系数，读完数据立刻折算到比较单位——
+    # 否则 obs m^3/s 与 sim mm/d 会算出 NSE -0.616，看着像"模型差"而不是"单位错"。
+    observed = _scale_series(observed, _unit_scale(params, 'observedScale'))
+    simulated = _scale_series(simulated, _unit_scale(params, 'simulatedScale'))
     unparseable = (
         summarize_unparseable('观测', observed_problems)
         + summarize_unparseable('模拟', simulated_problems)
@@ -1217,6 +1221,39 @@ def _null_metric_reason(name, valid_pairs):
         if degenerate:
             return '指标 %s 为 null：任一侧方差为 0，相关系数无定义。' % name
     return '指标 %s 为 null：上游返回非有限值（样本不足或序列退化），无法计算。' % name
+
+
+
+def _unit_scale(params, key):
+    """把一侧序列折算到比较单位的系数（方案 A 由 JS 侧算好下发）。
+
+    缺失/非法一律 1.0：绝不因为一个坏字段把整个诊断打回。
+    """
+    raw = params.get(key)
+    try:
+        scale = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    if scale != scale or scale in (float("inf"), float("-inf")) or scale <= 0:
+        return 1.0
+    return scale
+
+
+def _scale_series(series, scale):
+    """``(times, values)`` 里把 values 乘上系数；缺测原样保留。"""
+    if scale == 1.0:
+        return series
+    times, values = series
+    scaled = []
+    for value in values:
+        if value is None:
+            scaled.append(None)
+            continue
+        try:
+            scaled.append(value * scale)
+        except TypeError:
+            scaled.append(value)
+    return (times, scaled)
 
 
 def _side_block(spec, samples):

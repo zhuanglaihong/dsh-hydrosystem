@@ -258,6 +258,9 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | R14 | `status` 对 `ready:false` 必须给 `missing` 数组，不能只说"未就绪" |
 | R16 | **缺件一次报全**（rev4，真机事故）：`ready:false` 时 `missing` 必须把所有缺件一起列出（units info + 每个缺 CSV 的 basin），不能"修一处又冒一处"。JS 侧 `checkReadiness()` 在 units info 残缺时跳过"首列/列名"检查（它们依赖 units info，会给出误导信息），但**必须继续**检查缺 CSV |
 | R17 | **读取前的目录就绪预检**（rev4，真机事故）：`dataset_ops._construct_reader()` 对 `reader ∈ {selfmade, longterm}` 先跑 `_assert_layout_ready()`，缺件 → `INVALID_INPUT` + `details.missing` + hint（指向 `create_template`/`status`）。依据：未就绪数据集上 `hydro_series` 只会返回 `Error: StopIteration:`——上游 `set_data_source_describe()` 用 `next(...)` 找 units info，找不到就抛裸异常，用户完全无法定位 |
+| R22 | `download` 的体积必须来自上游真身；≥1 GiB 时 `largeDownload:true` 并要求把体积与预计耗时原样告知用户（见 §2.9） |
+| R23 | 断点续传由插件实现（Range + `.part`）：已完整 → 不联网；忽略 Range（200）→ 从头写而非追加；不完整 → `UPSTREAM_ERROR` 可重试且保留分片 |
+| R24 | 构造自带下载器的 reader（`caravan`）前必须确认目录已就绪，否则 `INVALID_INPUT` + 指路 `download`，不得因"看一眼"触发 GB 级下载 |
 | R15b | **`status` 必须回 `supportedActions`**（`{catalog, series}`）：模型不该靠"调一次、看报错"反推这个数据集能干什么。表来自 `src/data/readers.js` 的 `actionsForReader()`，与 Python 侧 `_require_object_ids_support()` 必须一致（`grdc`/`crd`/`rsvrinflow` 没有 `read_object_ids`；`grdc`/`crd`/`rsvrinflow`/`station`/`forecast` 不走 `read_ts`） |
 
 ## 4. 错误与 hints

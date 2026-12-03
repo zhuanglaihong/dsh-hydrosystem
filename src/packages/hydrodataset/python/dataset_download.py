@@ -41,12 +41,32 @@
 
 import json
 import os
+import shutil
 import sys
+import urllib.request
 
 ENVELOPE_SCHEMA_VERSION = 1
 
 # 首版支持自动下载的数据集（与 JS 侧 dataset.logic.js 的 AUTO_DOWNLOAD_READERS 一致）。
 AUTO_DOWNLOAD_DATASETS = ('caravan',)
+
+# 下载清单：URL 与体积必须来自上游真身，不能凭印象。
+# `hydrodataset/caravan.py` 把 URL 固化成 record/7944025 的 Caravan.zip（0.3 版），
+# Zenodo 实测 content-length = 12515557400 字节 ≈ 11.7 GiB（2026-12-03，
+# `curl -r 0-99` 返回 206 + content-length 11.7 GiB 确认支持 Range）。
+# `parentLevels`: 上游 `download_dir = data_source_dir.parent.parent`，而 `_base_dir()`
+# 直接返回 `data_source_dir`（= 我们传的 uri），所以 zip 落在 uri 的上两级目录。
+DOWNLOAD_MANIFEST = {
+    'caravan': {
+        'url': 'https://zenodo.org/records/7944025/files/Caravan.zip',
+        'bytes': 12515557400,
+        'filename': 'Caravan.zip',
+        'parentLevels': 2,
+    },
+}
+
+# 断点续传前要求磁盘至少比剩余字节多这么多余量（解压还要一份空间）。
+DISK_MARGIN_BYTES = 512 * 1024 * 1024
 
 _INPUT_ERROR_CODES = ('INVALID_INPUT',)
 
@@ -177,10 +197,20 @@ def _execute(argv):
             {'path': target, 'hint': '检查磁盘权限与剩余空间。'},
         )
 
+    warnings = []
+    download_info = None
+    if params.get('resume') is True:
+        download_info = _resumable_download(dataset, target)
+        if download_info.get('skipped'):
+            warnings.append('压缩包已完整（%.2f GB），跳过下载，直接解压。'
+                            % (download_info['bytes'] / 1e9))
+        elif download_info.get('resumedFrom', 0) > 0:
+            warnings.append('从断点继续下载（已存在 %.2f GB）。'
+                            % (download_info['resumedFrom'] / 1e9))
+
     _diag('开始下载 %s → %s' % (dataset, target))
     reader = _construct_reader(dataset, target)
 
-    warnings = []
     basin_count = None
     time_range = None
     license_name = None
@@ -212,9 +242,137 @@ def _execute(argv):
             'basinCount': basin_count,
             'timeRange': time_range,
             'license': license_name,
+            'download': None if download_info is None else {
+                'zipPath': download_info['zipPath'],
+                'bytes': download_info['bytes'],
+                'resumedFrom': download_info['resumedFrom'],
+                'skipped': download_info['skipped'],
+            },
         },
         'warnings': warnings,
     }
+
+
+def _zip_path_for(dataset, target):
+    """算出上游解压器期望的压缩包路径。
+
+    `hydrodataset/caravan.py` 的 `download_data_source()` 里
+    `download_dir = data_source_dir.parent.parent`，而 `_base_dir()` 直接返回
+    `data_source_dir`（即我们传的 uri）。所以 zip 要放在 target 往上两级。
+    """
+    manifest = DOWNLOAD_MANIFEST.get(dataset)
+    if manifest is None:
+        raise HydroError('INVALID_INPUT', '数据集 %s 没有下载清单。' % dataset, {'dataset': dataset})
+    parent = target
+    for _ in range(manifest['parentLevels']):
+        parent = os.path.dirname(parent)
+    return os.path.join(parent, manifest['filename'])
+
+
+def _free_bytes(path):
+    """返回 path 所在分区的剩余字节；取不到返回 None（不阻断，只是不提前拦）。"""
+    probe = path
+    while probe and not os.path.exists(probe):
+        probe = os.path.dirname(probe)
+    try:
+        usage = shutil.disk_usage(probe or os.getcwd())
+    except OSError:
+        return None
+    return int(usage.free)
+
+
+def _resumable_download(dataset, target, opener=None, progress=None, chunk_size=1 << 20):
+    """按 Range 断点续传下载数据集的压缩包。
+
+    为什么不用上游：`hydroutils.hydro_file.download_zip_files` 会把整个 zip
+    读进内存（`io.BytesIO(...)`），11.7 GiB 会 OOM；而且上游发现大小不符就
+    `unlink()` 重下。这里流式写到 `<zip>.part`，中断后可接着下。
+
+    返回 ``{'zipPath', 'bytes', 'resumedFrom', 'skipped'}``。
+    """
+    manifest = DOWNLOAD_MANIFEST.get(dataset)
+    if manifest is None:
+        raise HydroError('INVALID_INPUT', '数据集 %s 没有下载清单。' % dataset, {'dataset': dataset})
+    url = manifest['url']
+    expected = int(manifest['bytes'])
+    zip_path = _zip_path_for(dataset, target)
+    part_path = zip_path + '.part'
+    zip_dir = os.path.dirname(zip_path)
+
+    try:
+        os.makedirs(zip_dir, exist_ok=True)
+    except OSError as error:
+        raise HydroError('INTERNAL', '无法创建下载目录 %s：%s。' % (zip_dir, error), {'path': zip_dir})
+
+    # 已经下完：直接跳过（幂等，重复调用不会重下 11.7 GiB）。
+    if os.path.isfile(zip_path):
+        size = os.path.getsize(zip_path)
+        if size == expected:
+            return {'zipPath': zip_path, 'bytes': size, 'resumedFrom': 0, 'skipped': True}
+        _diag('已存在的压缩包大小不符（%d ≠ %d），改用它续传。' % (size, expected))
+        os.replace(zip_path, part_path)
+
+    offset = os.path.getsize(part_path) if os.path.isfile(part_path) else 0
+    if offset > expected:
+        _diag('残留分片比目标还大（%d > %d），丢弃重下。' % (offset, expected))
+        os.remove(part_path)
+        offset = 0
+
+    free = _free_bytes(zip_dir)
+    remaining = expected - offset
+    if free is not None and free < remaining + DISK_MARGIN_BYTES:
+        raise HydroError(
+            'INTERNAL',
+            '磁盘空间不足：还需要 %.2f GB（含 %.1f GB 余量），当前只剩 %.2f GB。'
+            % (remaining / 1e9, DISK_MARGIN_BYTES / 1e9, free / 1e9),
+            {'needBytes': remaining + DISK_MARGIN_BYTES, 'freeBytes': free, 'path': zip_dir,
+             'hint': '清理磁盘或改 datasetsDir 到更大的分区（hydro_workspace status 可看当前路径）。'},
+        )
+
+    fire = opener or urllib.request.urlopen
+    request = urllib.request.Request(url)
+    if offset > 0:
+        request.add_header('Range', 'bytes=%d-' % offset)
+
+    _diag('下载 %s → %s（从 %d 字节开始）' % (url, part_path, offset))
+    mode = 'ab' if offset > 0 else 'wb'
+    resume_from = offset
+    reported = -1.0
+    with fire(request) as response:
+        status = getattr(response, 'status', None) or response.getcode()
+        if offset > 0 and status != 206:
+            # 服务器忽略了 Range：只能从头写，别把新内容追加到旧分片后面。
+            _diag('服务器未按 Range 返回（状态 %s），从头下载。' % status)
+            mode = 'wb'
+            offset = 0
+            resume_from = 0
+        with open(part_path, mode) as handle:
+            while True:
+                chunk = response.read(chunk_size)
+                if not chunk:
+                    break
+                handle.write(chunk)
+                offset += len(chunk)
+                percent = 100.0 * offset / expected if expected else 0.0
+                if percent - reported >= 5.0:
+                    reported = percent
+                    text = '下载进度 %.0f%%（%d / %d 字节）' % (percent, offset, expected)
+                    if progress is not None:
+                        progress(offset, expected)
+                    else:
+                        _diag(text)
+
+    size = os.path.getsize(part_path)
+    if size != expected:
+        raise HydroError(
+            'UPSTREAM_ERROR',
+            '下载不完整：得到 %d 字节，应为 %d 字节。已保留分片，重跑会接着下。'
+            % (size, expected),
+            {'bytes': size, 'expectedBytes': expected, 'partPath': part_path},
+            retryable=True,
+        )
+    os.replace(part_path, zip_path)
+    return {'zipPath': zip_path, 'bytes': size, 'resumedFrom': resume_from, 'skipped': False}
 
 
 def _construct_reader(dataset, target):

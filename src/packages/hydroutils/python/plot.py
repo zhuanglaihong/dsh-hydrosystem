@@ -1491,6 +1491,39 @@ def _fig_size(kind, layout, count):
     return (9.0, 4.5)
 
 
+
+def _unit_scale(meta):
+    """本图目标单位的换算系数（方案 A：同族自动换算，跨族在 JS 侧已拒绝）。
+
+    ``unitScale`` 由 JS 侧 ``unit-plan.js`` 算出并随序列下发；缺失或非法一律 1.0，
+    绝不因为一个坏字段把整张图打回。
+    """
+    raw = meta.get("unitScale") if isinstance(meta, dict) else None
+    try:
+        scale = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    if scale != scale or scale in (float("inf"), float("-inf")) or scale <= 0:
+        return 1.0
+    return scale
+
+
+def _apply_unit_scale(values, scale):
+    """把序列值乘上换算系数；缺测（None/NaN）原样保留。"""
+    if scale == 1.0:
+        return values
+    scaled = []
+    for value in values:
+        if value is None:
+            scaled.append(None)
+            continue
+        try:
+            scaled.append(value * scale)
+        except TypeError:
+            scaled.append(value)
+    return scaled
+
+
 def _series_input(item):
     """从 series 项里取出 ``(DataSpec, 元数据)``，兼容 ``{input: …}`` 与扁平写法。"""
     if not isinstance(item, dict):
@@ -1515,6 +1548,7 @@ def _load_one(payload, field, root, allow_outside, max_bytes, time_range, cjk_av
             {'field': field, 'hint': '确认文件非空且 column 指向数值列。'},
         )
     times = _apply_time_range(times, values, time_range, field, warnings)
+    values = _apply_unit_scale(values, _unit_scale(meta))
     label = _optional_text(meta.get('label'))
     if label == '':
         label = _optional_text(spec.get('basinId'))
@@ -1553,6 +1587,7 @@ def _load_map_series(payload, root, allow_outside, max_bytes, time_range, cjk_av
             % (len(latitudes), len(longitudes), len(values)),
             {'hint': '确认 latColumn/lonColumn 指向的列与 column 指向的数值列行数相同。'},
         )
+    values = _apply_unit_scale(values, _unit_scale(meta))
     if time_range is not None:
         if times is None:
             raise HydroError(

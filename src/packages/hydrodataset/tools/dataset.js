@@ -276,6 +276,21 @@ const DOWNLOAD_BRANCH = {
         bytes: { type: 'integer', required: true, description: '写入字节数；未下载为 0。' },
         files: { type: 'integer', required: true, description: '写入文件数；未下载为 0。' },
         durationMs: { type: 'integer', required: true, description: '耗时毫秒；未下载为 0。' },
+        zipPath: {
+          oneOf: [{ type: 'string' }, { type: 'null' }],
+          required: true,
+          description: '压缩包绝对路径（插件自己断点续传的那份）；未下载为 null。',
+        },
+        resumedFrom: {
+          type: 'integer',
+          required: true,
+          description: '本次从第几个字节继续（0 表示从头下载）。',
+        },
+        skipped: {
+          type: 'boolean',
+          required: true,
+          description: 'true 表示压缩包已完整、本次没有下载，只做了校验与解压。',
+        },
       },
     },
     registered: {
@@ -293,6 +308,11 @@ const DOWNLOAD_BRANCH = {
       type: 'boolean',
       required: true,
       description: '预估体积是否超过 1 GiB：为 true 时必须把体积与预计耗时原样告诉用户，不要替他决定。',
+    },
+    resumeSupported: {
+      type: 'boolean',
+      required: true,
+      description: 'true 表示该数据集支持断点续传（插件自己按 Range 下载，中断后带 resume:true 可接着下）。',
     },
     hints: HINTS_PROPERTY,
   },
@@ -375,6 +395,11 @@ export function createDatasetToolDefinition(deps) {
       dataset: {
         type: 'string',
         description: 'download 用：要下载的公开数据集 id（首版只 caravan）。',
+      },
+      resume: {
+        type: 'boolean',
+        description: '带 confirm:true 时是否按 Range 断点续传（默认 true 同样会续传已存在的 .part；'
+          + '显式 false 表示从头下载）。中断后重跑即可接着下，不会丢掉已下载的部分。',
       },
       confirm: {
         type: 'boolean',

@@ -197,6 +197,42 @@ class CoreComputeTest(DiagnoseTestBase):
             self.assertIn(metric, str(ctx.exception))
 
 
+class UnitScaleTest(DiagnoseTestBase):
+    """同族单位换算：JS 下发 observedScale/simulatedScale，Python 必须真的折算（方案 A）。"""
+
+    def _write(self, name, values):
+        rows = ['date,q']
+        for index, value in enumerate(values):
+            rows.append('2020-01-%02d,%s' % (index + 1, value))
+        return self.write_text(name, '\n'.join(rows) + '\n')
+
+    def test_scales_are_applied(self):
+        obs = self._write('obs.csv', [10, 20, 30, 40])
+        sim = self._write('sim.csv', [1, 2, 3, 4])
+        code, envelope = self.run_main({
+            'observed': {'path': obs, 'column': 'q', 'timeColumn': 'date', 'unit': 'mm/d'},
+            'simulated': {'path': sim, 'column': 'q', 'timeColumn': 'date', 'unit': 'mm/h'},
+            'observedScale': 1,
+            'simulatedScale': 24,
+            'metrics': ['Bias'],
+        })
+        self.assertEqual(code, 0, envelope)
+        # 模拟 1..4 mm/h ×24 = 24..96 mm/d（均值 60），观测 10..40（均值 25）→ Bias = +35。
+        # 不折算的话是 2.5 − 25 = −22.5，所以这个断言能真正区分"折了"和"没折"。
+        self.assertAlmostEqual(envelope['data']['metrics']['Bias'], 35.0, places=6)
+
+    def test_missing_scale_defaults_to_one(self):
+        obs = self._write('obs2.csv', [5, 5, 5])
+        sim = self._write('sim2.csv', [10, 10, 10])
+        code, envelope = self.run_main({
+            'observed': {'path': obs, 'column': 'q', 'timeColumn': 'date'},
+            'simulated': {'path': sim, 'column': 'q', 'timeColumn': 'date'},
+            'metrics': ['Bias'],
+        })
+        self.assertEqual(code, 0, envelope)
+        self.assertAlmostEqual(envelope['data']['metrics']['Bias'], 5.0, places=6)
+
+
 class AlignTest(DiagnoseTestBase):
     def test_tc_07_14_time_alignment_is_order_independent(self):
         """TC-07-14：两侧带时间且顺序不同 → 按时间对齐后结果与顺序无关。"""

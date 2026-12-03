@@ -225,6 +225,32 @@ def _reader_entry(reader):
 #: 只有它们需要"目录就绪"预检——公开数据集与站点类数据的布局由上游包自己决定。
 _LAYOUT_READERS = ('selfmade', 'longterm')
 
+# 自带下载器的 reader：构造它们时上游会**直接开始下载**（Caravan 是 11.7 GiB）。
+# 这里必须拦住——用户点一下"看看有没有流域"不该触发 11.7 GiB 流量。
+# 显式下载走 hydro_dataset {action:"download", dataset:"caravan", confirm:true}。
+_AUTO_DOWNLOAD_READERS = ('caravan',)
+
+
+def _assert_no_surprise_download(reader, uri):
+    """拒绝"构造函数顺手下 GB 级数据"这种副作用。"""
+    if reader not in _AUTO_DOWNLOAD_READERS:
+        return
+    if isinstance(uri, str) and os.path.isdir(uri):
+        try:
+            ready = bool(os.listdir(uri))
+        except OSError:
+            ready = False
+        if ready:
+            return
+    raise HydroError(
+        'INVALID_INPUT',
+        '数据集 %s 还没下载：构造它的 reader 会立刻开始下载约 11.7 GB，'
+        '所以这里先停下。' % reader,
+        {'dataset': reader,
+         'hint': '用 hydro_dataset {action:"download", dataset:"%s", confirm:true} 显式下载'
+                 '（会先告诉你体积与预计耗时）；已经下载过就直接 register_local 登记目录。' % reader},
+    )
+
 
 def _assert_layout_ready(reader, uri, time_units):
     """在构造 reader 之前检查自制目录布局，把上游的裸异常换成能看懂的说明。
@@ -311,6 +337,7 @@ def _construct_reader(params):
     uri = _require(params, 'uri')
     module_name, class_name, needs_time_unit = _reader_entry(reader)
     _assert_layout_ready(reader, uri, _optional_list(params, 'timeUnits'))
+    _assert_no_surprise_download(reader, uri)
     try:
         module = importlib.import_module(module_name)
     except Exception as error:

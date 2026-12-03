@@ -22,6 +22,7 @@
 
 import { isAbsolute, resolve as resolvePath, sep } from 'node:path'
 import { DECISION_GUIDE } from '../../../data/guidance.js'
+import { planUnitConversion } from './unit-plan.js'
 
 import {
   DEFAULT_ALLOW_DATA_OUTSIDE_WORKSPACE,
@@ -205,8 +206,9 @@ export async function handleDiagnose(args, deps) {
     throw invalidField('dataset', '必须是字符串（仅作标签回显）。')
   }
 
-  // 2. 单位一致性（R9）：别名归一后相等放行；已知单位不同报错；无法确认只写 warning
-  const unitWarnings = assertUnits(rawObserved, rawSimulated)
+  // 2. 单位一致性（R9 + 方案 A）：同族自动换算、跨族拒绝、无法确认写 warning
+  const unitPlan = planDiagnoseUnits(rawObserved, rawSimulated)
+  const unitWarnings = unitPlan.warnings
 
   // 3. 路径解析与边界（R15）：相对路径以会话工作目录为基准，解析成绝对路径再下发；
   //    工作目录服务缺失时**报错而不是猜测**（不退回进程 cwd）。
@@ -232,6 +234,8 @@ export async function handleDiagnose(args, deps) {
     metrics,
     missingPolicy,
   }
+  if (unitPlan.observedScale !== 1) params.observedScale = unitPlan.observedScale
+  if (unitPlan.simulatedScale !== 1) params.simulatedScale = unitPlan.simulatedScale
   if (timeRange !== undefined) params.timeRange = timeRange
   if (dataset !== undefined) params.dataset = dataset
   if (usesPath) {
@@ -668,44 +672,68 @@ const UNIT_ALIASES = new Map([
   ['mm', 'mm'], ['cm', 'cm'], ['m', 'm'], ['in', 'in'], ['inch', 'in'], ['inches', 'in'],
 ])
 
-/** 已知单位（规范写法）集合：两侧都已知且不同 → 真正的单位不一致。 */
-const KNOWN_CANONICAL_UNITS = new Set(UNIT_ALIASES.values())
-
 /**
- * 单位一致性检查（R9）。
+ * 单位一致性（R9，方案 A：保持原生单位 + 同族自动换算 + 跨族拒绝）。
  *
- * 三档（对应「常见写法视为同一单位，未知差异降级为 warning」）：
- *   1. 归一后相等（大小写 / `mm/d` vs `mm/day` 等别名）→ 放行；
- *   2. 两侧都是已知单位且不同（`mm/d` vs `m3/s`）→ `UNIT_MISMATCH`；
- *   3. 至少一侧是未收录写法且文本不同 → 不阻断，只写 warning（无法确认是否等价）。
+ * 真机实测过"静默混算"的后果：观测 m^3/s、模拟 mm/d 原样计算，NSE 变成 -0.616，
+ * 看起来像"模型很差"而不像"单位错了"。所以这一层必须给出确定结论：
+ *   1. 同族（体积流量 / 深度速率 / 绝对深度）→ 把两侧折算到观测一侧的单位，
+ *      系数随请求下发（`observedScale` / `simulatedScale`），Python 读完数据即乘。
+ *   2. 跨族（m^3/s ↔ mm/d）需要流域面积 → 插件不猜，`UNIT_MISMATCH` + 两条出路。
+ *   3. 未收录写法且两侧文本不同 → 不阻断，只 warning（无法确认是否等价）。
  *
  * @param {{unit?: string}} observed
  * @param {{unit?: string}} simulated
- * @returns {string[]} 需要透传给调用方的 warning（可能为空）。
- * @throws {HydroToolError} `UNIT_MISMATCH`（第 2 档）。
+ * @returns {{ observedScale: number, simulatedScale: number, warnings: string[] }}
+ * @throws {HydroToolError} `UNIT_MISMATCH`（跨族）。
  */
-function assertUnits(observed, simulated) {
-  const left = normalizeUnit(observed.unit)
-  const right = normalizeUnit(simulated.unit)
-  if (left === undefined || right === undefined) return []
-  if (left === right) return []
-  if (KNOWN_CANONICAL_UNITS.has(left) && KNOWN_CANONICAL_UNITS.has(right)) {
-    throw new HydroToolError(
-      ERROR_CODES.UNIT_MISMATCH,
-      `观测单位 ${observed.unit} 与模拟单位 ${simulated.unit} 不一致，无法直接比较。`,
-      {
-        details: {
-          observedUnit: observed.unit,
-          simulatedUnit: simulated.unit,
-          hint: '先把两侧换算到同一单位（如都用 mm/d）再计算指标。',
+function planDiagnoseUnits(observed, simulated) {
+  /** @type {import('./unit-plan.js').UnitPlan} */
+  let plan
+  try {
+    plan = planUnitConversion([observed.unit, simulated.unit], {
+      // 用本文件更全的别名表（含 cm/m、mmd-1 等），两个工具对同一份数据不能给出不同结论。
+      normalize: normalizeUnit,
+      labelFor: (index) => (index === 0 ? 'observed' : 'simulated'),
+    })
+  } catch (error) {
+    if (error instanceof Error && error.name === 'UnitFamilyMismatch') {
+      const details = /** @type {any} */ (error)?.details
+      throw new HydroToolError(
+        ERROR_CODES.UNIT_MISMATCH,
+        `观测单位 ${observed.unit} 与模拟单位 ${simulated.unit} 跨了不同量纲，无法直接比较；`
+          + '体积流量（m^3/s）与深度速率（mm/d）互换需要流域面积。',
+        {
+          details: {
+            ...details,
+            observedUnit: observed.unit,
+            simulatedUnit: simulated.unit,
+            hint: '两条出路：①用 hydro_convert 带 area 把其中一侧换算成另一侧的单位；'
+              + '②先自行换算好、在两侧写同一个单位再算指标。',
+          },
         },
-      },
-    )
+      )
+    }
+    throw error
   }
-  return [
-    `两侧单位写法不同（${observed.unit} vs ${simulated.unit}）且无法确认是否等价；`
-      + '已按原始数值计算，请先确认单位一致。',
-  ]
+
+  const warnings = [...plan.warnings]
+  const provided = [observed.unit, simulated.unit].filter((unit) => typeof unit === 'string' && unit.trim() !== '')
+  if (provided.length === 2 && plan.unknown.length > 0) {
+    const left = normalizeUnit(observed.unit)
+    const right = normalizeUnit(simulated.unit)
+    if (left !== right) {
+      warnings.push(
+        `两侧单位写法不同（${observed.unit} vs ${simulated.unit}）且无法确认是否等价；`
+          + '已按原始数值计算，请先确认单位一致。',
+      )
+    }
+  }
+  return {
+    observedScale: plan.scaleOf(observed.unit),
+    simulatedScale: plan.scaleOf(simulated.unit),
+    warnings,
+  }
 }
 
 /**

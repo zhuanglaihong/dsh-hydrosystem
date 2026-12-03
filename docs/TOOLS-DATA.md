@@ -310,6 +310,43 @@ hydro_dataset register_local → hydro_catalog object_ids → hydro_series read_
 
 ---
 
+
+## 4.5 单位标准（方案 A，2026-12-03）
+
+**一句话**：数据保留自己的原生单位；同量纲内插件自动换算，跨量纲一律拒绝并指路。
+
+| 场景 | 行为 |
+| --- | --- |
+| 一次调用里所有序列单位一致 | 原样使用，不动数据 |
+| 同量纲、不同单位（`mm/d` + `mm/h`、`m^3/s` + `l/s`） | **自动换算**到"第一条显式声明的序列"的单位；图上纵轴只有一种单位，图例标注该单位 |
+| 跨量纲（`m^3/s` ↔ `mm/d`） | `UNIT_MISMATCH` + 指路 `hydro_convert`（体积流量 ↔ 深度速率差一个流域面积，不能猜） |
+| 已知 + 未收录单位混用 | `UNIT_MISMATCH`（未收录可能是 `mm` 也可能是 `in`，差 25 倍） |
+| 全部未声明单位 | 不阻断；多个不同写法给 warning |
+
+为什么不定一个"默认单位"（比如统一 m³/s）：水文数据原生的单位就是它的语义（CAMELS 观测是 cfs，
+Caravan 是 mm/day），静默归一会让用户对着图核不上自己的原始文件。要换单位请显式用 `hydro_convert`。
+
+实现：`src/packages/hydroutils/tools/unit-plan.js`（纯函数，零 IO），plot 与 diagnose 共用；
+Python 侧按请求里的 `unitScale` 折算（`plot.py` 的 `_apply_unit_scale`、`diagnose.py` 的 `_scale_series`）。
+
+## 4.6 大文件实测（2026-12-03，venv Python 3.12，macOS arm64）
+
+合成 1 分钟步长序列 **3,000,000 行 / 81.5 MB**（含 300 个 `-999`、无恒定段）：
+
+| 工具 | 耗时 | 峰值内存 | 结果 |
+| --- | --- | --- | --- |
+| `hydro_inspect` | **12.4 s** | 2.70 GB | `rows 3000000`、`interval 1m`、两列；warning 指出 `-999` 疑似哨兵 |
+| `hydro_qc {action:"check"}` | **15.9 s** | 1.22 GB | 7 项检查全部完成，`sentinel 300` |
+
+结论与边界：
+- 「跑通」= 真跑完（不是被上限拒掉），返回体只有统计与样例，不会把 300 万点塞回对话。
+- 内存约 **文件体积的 15–33 倍**（纯 Python 逐行解析 + 逐点列表），所以 `maxInputBytes` 默认 256 MiB
+  是有意义的护栏；更大的文件请先降采样或分段。
+- 行数上限 `QC_MAX_ROWS` / `INSPECT_MAX_ROWS` = 5,000,000（超出 → `INVALID_DATA`，不静默截断）。
+- 纯白噪声上「局部尖峰」判据会误报（实测 3M 个 IID 样本 `spikeRatio=4` 误报 8770 个 ≈0.29%），
+  因此 `qc` 会给出 `SPIKE_WHITE_NOISE` warning：水文序列是自相关的（滞后一天通常 r>0.9），
+  这条判据在真实数据上有效（CAMELS 12692 天实测 0 误报），但对无自相关序列必须明说不适用。
+
 ## 5. 参数总结（一张表看清）
 
 | 工具 | action | 必填参数 | 可选参数 | 适用数据集 |

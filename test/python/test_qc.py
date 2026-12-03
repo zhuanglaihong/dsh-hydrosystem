@@ -603,5 +603,49 @@ def _patch_upstream(fake):
                 sys.modules[name] = value
 
 
+class WhiteNoiseWarningTest(QcTestBase):
+    """白噪声上尖峰判据不可分：必须给 warning，而不是让用户以为数据真的脏。"""
+
+    def test_white_noise_gets_warning(self):
+        import random
+
+        random.seed(11)
+        rows = ['time,flow']
+        for index in range(400):
+            stamp = '2020-01-%02d %02d:00:00' % (1 + index // 24, index % 24)
+            rows.append('%s,%.4f' % (stamp, random.uniform(0.5, 20.0)))
+        path = os.path.join(self.tmpdir, 'noise.csv')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('\n'.join(rows) + '\n')
+
+        data = self.ok({
+            'action': 'check',
+            'fix': 'none',
+            'checks': ['spike'],
+            'input': {'form': 'path', 'path': path, 'column': 'flow', 'timeColumn': 'time'},
+        })
+        joined = ' '.join(data.get('warnings', []))
+        self.assertIn('SPIKE_WHITE_NOISE', joined)
+        self.assertIn('误报率', joined)
+
+    def test_autocorrelated_series_has_no_such_warning(self):
+        rows = ['time,flow']
+        value = 10.0
+        for day in range(1, 401):
+            value = 0.9 * value + 0.1 * 10.0
+            rows.append('2020-01-01,%0.4f' % value)
+        path = os.path.join(self.tmpdir, 'smooth.csv')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('\n'.join(rows) + '\n')
+
+        data = self.ok({
+            'action': 'check',
+            'fix': 'none',
+            'checks': ['spike'],
+            'input': {'form': 'path', 'path': path, 'column': 'flow', 'timeColumn': 'time'},
+        })
+        self.assertNotIn('SPIKE_WHITE_NOISE', ' '.join(data.get('warnings', [])))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

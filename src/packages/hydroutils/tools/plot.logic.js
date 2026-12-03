@@ -41,6 +41,7 @@ import { artifactRoot } from '../../../artifacts/layout.js'
 // 单位表以 convert 为**单一事实来源**（specs/08 §2.4 / 边界条款 B9）：
 // plot 不再维护自己的别名表，避免"convert 认得 mm/h、plot 不认得"这类漂移。
 import { normalizeUnit as normalizeCanonicalUnit, unitKind } from './convert.logic.js'
+import { planUnitConversion } from './unit-plan.js'
 
 /* ------------------------------------------------------------------ *
  * 常量（单一事实来源：plot.js 与 python/plot.py 从这里对齐）
@@ -321,8 +322,12 @@ export async function handlePlot(args, deps) {
   }
 
   // 4. 单位一致性 + 布局预判
+  //
+  // 方案 A（用户 2026-12-03 拍板）：保持数据原生单位，同族自动换算，跨族拒绝。
+  // 因此这里得到的是"计划"而不是"布尔判断"——每条序列要乘的系数会随请求下发。
   const valueItems = kind === 'rainfall_runoff' ? flowItems : items
-  warnings.push(...assertUnits(valueItems, kind))
+  const unitPlan = buildUnitPlan(valueItems)
+  warnings.push(...unitPlan.warnings)
   if (kind === 'rainfall_runoff') {
     warnings.push(...assertRainfallUnit(rainfallSpec))
   }
@@ -446,6 +451,7 @@ export async function handlePlot(args, deps) {
       maxInputBytes,
       chineseFont: capabilities.chineseFont,
       group,
+      unitPlan,
       // 物化缓存要在 Python 侧也豁免，否则数据集形态一跑就报「path 越界」。
       allowedRoots: readableRoots(config),
     })
@@ -944,67 +950,62 @@ function isWithin(root, target) {
  * ------------------------------------------------------------------ */
 
 /**
- * 检查一组序列的单位是否一致（specs/08 §2.4）。
+ * 规划同一张图里各序列的单位（specs/08 §2.4，方案 A）。
  *
- * 三档：归一后相等放行；两侧都是已知单位且不同 → `UNIT_MISMATCH`；
- * 至少一侧未收录且文本不同 → 只 warning。
+ * - 同族（体积流量 / 深度速率 / 绝对深度）自动换算：只差一个常数，不打扰用户。
+ * - 跨族（m^3/s ↔ mm/d）需要流域面积，插件不猜 → `UNIT_MISMATCH` + 两条出路。
+ * - 已收录单位与未收录写法混用同样拒绝：无法确认是否等价，静默叠加会画出错图。
  *
  * @param {SeriesItem[]} items
- * @param {string} kind
- * @returns {string[]} warnings
+ * @returns {import('./unit-plan.js').UnitPlan}
  * @throws {HydroToolError} `UNIT_MISMATCH`。
  */
-function assertUnits(items, kind) {
-  /** @type {Array<{raw: string, canonical: string}>} */
-  const known = []
-  /** @type {string[]} */
-  const unknown = []
-  for (const item of items) {
-    const raw = pickString(item.spec.unit)
-    if (raw === undefined) continue
-    const canonical = canonicalUnitOf(raw)
-    if (unitKind(canonical) !== undefined) known.push({ raw, canonical })
-    else unknown.push(raw)
+function buildUnitPlan(items) {
+  const rawUnits = items.map((item) => pickString(item?.spec?.unit))
+  /** @type {import('./unit-plan.js').UnitPlan} */
+  let plan
+  try {
+    plan = planUnitConversion(rawUnits, {
+      labelFor: (index) => pickString(items[index]?.label)
+        ?? pickString(items[index]?.spec?.basinId)
+        ?? `series-${index + 1}`,
+    })
+  } catch (error) {
+    const details = /** @type {any} */ (error)?.details
+    if (error instanceof Error && error.name === 'UnitFamilyMismatch') {
+      throw new HydroToolError(ERROR_CODES.UNIT_MISMATCH, error.message, { details })
+    }
+    throw error
   }
-  const distinct = [...new Set(known.map((item) => item.canonical))]
-  if (distinct.length > 1) {
-    const pairs = known.map((item) => item.raw)
+  const providedUnits = items
+    .map((item) => pickString(item?.spec?.unit))
+    .filter((raw) => raw !== undefined)
+  const known = items.filter((item) => {
+    const raw = pickString(item?.spec?.unit)
+    return raw !== undefined && !plan.unknown.includes(raw)
+  })
+  void providedUnits
+  if (plan.unknown.length > 0 && known.length > 0) {
     throw new HydroToolError(
       ERROR_CODES.UNIT_MISMATCH,
-      `同一张图里的序列单位不一致（${[...new Set(pairs)].join(' vs ')}），无法直接叠加；`
-        + '请先用 hydro_convert 把这些序列换算到同一单位（如都用 mm/d）再画图。',
-      {
-        details: {
-          units: [...new Set(pairs)],
-          hint: '先用 hydro_convert 把各序列换算到同一单位（如都用 mm/d）再画图。',
-          kind,
-        },
-      },
-    )
-  }
-  // 已知 + 未知混用：未知单位可能等价、也可能差 1000 倍，静默叠加会画出错图。
-  // 因此**拒绝**而不是 warning（specs/08 边界条款 B9）：让调用方先统一写法。
-  if (unknown.length > 0 && distinct.length > 0) {
-    throw new HydroToolError(
-      ERROR_CODES.UNIT_MISMATCH,
-      `同一张图里既有已收录单位（${[...new Set(known.map((item) => item.raw))].join('、')}），`
-        + `又有未收录单位（${[...new Set(unknown)].join('、')}），无法确认两者是否等价；`
+      `同一张图里既有已收录单位（${[...new Set(known.map((item) => pickString(item.spec.unit)))].join('、')}），`
+        + `又有未收录单位（${plan.unknown.join('、')}），无法确认两者是否等价；`
         + '请把它们统一成 hydro_convert 认得的写法后再画图。',
       {
         details: {
-          units: [...new Set([...known.map((item) => item.raw), ...unknown])],
-          unknown: [...new Set(unknown)],
-          hint: '把未知单位改写成规范写法（如 mm/d、m^3/s、mm/h、mm/3h、gal/s），或先用 hydro_convert 统一后再画。',
-          kind,
+          units: [...new Set([...known.map((item) => pickString(item.spec.unit)), ...plan.unknown])],
+          unknown: plan.unknown,
+          hint: '把未知单位改写成规范写法（如 mm/d、m^3/s、mm/h、mm/3h），或先用 hydro_convert 统一后再画。',
         },
       },
     )
   }
-  const warnings = []
-  if (new Set(unknown).size > 1) {
-    warnings.push(`序列单位写法不同（${[...new Set(unknown)].join(' vs ')}）且无法确认是否等价；已按原始数值绘制。`)
+  if (plan.unknown.length > 1) {
+    plan.warnings.push(
+      `序列单位写法不同（${plan.unknown.join(' vs ')}）且无法确认是否等价；已按原始数值绘制。`,
+    )
   }
-  return warnings
+  return plan
 }
 
 /**
@@ -1321,6 +1322,7 @@ function buildInvokeParams({
   maxInputBytes,
   chineseFont,
   group,
+  unitPlan,
   allowedRoots,
 }) {
   /** @type {Record<string, unknown>} */
@@ -1344,10 +1346,10 @@ function buildInvokeParams({
   if (timeRange !== undefined) params.timeRange = timeRange
 
   if (kind === 'rainfall_runoff') {
-    params.rainfall = compactSeriesPayload({ spec: group.rainfall ?? {} }, 'rainfall')
-    params.flows = groupFlows(group).map((item, index) => compactSeriesPayload(item, `flow-${index + 1}`))
+    params.rainfall = compactSeriesPayload({ spec: group.rainfall ?? {} }, 'rainfall', null)
+    params.flows = groupFlows(group).map((item, index) => compactSeriesPayload(item, `flow-${index + 1}`, unitPlan))
   } else {
-    params.series = group.items.map((item, index) => compactSeriesPayload(item, `series-${index + 1}`))
+    params.series = group.items.map((item, index) => compactSeriesPayload(item, `series-${index + 1}`, unitPlan))
   }
   return params
 }
@@ -1359,10 +1361,18 @@ function buildInvokeParams({
  * @param {string} fallbackLabel
  * @returns {Record<string, unknown>}
  */
-function compactSeriesPayload(item, fallbackLabel) {
+function compactSeriesPayload(item, fallbackLabel, unitPlan) {
   const spec = isPlainObject(item?.spec) ? item.spec : {}
   /** @type {Record<string, unknown>} */
   const payload = { input: compactSpec(spec) }
+  // 方案 A：把每条序列换算到本图的目标单位（同族只差一个常数），并把 unit
+  // 改写成目标单位——否则 Python 会按各自的原始单位标注纵轴，图里出现两套单位。
+  const rawUnit = pickString(spec.unit)
+  if (unitPlan !== null && unitPlan !== undefined && unitPlan.targetUnit !== null && rawUnit !== undefined) {
+    const scale = unitPlan.scaleOf(rawUnit)
+    if (scale !== 1) payload.unitScale = scale
+    payload.input = { .../** @type {Record<string, unknown>} */ (payload.input), unit: unitPlan.targetUnit }
+  }
   payload.label = pickString(item?.label) ?? pickString(spec.basinId) ?? fallbackLabel
   if (item?.style !== undefined) payload.style = item.style
   if (item?.latColumn !== undefined) payload.latColumn = item.latColumn

@@ -12,7 +12,8 @@
 全局产物库（[03](03-artifact-store.md)），命中即复用、不重画。
 
 **边界（PLAN §7.4）**：**只出图，绝不算指标**。需要指标请用 `hydro_diagnose`；
-需要换单位请用 `hydro_convert`（本工具发现单位不一致时**拒绝**并指路，不自己换算）。
+同量纲内的不同单位**自动换算**（方案 A，见 §2.4）；跨量纲（体积流量 ↔ 深度速率）
+**拒绝**并指路 `hydro_convert`——两者相差一个流域面积，插件不能替用户猜。
 
 ### 1.1 分层
 
@@ -122,6 +123,12 @@
   Python 返回的 `data.layout` 是最终值并写进 `meta.extra.layout`。
 - content-key 用**请求的** `layout`（`auto` 保持 `auto`），因此同一请求的键稳定；
   解析结果记在 `meta.extra`，不影响复用判定。
+- **方案 A（同族换算，2026-12-03 用户拍板）**：`src/packages/hydroutils/tools/unit-plan.js`
+  是唯一事实来源（`CANONICAL_UNITS` / `unitFamilyOf` / `conversionFactor` / `planUnitConversion`）。
+  图内单位**以第一条显式声明的序列为准**（不擅自归一成 m^3/s 或 mm/d），其余同族序列
+  下发 `unitScale` 由 Python 折算后再画，并把 `input.unit` 改写成目标单位（否则纵轴标签会各写各的）。
+- 跨量纲 → `UNIT_MISMATCH`，消息里点名两侧单位与量纲，并给出两条出路
+  （`hydro_convert` 带 `area`，或让每条序列写同一单位）。
 - 单位别名归一的**单一事实来源是 `convert.logic.js`**（`normalizeUnit` / `unitKind`）：
   plot 不再维护自己的别名表，避免"convert 认得 `mm/h`、plot 不认得"的漂移（边界条款 B1）。
   覆盖 `mm/h`、`in/h`、`mm/3h`、`gal/s` 等 convert 支持的写法。

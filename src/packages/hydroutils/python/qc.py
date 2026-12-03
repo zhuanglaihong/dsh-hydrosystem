@@ -632,6 +632,16 @@ def detect(series, parameters, checks, warnings):
             flagged += 1
         if flagged == 0 and fallback <= 0 and local_scale.abs().max() <= 0:
             warnings.append('SPIKE_SCALE_DEGENERATE：序列离散度为零，尖峰检测已跳过。')
+        # 白噪声上"局部尖峰"与"真实极值"在统计上不可分：3M 个 IID gamma 样本实测
+        # spikeRatio=4 会误报 8770 个（0.29%），把 ratio 提到 12 仍有 339 个。
+        # 水文序列是自相关的（滞后一天通常 r>0.9），所以这条判据在真实数据上有效
+        # （CAMELS 12692 天实测 0 误报）；但对"几乎无自相关"的序列必须明说不适用。
+        if _lag1_autocorr(values) is not None and _lag1_autocorr(values) < 0.2:
+            warnings.append(
+                'SPIKE_WHITE_NOISE：序列几乎没有自相关（滞后一步 r=%.2f），'
+                '局部尖峰判据在这种数据上误报率高（实测白噪声约 0.3%%），'
+                '建议提高 spikeSigma/spikeRatio，或本次不勾选 spike。'
+                % _lag1_autocorr(values))
 
     constant_masks = {'constant_fill': [False] * total, 'constant_zero': [False] * total}
     if 'constant' in checks:
@@ -669,6 +679,20 @@ def detect(series, parameters, checks, warnings):
 
     return {'checks': entries, 'rowKind': row_kind, 'interval': interval,
             'intervalSeconds': interval_seconds, 'warnings': warnings}
+
+
+def _lag1_autocorr(values):
+    """滞后一步的自相关系数；样本不足或方差为 0 时返回 None。"""
+    import numpy as np  # 惰性
+
+    finite = np.asarray([value for value in values if value is not None and np.isfinite(value)], dtype=float)
+    if finite.size < 32:
+        return None
+    centered = finite - finite.mean()
+    denominator = float(np.dot(centered, centered))
+    if denominator <= 0:
+        return None
+    return float(np.dot(centered[:-1], centered[1:]) / denominator)
 
 
 def _constant_masks(values, parameters):

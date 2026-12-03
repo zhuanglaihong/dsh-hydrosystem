@@ -333,6 +333,35 @@ class TestLoading(PlotTestBase):
         self.assertEqual(job['series'][0]['values'], [1.0, 2.0])
         self.assertEqual(envelope['data']['images'][0]['name'], 'figure.png')
 
+    def test_unit_scale_is_applied_before_drawing(self):
+        """同族单位换算：JS 下发 unitScale，Python 必须真的折算（方案 A）。"""
+        path = self.write_csv('series.csv', [('2020-01-01', 1), ('2020-01-02', 2)])
+        renderer = FakeRenderer()
+        params = self.base_params(
+            series=[{
+                'input': {'path': path, 'column': 'q', 'timeColumn': 'date', 'unit': 'mm/d'},
+                'unitScale': 24,
+                'label': 'obs',
+            }],
+        )
+        code, envelope, _stdout, _stderr = self.run_request(params, renderer=renderer)
+        self.assertEqual(code, 0, envelope)
+        self.assertEqual(renderer.jobs[0]['series'][0]['values'], [24.0, 48.0])
+
+    def test_unit_scale_garbage_falls_back_to_one(self):
+        path = self.write_csv('series.csv', [('2020-01-01', 1)])
+        renderer = FakeRenderer()
+        params = self.base_params(
+            series=[{
+                'input': {'path': path, 'column': 'q', 'timeColumn': 'date'},
+                'unitScale': 'not-a-number',
+                'label': 'obs',
+            }],
+        )
+        code, envelope, _stdout, _stderr = self.run_request(params, renderer=renderer)
+        self.assertEqual(code, 0, envelope)
+        self.assertEqual(renderer.jobs[0]['series'][0]['values'], [1.0])
+
     def test_tc_08_30_missing_column(self):
         path = self.write_csv('series.csv', [('2020-01-01', 1)])
         params = self.base_params(

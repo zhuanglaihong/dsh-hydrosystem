@@ -966,5 +966,32 @@ class AttributeAreaAliasTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'INVALID_INPUT')
 
 
+class NoSurpriseDownloadTest(unittest.TestCase):
+    """构造自带下载器的 reader 时不能顺手下 GB 级数据（真机事故预防）。"""
+
+    def test_caravan_missing_dir_is_refused(self):
+        with self.assertRaises(dataset_ops.HydroError) as caught:
+            dataset_ops._assert_no_surprise_download('caravan', '/tmp/definitely-missing-caravan')
+        self.assertEqual(caught.exception.code, 'INVALID_INPUT')
+        self.assertIn('11.7', caught.exception.message)
+        self.assertIn('hydro_dataset', caught.exception.details.get('hint', ''))
+
+    def test_caravan_empty_dir_is_refused(self):
+        root = tempfile.mkdtemp(prefix='caravan-empty-')
+        self.addCleanup(shutil.rmtree, root, True)
+        with self.assertRaises(dataset_ops.HydroError):
+            dataset_ops._assert_no_surprise_download('caravan', root)
+
+    def test_caravan_ready_dir_is_allowed(self):
+        root = tempfile.mkdtemp(prefix='caravan-ready-')
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, 'shapefiles'))
+        dataset_ops._assert_no_surprise_download('caravan', root)
+
+    def test_other_readers_untouched(self):
+        dataset_ops._assert_no_surprise_download('camels_us', '/tmp/whatever')
+        dataset_ops._assert_no_surprise_download('selfmade', '/tmp/whatever')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

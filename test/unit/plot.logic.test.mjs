@@ -696,10 +696,9 @@ test('TC-08-38 scatter 奇数条：必须 warning 点名被忽略的那条，不
   )
 })
 
-test('TC-08-39 单位表以 convert 为单一事实来源：mm/h、mm/3h、gal/s 都认得', async () => {
-  const { deps } = makeDeps()
-  // 两两成对但互不相同 → 全部是已知单位 → 必须 UNIT_MISMATCH（而不是"未收录"warning）
-  await expectError(
+test('TC-08-39 同族单位自动换算（方案 A）：mm/h + mm/3h 不再报错，系数随请求下发', async () => {
+  const { deps, calls } = makeDeps()
+  const result = await handlePlot(
     {
       kind: 'timeseries',
       series: [
@@ -708,14 +707,33 @@ test('TC-08-39 单位表以 convert 为单一事实来源：mm/h、mm/3h、gal/s
       ],
     },
     deps,
-    'UNIT_MISMATCH',
   )
-  // 同一规范写法的不同别名（gal/s 与 gals）→ 归一后相等 → 放行
-  const result = await handlePlot(
-    { kind: 'timeseries', series: [series({ unit: 'gal/s' }), series({ unit: 'gals', basinId: 'b2' })] },
+  assert.equal(calls.invoke.length, 1, '同族单位应自动换算而不是拒绝')
+  const params = calls.invoke[0].params
+  const scales = params.series.map((item) => item.unitScale ?? 1)
+  // 目标单位 = 第一条序列的 mm/h；mm/3h = 8 mm/d = 1/3 mm/h
+  assert.equal(params.series[0].input.unit, 'mm/h')
+  assert.equal(params.series[1].input.unit, 'mm/h')
+  assert.equal(scales[0], 1)
+  assert.ok(Math.abs(scales[1] - 1 / 3) < 1e-9, `mm/3h → mm/h 应为 1/3，实际 ${scales[1]}`)
+  assert.deepEqual(result.images.length, 1)
+})
+
+test('TC-08-39a 同族单位自动换算：gal/s + m^3/s 允许，gal/s 乘以 0.003785411784', async () => {
+  const { deps, calls } = makeDeps()
+  await handlePlot(
+    {
+      kind: 'timeseries',
+      series: [
+        series({ unit: 'm^3/s', basinId: 'b1' }),
+        series({ unit: 'gal/s', basinId: 'b2' }),
+      ],
+    },
     deps,
   )
-  assert.equal(result.images.length, 1)
+  const params = calls.invoke[0].params
+  assert.equal(params.series[1].input.unit, 'm^3/s')
+  assert.ok(Math.abs((params.series[1].unitScale ?? 1) - 0.003785411784) < 1e-12)
 })
 
 test('TC-08-39b 未知单位与已知单位混用：拒绝（UNIT_MISMATCH），不再只 warning', async () => {

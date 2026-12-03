@@ -1221,11 +1221,20 @@ async function downloadAction(params, deps) {
     return {
       action: 'download',
       dataset: id,
-      downloaded: { path: targetPath, bytes: 0, files: 0, durationMs: 0 },
+      downloaded: {
+        path: targetPath,
+        bytes: 0,
+        files: 0,
+        durationMs: 0,
+        zipPath: null,
+        resumedFrom: 0,
+        skipped: false,
+      },
       registered: null,
       requiresUserConsent: true,
       estimatedBytes,
       largeDownload,
+      resumeSupported: true,
       hints: [
         `下载 ${id} 约 ${formatBytes(estimatedBytes ?? 0)}，且受该数据集许可约束：`
         + '请先向用户确认，再带 confirm:true 调用。',
@@ -1249,9 +1258,13 @@ async function downloadAction(params, deps) {
   }
 
   const startedAt = Date.now()
+  // resume:插件自己按 Range 断点续传（上游下载器会把整个 zip 读进内存，11.7 GiB 会 OOM，
+  // 且大小不符就删文件重下）。压缩包补齐后仍交给上游解压，避免复制上游的目录布局知识。
+  const resume = params.resume === true
   const result = await deps.invoke('python/dataset_download.py', {
     dataset: id,
     targetPath,
+    resume,
   }, { timeoutMs: deps.config.installTimeoutMs ?? 900_000 })
   const data = isPlainObject(result?.data) ? result.data : {}
   const durationMs = Date.now() - startedAt
@@ -1274,14 +1287,20 @@ async function downloadAction(params, deps) {
   }
   await writeRegistryRecord(deps, record)
 
+  const downloadInfo = isPlainObject(data.download) ? data.download : null
+
   return {
     action: 'download',
     dataset: id,
+    resumeSupported: true,
     downloaded: {
       path: targetPath,
       bytes: typeof data.bytes === 'number' ? data.bytes : 0,
       files: typeof data.files === 'number' ? data.files : 0,
       durationMs,
+      zipPath: typeof downloadInfo?.zipPath === 'string' ? downloadInfo.zipPath : null,
+      resumedFrom: typeof downloadInfo?.resumedFrom === 'number' ? downloadInfo.resumedFrom : 0,
+      skipped: downloadInfo?.skipped === true,
     },
     registered: {
       id,

@@ -15,6 +15,7 @@
 
 import importlib.util
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -234,6 +235,147 @@ class MeasureTest(unittest.TestCase):
     def test_measure_missing_directory_is_zero(self):
         module = _load_module()
         self.assertEqual(module._measure(os.path.join(tempfile.gettempdir(), 'definitely-missing-xyz')), (0, 0))
+
+
+class _FakeResponse(object):
+    """假 HTTP 响应：只实现 ``_resumable_download`` 用到的那几个接口。"""
+
+    def __init__(self, payload, status=200):
+        self._payload = payload
+        self.status = status
+        self._offset = 0
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            chunk = self._payload[self._offset:]
+        else:
+            chunk = self._payload[self._offset:self._offset + size]
+        self._offset += len(chunk)
+        return chunk
+
+    def getcode(self):
+        return self.status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+class _FakeOpener(object):
+    def __init__(self, payload, status=200):
+        self.payload = payload
+        self.status = status
+        self.requests = []
+
+    def __call__(self, request):
+        self.requests.append(request)
+        return _FakeResponse(self.payload, self.status)
+
+
+class ResumableDownloadTest(unittest.TestCase):
+    """断点续传：(a) 中断可续、(b) 服务器忽略 Range 时从头写、(c) 大小不符可重试。"""
+
+    PAYLOAD = bytes(range(256)) * 4  # 1024 字节，够跨多个 chunk
+
+    def setUp(self):
+        self.module = _load_module()
+        self.root = tempfile.mkdtemp(prefix='caravan-resume-')
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.target = os.path.join(self.root, 'datasets', 'caravan')
+        os.makedirs(self.target)
+        # 用一个小清单替代 11.7 GiB 的真身：只换体积，路径规则一致。
+        self.manifest = {
+            'caravan': {
+                'url': 'https://example.invalid/Caravan.zip',
+                'bytes': len(self.PAYLOAD),
+                'filename': 'Caravan.zip',
+                'parentLevels': 2,
+            },
+        }
+        self._saved = self.module.DOWNLOAD_MANIFEST
+        self.module.DOWNLOAD_MANIFEST = self.manifest
+        self._saved_free = self.module._free_bytes
+        self.module._free_bytes = lambda _path: 10 ** 12
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        self.module.DOWNLOAD_MANIFEST = self._saved
+        self.module._free_bytes = self._saved_free
+
+    def _zip_path(self):
+        return os.path.join(self.root, 'Caravan.zip')
+
+    def test_fresh_download_writes_whole_file(self):
+        opener = _FakeOpener(self.PAYLOAD)
+        info = self.module._resumable_download(
+            'caravan', self.target, opener=opener, chunk_size=100)
+        self.assertEqual(info['resumedFrom'], 0)
+        self.assertFalse(info['skipped'])
+        self.assertEqual(info['bytes'], len(self.PAYLOAD))
+        with open(self._zip_path(), 'rb') as handle:
+            self.assertEqual(handle.read(), self.PAYLOAD)
+        self.assertFalse(os.path.exists(self._zip_path() + '.part'), '完成后不得留分片')
+        self.assertIsNone(opener.requests[0].get_header('Range'),
+                          '从头下载不应带 Range 头')
+
+    def test_complete_zip_is_skipped_without_network(self):
+        with open(self._zip_path(), 'wb') as handle:
+            handle.write(self.PAYLOAD)
+        opener = _FakeOpener(b'')
+        info = self.module._resumable_download('caravan', self.target, opener=opener)
+        self.assertTrue(info['skipped'])
+        self.assertEqual(opener.requests, [], '已完整时不得再联网')
+
+    def test_resume_from_part_uses_range(self):
+        half = len(self.PAYLOAD) // 2
+        with open(self._zip_path() + '.part', 'wb') as handle:
+            handle.write(self.PAYLOAD[:half])
+        opener = _FakeOpener(self.PAYLOAD[half:], status=206)
+        info = self.module._resumable_download(
+            'caravan', self.target, opener=opener, chunk_size=64)
+        self.assertEqual(info['resumedFrom'], half)
+        self.assertEqual(info['bytes'], len(self.PAYLOAD))
+        with open(self._zip_path(), 'rb') as handle:
+            self.assertEqual(handle.read(), self.PAYLOAD, '续传结果必须与整包一致')
+        self.assertEqual(opener.requests[0].get_header('Range'), 'bytes=%d-' % half)
+
+    def test_server_ignoring_range_restarts_cleanly(self):
+        half = len(self.PAYLOAD) // 2
+        with open(self._zip_path() + '.part', 'wb') as handle:
+            handle.write(self.PAYLOAD[:half])
+        # 服务器回 200 + 整个包：必须丢弃旧分片，而不是把整包追加到半包后面
+        opener = _FakeOpener(self.PAYLOAD, status=200)
+        info = self.module._resumable_download(
+            'caravan', self.target, opener=opener, chunk_size=128)
+        self.assertEqual(info['resumedFrom'], 0)
+        with open(self._zip_path(), 'rb') as handle:
+            self.assertEqual(handle.read(), self.PAYLOAD)
+
+    def test_short_download_keeps_part_and_is_retryable(self):
+        opener = _FakeOpener(self.PAYLOAD[:100], status=200)
+        with self.assertRaises(self.module.HydroError) as caught:
+            self.module._resumable_download('caravan', self.target, opener=opener, chunk_size=64)
+        error = caught.exception
+        self.assertEqual(error.code, 'UPSTREAM_ERROR')
+        self.assertTrue(error.retryable, '网络截断必须可重试')
+        self.assertTrue(os.path.exists(self._zip_path() + '.part'), '必须保留分片以便续传')
+        self.assertFalse(os.path.exists(self._zip_path()), '不完整时不得生成正式文件')
+
+    def test_insufficient_disk_is_refused_before_download(self):
+        self.module._free_bytes = lambda _path: 1024
+        opener = _FakeOpener(self.PAYLOAD)
+        with self.assertRaises(self.module.HydroError) as caught:
+            self.module._resumable_download('caravan', self.target, opener=opener)
+        self.assertEqual(caught.exception.code, 'INTERNAL')
+        self.assertIn('磁盘空间不足', caught.exception.message)
+        self.assertEqual(opener.requests, [], '空间不够就不该开始下载')
+
+    def test_unknown_dataset_has_no_manifest(self):
+        with self.assertRaises(self.module.HydroError) as caught:
+            self.module._resumable_download('camels_us', self.target)
+        self.assertEqual(caught.exception.code, 'INVALID_INPUT')
 
 
 if __name__ == '__main__':

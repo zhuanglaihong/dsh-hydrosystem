@@ -100,10 +100,19 @@ function parametersSection(text) {
   return end === -1 ? text.slice(start) : text.slice(start, end)
 }
 
+/**
+ * 工具目录里不是「工具定义」的纯函数模块：没有 defineTool，不该被 DSL 校验，
+ * 但也不能被当成"漏登记的工具"。新增这类文件要写进这里并说明用途。
+ */
+const NON_TOOL_FILES = new Set([
+  // 单位规划：同族换算系数与跨族拒绝，被 plot / diagnose 共用
+  'unit-plan.js',
+])
+
 /** 参与检查的工具文件（带包前缀，避免两个包同名文件互相掩盖）。 */
 const files = TOOLS_DIRS.flatMap((dir) =>
   readdirSync(dir)
-    .filter((name) => name.endsWith('.js') && !name.endsWith('.logic.js'))
+    .filter((name) => name.endsWith('.js') && !name.endsWith('.logic.js') && !NON_TOOL_FILES.has(name))
     .map((name) => ({ label: `${basename(dirname(dir))}/${name}`, path: join(dir, name) })),
 )
 
@@ -203,6 +212,7 @@ test('所有工具文件都必须登记在上面（漏登 = 没被真机 DSL 校
     for (const entry of entries) {
       if (entry.isFile() !== true || entry.name.endsWith('.logic.js') || entry.name.endsWith('.test.mjs')) continue
       if (entry.name === 'dataspec-params.js' || entry.name === 'dataspec-roots.js') continue
+      if (NON_TOOL_FILES.has(entry.name)) continue
       onDisk.push(`${pkg.name}/${entry.name}`)
     }
   }
