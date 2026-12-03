@@ -65,7 +65,7 @@
       unit: 'mm/d',                                   // 归一后的目标单位（规范写法）
       samples: 1826,                                  // 输入数据行数
       min: 0, max: 412.7, mean: 15.83,                // 换算后**有限值**的统计；无有限值时 null
-      inline: [0.864, 1.728, …],                      // 仅当 samples ≤ maxInlineSamples
+      inline: [0.864, 1.728, …],                      // 仅当 samples ≤ 200（INLINE_ECHO_LIMIT）
     },
   ],
   sourceUnit: 'm^3/s',      // 归一后的源单位（多输入必须一致，见 R6）
@@ -82,7 +82,7 @@
   不维护自己的换算表）；`null` 仅出现在"面积逐时步变化"时，此时附 warning 说明。
 - **`samples`** = 输入**数据行数**（含缺测行）。缺测原样保留为 `NaN` 写进产物，不参与
   `min/max/mean`，并写 warning 披露个数。
-- **`inline`** 只在 `samples ≤ config.maxInlineSamples` 时出现（大数据只落产物，避免把
+- **`inline`** 只在 `samples ≤ INLINE_ECHO_LIMIT`（默认 200）时出现（大数据只落产物，避免把
   几十万个数塞进模型上下文）。
 - `converted` **顺序与 `input` 数组一致**；`input` 是单对象时结果仍是长度 1 的数组。
 
@@ -176,6 +176,7 @@ message 明确"面积必须是面积量纲"。
 | R10 | 全部值都缺测 → `DATA_PARSING_FAILED`（没有可换算的内容），message 含缺测数与建议 |
 | R11 | 产物：`artifacts.newStaging()` → Python 写入 `series.csv` → `artifacts.commit({class:'convert', kind:'series', force, …})` → `artifacts.mirror(meta)`（`convert` 类不镜像，`mirror` 返回空即可）。`reuse && !force` 且 `artifacts.find` 命中 → **不采信旧 `path`**：仍然 staging → 计算 → `commit({force:true})` 覆盖同一槽位，`artifactId` 保持稳定，warning 必须点明「使用了已有产物（输入指纹相同），已重算并覆盖，path 与统计一致」。`force:true` 跳过 `find` 并把 `force` 传给 `commit`。**`path` 的补全**：`commit` 返回的 meta 不含目录，因此用 `find` 返回的 `location.dir`（未命中时也有）拼 `series.csv`；两者都没有才退化为只给 `artifactId` + warning |
 | R11b | **dataset 原值回显**：`dataset` 会被规范化（非法字符/超长 → `ds-<hash8>`），顶层返回值额外给 `datasetInput`（调用方原值，未给则省略），便于在 `hydro_workspace list` 里认出自己的项目（W8） |
+| R13 | **回显上限 200**（rev3，真机事故）：`inline` 是"逐点值回显"，与 `config.maxInlineSamples`（**输入**允许长度，默认 4096）是两件事。3652 个样本被原样塞回响应 = 单次 52 KB，只会吃上下文。超过上限 → 只返回统计/`factor`/产物，并 warning 说明逐点值去产物 CSV 取 |
 | R12 | **产物层未接线时降级**：`deps.artifacts` 缺失或不完整 → 不落盘、`path`/`artifactId` 缺省、写 warning（"产物库未接线，本次仅返回统计与 inline"）；若此时数据又超过 `maxInlineSamples`（既落不了盘也带不回）→ `INTERNAL` 并说明原因 |
 | R13 | 路径边界（R15 of specs/07）与编码（R16）、字段数超表头（R17）完全沿用：相对路径以会话工作目录为基准，`realpath` 后必须落在工作区内；CSV 按 `utf-8-sig`；字段数超表头 → `DATA_PARSING_FAILED` |
 | R14 | `maxInputBytes` 闸对输入与面积文件都生效 |
@@ -234,7 +235,8 @@ message 明确"面积必须是面积量纲"。
 | TC-09-08 | `area:0` / `area:-1` / `area:NaN` / `area:'1000'` / `area:{path}` 长度不匹配 | 调用 | `INVALID_INPUT`，字段级定位 |
 | TC-09-09 | `areaUnit:'m3'` / `'kg'` / `areaUnit:'km2'` / `'ha'` | 调用 | 非面积量纲 → `INVALID_INPUT`；别名 `km2`/`ha` 归一为规范写法并下发 |
 | TC-09-10 | 同族换算（`m^3/s→l/s`、`mm/d→mm/h`、`mm→in`） | 调用 | 不需要 `area`，请求体不带 area 字段 |
-| TC-09-11 | 假 invoke 成功 | 调用 | 结果整形：`converted[]` 字段齐全、`factor`/`sourceUnit`/`targetUnit` 回显、`samples ≤ maxInlineSamples` 时带 `inline`、否则不带 |
+| TC-09-11 | 假 invoke 成功 | 调用 | 结果整形：`converted[]` 字段齐全、`factor`/`sourceUnit`/`targetUnit` 回显、`samples ≤ 200` 时带 `inline`、否则不带 |
+| TC-09-17 | 300 个样本 | 调用 | 不返回 `inline`，warning 说明「超过回显上限」，统计字段仍在（R13） |
 | TC-09-12 | 环境未就绪 / 正在准备 | 调用 | `ENV_NOT_READY` + hints（准备中说明无需操作） |
 | TC-09-13 | 相对路径 / 越界路径 / 无工作目录服务 | 调用 | 相对路径解析成绝对并下发 `workspaceRoot`；越界 `INVALID_INPUT`；服务缺失 `INTERNAL` |
 | TC-09-14 | 假 artifacts：`newStaging`→invoke（带 `artifactDir`）→`commit`→`mirror` | 调用 | 调用顺序与参数正确（`class:'convert'`、`kind:'series'`、`payloads` 含 `series.csv`）；`commit` 的 meta 决定输出的 `path`/`artifactId` |

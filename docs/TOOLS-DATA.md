@@ -286,8 +286,12 @@ hydro_dataset register_local → hydro_catalog object_ids → hydro_series read_
   → hydro_inspect {input:{dataset,basinId,variable}} → hydro_diagnose {observed:{dataset,...}}
 ```
 
-不用中间手动导出 CSV 再导入。注意：`hydro_series` 的产物是**宽表**（多流域共享时间轴），
-拿它直接喂 `hydro_diagnose` 会因为重复时间戳报错——单流域诊断请用 `{dataset, basinId, variable}` 形态。
+不用中间手动导出 CSV 再导入。注意：`hydro_series` 的产物是**长格式**（一行一个「对象 × 时刻」），
+拿它直接喂 `hydro_diagnose` 会因为同一时刻多行而报错——单流域诊断请用 `{dataset, basinId, variable}`
+形态（插件内部物化成单对象 CSV）。
+
+`hydro_convert` 的 `inline` 回显只在小序列（≤ 200 个样本）时出现；更长的序列只返回统计与产物文件
+（逐点值读产物 CSV）。这样一次换算不会因为回吐几千个数把对话上下文撑爆。
 
 ---
 

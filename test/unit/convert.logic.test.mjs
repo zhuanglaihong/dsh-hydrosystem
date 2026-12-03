@@ -207,6 +207,43 @@ test('TC-09-01 别名归一：mm/day ≡ mm/d、m3/s ≡ m^3/s ≡ cms；mm ≠ 
  * TC-09-02 input 形状
  * ------------------------------------------------------------------ */
 
+test('TC-09-17 样本数超过回显上限时不返回 inline，并说明去哪拿逐点值', async () => {
+  // 真机事故（2026-12-03）：3652 个样本被原样塞回响应（52 KB），
+  // 除了吃上下文没有任何信息增量。回显上限 200，超过就只给统计 + 产物。
+  const inline = Array.from({ length: 300 }, (_, index) => index * 0.01)
+  const { deps } = makeDeps({
+    invokePython: async () => ({
+      ok: true,
+      data: {
+        converted: [
+          { unit: 'mm/d', samples: 300, nMissing: 0, min: 0, max: 2.99, mean: 1.5, inline },
+        ],
+        sourceUnit: 'm^3/s',
+        targetUnit: 'mm/d',
+        factor: 0.0864,
+      },
+      artifacts: PY_ARTIFACTS,
+      warnings: [],
+    }),
+  })
+  const result = await handleConvert(
+    { input: { path: '/ws/q.csv', unit: 'm^3/s' }, targetUnit: 'mm/d', area: 1000 },
+    deps,
+  )
+  assert.equal(result.converted[0].inline, undefined, '超上限不得回显 300 个数')
+  assert.equal(result.converted[0].samples, 300)
+  assert.match(result.warnings.join(' '), /回显上限/)
+  // 小序列仍然回显（不改变既有行为）
+  const { deps: small } = makeDeps({
+    invokePython: async () => ({ ok: true, data: clone(PY_DATA), artifacts: PY_ARTIFACTS, warnings: [] }),
+  })
+  const smallResult = await handleConvert(
+    { input: { path: '/ws/q.csv', unit: 'm^3/s' }, targetUnit: 'mm/d', area: 1000 },
+    small,
+  )
+  assert.deepEqual(smallResult.converted[0].inline, [0.86, 1.73, 2.59, 3.46])
+})
+
 test('TC-09-02 input 缺失 / 空数组 / 元素不完整 / path+inline 同时给：INVALID_INPUT', async () => {
   const { deps, calls } = makeDeps()
   await expectHydroError(() => handleConvert({ targetUnit: 'mm/d' }, deps), 'INVALID_INPUT')

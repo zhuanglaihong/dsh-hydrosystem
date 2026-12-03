@@ -153,6 +153,16 @@ export const DEFAULT_AREA_UNIT = 'km^2'
  * 模型可读描述（specs/09 §2.1 的 description 要求）。
  * @type {string}
  */
+/**
+ * 回显 inline 的样本上限。
+ *
+ * 与 `config.maxInlineSamples`（**输入**允许的长度，默认 4096）是两件事：
+ * 真机事故（2026-12-03）里 3652 个样本被原样塞进响应，单次输出 52 KB，
+ * 把 agent 的上下文吃光却没有任何新增信息——统计值、factor 与产物路径都在。
+ * 超过这个上限只返回统计与产物，并用 warning 说明去哪拿逐点值。
+ */
+export const INLINE_ECHO_LIMIT = 200
+
 export const CONVERT_DESCRIPTION = [
   '流量/径流深的量纲换算，只改量纲：不算指标、不画图、不改其它属性。',
   '',
@@ -179,7 +189,7 @@ export const CONVERT_DESCRIPTION = [
   '注意 mm ≠ mm/d：绝对深度与深度速率是两个量纲，能否互换取决于时间步长。',
   '跨量纲（体积流量 ↔ 深度）必须给 area；同族换算（体积↔体积、速率↔速率）不需要。',
   '换算后会把结果反算回源单位做往返自检（相对误差 > 1e-9 视为"单位搞反"并报 INTERNAL）。',
-  '缺测原样保留、不参与统计；小数据（≤ maxInlineSamples）同时返回 inline，大数据只落产物。',
+  '缺测原样保留、不参与统计；小序列（≤ 200 个样本）同时返回 inline 逐点值，超过则只给统计与产物文件（逐点值读产物 CSV）。',
   '环境未准备时会报 ENV_NOT_READY，先调用 hydro_workspace({action:"ensure"}) 再重试。',
   '',
   DECISION_GUIDE,
@@ -779,10 +789,18 @@ function shapeConversion(response, ctx) {
     mean: toFiniteOrNull(first.mean),
     factor: toFiniteOrNull(factor),
   }
-  if (Array.isArray(first.inline) && samples <= ctx.maxInlineSamples) {
+  if (Array.isArray(first.inline) && samples <= INLINE_ECHO_LIMIT) {
     // 信封里 NaN 已被 Python 降级为 null（JSON 不能有 NaN 字面量）；两者都原样保留
     shaped.inline = first.inline.filter((value) => value === null
       || (typeof value === 'number' && Number.isFinite(value)))
+  } else if (Array.isArray(first.inline)) {
+    // 回显上限与"输入允许多长"是两件事：输入可以到 maxInlineSamples，
+    // 但把几千个数塞回对话会直接吃掉上下文（真机 3652 个样本 = 52 KB 输出）。
+    // 统计、factor 与产物文件已经够用，这里只解释为什么没有 inline。
+    ctx.warnings.push(
+      `序列共 ${samples} 个样本，超过 ${INLINE_ECHO_LIMIT} 的内联回显上限，`
+        + '已只返回统计与产物文件；要逐点数值请读产物 CSV（或用 path 形态）。',
+    )
   }
   if (typeof data.targetUnit === 'string') {
     // Python 回显的 targetUnit 只用于交叉核对；不一致说明契约漂移
