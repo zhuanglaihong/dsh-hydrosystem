@@ -1,6 +1,0 @@
-# hydrosystem 自动生成 —— 可手动修改（修改后插件不会覆盖）
-storage:
-  local:
-    root: /Users/lighthope/Projects/dsh-hydrosystem/.smoke-p8/hydrosystem/dataset
-  default_source: local
-  cache: /Users/lighthope/Projects/dsh-hydrosystem/.smoke-p8/plugin/cache

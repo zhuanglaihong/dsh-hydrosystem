@@ -25,7 +25,9 @@ test/robustness/.tmp/
 .pycache-tmp/
 
 # 联调临时目录
+.smoke-p8/
 .smoke-p4/
+.live-check/
 .smoke-p8-2/
 .smoke-p8-3/
 .smoke-determinism/
