@@ -221,6 +221,88 @@ def _reader_entry(reader):
     return module, cls, needs_time_unit
 
 
+#: 走 `<uri>/attributes` + `<uri>/timeseries/<unit>/` 这套目录布局的 reader。
+#: 只有它们需要"目录就绪"预检——公开数据集与站点类数据的布局由上游包自己决定。
+_LAYOUT_READERS = ('selfmade', 'longterm')
+
+
+def _assert_layout_ready(reader, uri, time_units):
+    """在构造 reader 之前检查自制目录布局，把上游的裸异常换成能看懂的说明。
+
+    真机事故（2026-12-03）：登记了缺 `timeseries/1D_units_info.json` 的数据集后，
+    `hydro_series read_ts` 直接返回 `Error: StopIteration:`——上游在
+    `set_data_source_describe()` 里用 `next(...)` 找 units info，找不到就抛裸
+    StopIteration，用户完全不知道哪里缺东西。这里提前检查并给出缺件清单。
+    """
+    if reader not in _LAYOUT_READERS:
+        return
+    if not isinstance(uri, str) or not os.path.isdir(uri):
+        return
+    timeseries_dir = os.path.join(uri, 'timeseries')
+    units = [str(item) for item in (time_units or []) if str(item)]
+    if not units and os.path.isdir(timeseries_dir):
+        units = sorted(
+            name for name in os.listdir(timeseries_dir)
+            if os.path.isdir(os.path.join(timeseries_dir, name))
+        )
+    missing = []
+    for unit in units:
+        info_path = os.path.join(timeseries_dir, '%s_units_info.json' % unit)
+        # 缺件一次报全：先报 units info 再报缺 CSV，不让用户"修一处又冒一处"。
+        if not os.path.isfile(info_path):
+            missing.append('timeseries/%s_units_info.json' % unit)
+        else:
+            try:
+                with open(info_path, 'r', encoding='utf-8') as handle:
+                    declared = json.load(handle)
+            except Exception:
+                missing.append('timeseries/%s_units_info.json（JSON 解析失败）' % unit)
+            else:
+                if not isinstance(declared, dict) or not declared:
+                    missing.append('timeseries/%s_units_info.json（内容不是非空对象）' % unit)
+        basin_ids = _basin_ids(os.path.join(uri, 'attributes', 'attributes.csv'))
+        for basin_id in basin_ids:
+            csv_path = os.path.join(timeseries_dir, unit, '%s.csv' % basin_id)
+            if not os.path.isfile(csv_path):
+                missing.append('timeseries/%s/%s.csv' % (unit, basin_id))
+    if missing:
+        shown = '、'.join(missing[:5])
+        if len(missing) > 5:
+            shown += '（共 %d 项）' % len(missing)
+        raise HydroError(
+            'INVALID_INPUT',
+            '数据集目录还没就绪：缺少 %s。' % shown,
+            {
+                'missing': missing,
+                'hint': (
+                    '自制数据集必须是 <目录>/attributes/attributes.csv + '
+                    '<目录>/timeseries/<步长>/<流域id>.csv，并在 '
+                    'timeseries/ 下放 <步长>_units_info.json（如 {"flow": "mm/d"}）。'
+                    '可用 hydro_dataset {action:"create_template"} 生成骨架，'
+                    '或用 {action:"status"} 看完整缺件清单。'
+                ),
+            },
+        )
+
+
+def _basin_ids(attributes_path):
+    """读 attributes.csv 的 basin_id 列（缺失即返回空列表，不抛错）。"""
+    try:
+        with open(attributes_path, 'r', encoding='utf-8') as handle:
+            header = handle.readline().strip().split(',')
+            if 'basin_id' not in header:
+                return []
+            index = header.index('basin_id')
+            ids = []
+            for line in handle:
+                parts = line.strip().split(',')
+                if len(parts) > index and parts[index]:
+                    ids.append(parts[index])
+            return ids
+    except Exception:
+        return []
+
+
 def _construct_reader(params):
     """按登记信息构造上游 reader 实例。"""
     import importlib
@@ -228,6 +310,7 @@ def _construct_reader(params):
     reader = _require(params, 'reader')
     uri = _require(params, 'uri')
     module_name, class_name, needs_time_unit = _reader_entry(reader)
+    _assert_layout_ready(reader, uri, _optional_list(params, 'timeUnits'))
     try:
         module = importlib.import_module(module_name)
     except Exception as error:

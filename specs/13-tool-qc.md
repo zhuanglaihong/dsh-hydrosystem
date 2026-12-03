@@ -223,12 +223,15 @@
 | R11 | `smooth` 的等间隔要求与 `smoothResample` 语义见 §2.4 |
 | R12 | 并发：`check` → `true`；`clean` → `false` |
 | R13 | 复用：`clean` 的 content-key 由 `params` 决定（`{form, checks, fix, smoothMethod, 全部阈值, timeRange, smoothPrefill, smoothResample}` + `sourceSignature`），`inputs: []`（与 `series` 工具一致；不逐文件哈希）。`check` 无产物无复用 |
-| R14 | **平滑必须如实报告**：`volume.{observed,interpolated,output,balanceFactor}` 必须来自真实计算；`balanceFactor` 不得写死 1；`warnings` 里分别说明"缩放"（factor≠1）与"原始缺测留空"（output<interpolated） |
+| R14 | **平滑必须如实报告**：`volume.{observed,interpolated,output}` 三个口径必须来自真实计算（观测 nan-sum / 插值后总量 / 落盘总量）；`warnings` 里分别说明"缩放"与"原始缺测留空"（output<interpolated）。**不再输出 `balanceFactor`**：上游 `data_balanced` 的 factor 在真实调用里恒为 1（实测 before=after），报告一个观测不到的比值只会误导 |
 | R15 | 全缺测输入：`check` 正常给 `missing`；`clean` 允许执行但 `warnings` 必须写明"输入全部缺测，修复后仍为空"，且不得落 0 行产物而不提示 |
 | R16 | 报告不得泄漏上游内部实现名；`upstream.cleaner`/`method` 是公开 API 名，允许出现 |
 | R17 | 阈值校验（rev2）：三个 count 类正整数 ≥2；`spikeSigma` 有限 >0；`maxInterpolateSteps` 非负整数；`minValue ≤ maxValue`；违反 → `INVALID_INPUT` 并给合法区间 |
 | R18 | 路径边界：`path` 形态必须过 `isSpecPathAllowed()`（工作区 + `readableRoots`），越界 → `INVALID_INPUT`（与 4 个消费工具同一条） |
 | R19 | 排序与顺序：检测在**输入原序**上做（`time` 倒序检测依赖原序）；产物按时间升序落盘 |
+| R20 | **尖峰判据必须相对邻居**（rev3，真机事故）：除"偏离滚动中位 > `spikeSigma`×稳健尺度"外，还必须满足"相对两侧邻居的幅度比 ≥ `spikeRatio`"（默认 4，必须为有限数且 >1）。依据：CAMELS `01052500` 1980-2015 共 12692 天，只按偏离判定会报 **157 个尖峰**（1.2%），全是真实洪水峰（峰值/邻居 ≈1.2–1.5，而传感器毛刺 ≈10+）；加幅度比后真实数据 0 误报，而单点毛刺仍被检出 |
+| R21 | `input.column` / `input.timeColumn` 必须出现在**参数表**里（rev3，真机事故）：Python 侧一直支持，但参数表没暴露 → DSH 在进 logic 前丢掉，多列 CSV 用户没有任何合法写法，只能看到「无法自动识别数值列」 |
+| R22 | dataset 形态的下发判据是**有没有物化后的 `path`**，不能用 `spec.form === 'path'`（rev3，真机事故）：`series-resolver` 的 `buildResolved` 同时返回 `path` 与 `dataset`、`form` 仍是 `'dataset'`，旧判据会落到 inline 分支并下发 `inline:null`，使 dataset 形态在 `hydro_qc` 里完全不可用 |
 
 ## 4. 错误与 hints
 
@@ -325,6 +328,10 @@
 | TC-13-44 | 复用命中还原完整结论 | `report.json` 不含 `rows/timeRange/interval/verdict`，复用必须从产物快照还原，不得回落成 `rows:0` / `verdict:clean` |
 | TC-13-45 | 老产物（无快照）复用 | 从 `extra.interval` 与 `checks` 反推 `interval` / `verdict`，与上次结论一致 |
 | TC-13-46 | warnings 不复制进 hints | 信封 `warnings` 只落 `result.warnings`；`hints` 只放"该怎么做"，同一句话不出现两次 |
+| TC-13-47 | 参数表暴露 `input.column`/`input.timeColumn`（R21） | 请求里两列都到位，不被参数表吞掉 |
+| TC-13-48 | 真实洪水过程线不报尖峰（R20） | 120 天，40–46 行涨到 12–18（峰值/邻居 1.2–1.5）→ `spike.count == 0` |
+| TC-13-49 | 孤立毛刺仍检出（R20） | 一天跳到 30、邻居 ~3 → `spike.count == 1` |
+| TC-13-50 | dataset 形态下发 path（R22） | `input.form == 'path'` 且 `input.path` 是物化路径 |
 
 ### 6.3 真机验收（阶段末 smoke）
 

@@ -367,6 +367,45 @@ class ColumnProfileTest(InspectTestBase):
 # ----------------------------------------------------------------------
 
 
+class ObjectIdColumnTest(InspectTestBase):
+    """对象 id 列必须按文本读（真机事故 2026-12-03）。"""
+
+    def test_basin_id_keeps_leading_zeros_and_is_not_constant_anomaly(self):
+        # hydro_series 落下的 series 产物长这样：单流域、basin 列每行相同。
+        # 按数字读会变成 1052500（丢前导零）并误报 CONSTANT_COLUMN。
+        path = self.write_text(
+            'series.csv',
+            'basin,time,streamflow\n'
+            '01052500,2020-01-01,1.5\n'
+            '01052500,2020-01-02,2.5\n'
+            '01052500,2020-01-03,3.5\n',
+        )
+        data = self.ok({'input': {'path': path}})
+        basin = self.column(data, 'basin')
+        self.assertEqual(basin['type'], 'string', '对象 id 列不能被当成数字')
+        self.assertNotIn('min', basin)
+        self.assertNotIn('max', basin)
+        self.assertNotIn(
+            'CONSTANT_COLUMN',
+            self.codes(data),
+            '单流域序列的 basin 列恒等是正常的，不该报常数列异常',
+        )
+        flow = self.column(data, 'streamflow')
+        self.assertEqual(flow['type'], 'number')
+        self.assertEqual(flow['max'], 3.5)
+
+    def test_station_and_stcd_are_also_object_ids(self):
+        path = self.write_text(
+            'station.csv',
+            'STCD,time,value\n'
+            '00123,2020-01-01,1\n'
+            '00123,2020-01-02,2\n',
+        )
+        data = self.ok({'input': {'path': path}})
+        self.assertEqual(self.column(data, 'STCD')['type'], 'string')
+        self.assertNotIn('CONSTANT_COLUMN', self.codes(data))
+
+
 class OutlierTest(InspectTestBase):
     def test_tc_06_18_negative_values(self):
         path = self.write_text(

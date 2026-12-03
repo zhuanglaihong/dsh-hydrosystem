@@ -38,6 +38,12 @@ _USER_CHECK_IDS = ('missing', 'constant', 'spike', 'sentinel', 'range', 'time')
 
 _DEFAULT_PARAMETERS = {
     'spikeSigma': 6,
+    # 真机事故（2026-12-03，CAMELS `01052500` 12692 天）：只用「偏离局部中位数
+    # 超过 6 倍稳健尺度」这一条，会把 **157 个真实洪峰**判成尖峰（实测 1.2%）。
+    # 日流量是重度右偏的重尾序列，洪峰天然就是"偏离中位数好几倍"的点；传感器
+    # 毛刺的真正特征不是"偏离"，而是**相对两侧邻居的倍数**——真实涨落在一天内
+    # 不会变成邻居的 4 倍，毛刺会。所以再加一条幅度比要求（见 `_detect_spikes`）。
+    'spikeRatio': 4,
     'constantRun': 10,
     'constantZeroRun': 30,
     'maxMissingRun': 3,
@@ -152,6 +158,12 @@ def _parameters(params):
     if not _is_number(sigma) or not math.isfinite(float(sigma)) or float(sigma) <= 0:
         raise HydroError('INVALID_INPUT', 'spikeSigma 必须是有限正数。',
                          {'allowed': '(0, +inf)'})
+
+    ratio = merged['spikeRatio']
+    if not _is_number(ratio) or not math.isfinite(float(ratio)) or float(ratio) <= 1:
+        raise HydroError('INVALID_INPUT', 'spikeRatio 必须是 > 1 的有限数。',
+                         {'allowed': '(1, +inf)',
+                          'why': '它是"尖峰值 / 两侧邻居"的倍数下限；<= 1 等于关掉幅度判据。'})
 
     steps = merged['maxInterpolateSteps']
     if not _is_int(steps) or steps < 0:
@@ -561,6 +573,7 @@ def detect(series, parameters, checks, warnings):
         local_scale = residuals.rolling(window=11, center=True, min_periods=3).median() * 1.4826
         fallback = _robust_scale(residuals.tolist())
         sigma = float(parameters['spikeSigma'])
+        ratio_limit = float(parameters['spikeRatio'])
         flagged = 0
         for index, value in enumerate(values):
             if value is None or not math.isfinite(value):
@@ -590,9 +603,33 @@ def detect(series, parameters, checks, warnings):
                     neighbours.append(abs(float(values[cursor]) - float(center)))
             if not neighbours:
                 continue
-            if all(item <= deviation * 0.5 for item in neighbours):
-                spike_mask[index] = True
-                flagged += 1
+            if not all(item <= deviation * 0.5 for item in neighbours):
+                continue
+            # 第三条（也是真机事故后加的关键一条）：**幅度比**。
+            # 真实洪峰是重尾序列的正常高值：它比 11 天中位数高好几倍，但相对两侧
+            # 邻居只高 1.x 倍。传感器毛刺相反——一天之内跳到邻居的 4 倍以上。
+            # 只做"偏离中位数"的判定会把 1.2% 的真实洪峰误报（实测 157/12692）。
+            raw_neighbours = []
+            for step in (-1, 1):
+                cursor = index + step
+                while 0 <= cursor < len(values) and (
+                        values[cursor] is None or not math.isfinite(values[cursor])):
+                    cursor += step
+                if 0 <= cursor < len(values):
+                    raw_neighbours.append(float(values[cursor]))
+            if len(raw_neighbours) < 2:
+                continue
+            value_f = float(value)
+            top = max(raw_neighbours)
+            bottom = min(raw_neighbours)
+            if value_f >= top:
+                magnitude_ratio = value_f / top if top > 0 else float('inf')
+            else:
+                magnitude_ratio = bottom / value_f if value_f > 0 else 0.0
+            if magnitude_ratio < ratio_limit:
+                continue
+            spike_mask[index] = True
+            flagged += 1
         if flagged == 0 and fallback <= 0 and local_scale.abs().max() <= 0:
             warnings.append('SPIKE_SCALE_DEGENERATE：序列离散度为零，尖峰检测已跳过。')
 

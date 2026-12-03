@@ -719,5 +719,50 @@ class ReadMultiStatsTest(unittest.TestCase):
         self.assertEqual(data['files'][0]['variables'], {'flow': 'mm/d'})
 
 
+class LayoutReadinessTest(unittest.TestCase):
+    """构造 reader 之前的目录就绪预检（真机事故 2026-12-03）。"""
+
+    def _write(self, root, files):
+        for relative, content in files.items():
+            path = os.path.join(root, relative)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write(content)
+
+    def test_missing_units_info_and_basin_csv_reported_together(self):
+        root = tempfile.mkdtemp(prefix='ops-ready-')
+        try:
+            self._write(root, {
+                'attributes/attributes.csv': 'basin_id,area\na,10\nb,20\n',
+                'timeseries/1D/a.csv': 'time,flow\n2024-01-01,1.0\n',
+            })
+            with self.assertRaises(dataset_ops.HydroError) as caught:
+                dataset_ops._assert_layout_ready('selfmade', root, ['1D'])
+            error = caught.exception
+            self.assertEqual(error.code, 'INVALID_INPUT')
+            missing = ' | '.join(error.details['missing'])
+            self.assertIn('1D_units_info.json', missing)
+            self.assertIn('b.csv', missing)
+            self.assertIn('create_template', error.details['hint'])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_ready_directory_passes(self):
+        root = tempfile.mkdtemp(prefix='ops-ready-')
+        try:
+            self._write(root, {
+                'attributes/attributes.csv': 'basin_id,area\na,10\n',
+                'timeseries/1D/a.csv': 'time,flow\n2024-01-01,1.0\n',
+                'timeseries/1D_units_info.json': '{"flow": "mm/d"}',
+            })
+            dataset_ops._assert_layout_ready('selfmade', root, ['1D'])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_non_layout_reader_is_not_checked(self):
+        # 公开数据集 / 站点类数据的目录结构由上游包决定，不能拿自制布局去卡它
+        dataset_ops._assert_layout_ready('camels_us', '/definitely/not/here', ['1D'])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -367,6 +367,37 @@ class DetectionTest(QcTestBase):
         self.assertEqual(entries['spike']['count'], 1)
         self.assertEqual(entries['spike']['samples'][0]['at'][:10], '2014-01-31')
 
+    def test_flashy_hydrograph_peaks_are_not_spikes(self):
+        """真实洪峰不能误报（真机事故 2026-12-03：CAMELS 01052500 误报 157 个洪峰）。
+
+        构造"重尾但连续"的日流量：基流 3，暴雨期连续几天涨到 18（邻居 12~15），
+        也就是峰值是邻居的 1.2~1.5 倍，但比 11 天中位数高 5 倍以上。这种形态
+        在真实流量里是常态，判成尖峰等于让每个流域都"脏"。
+        """
+        rows = []
+        for index in range(120):
+            if 40 <= index <= 46:            # 一场洪水：整体抬升，峰在中间
+                rows.append((index, 12.0 + 6.0 * math.sin((index - 40) / 6.0 * math.pi)))
+            else:
+                rows.append((index, 3.0 + 0.4 * math.sin(index / 5.0)))
+        entries = self.check_for(rows)
+        self.assertEqual(entries['spike']['count'], 0,
+                         entries['spike']['samples'])
+
+    def test_isolated_glitch_still_detected(self):
+        """毛刺：一天之内跳到邻居的 10 倍（真实涨落不可能），必须抓到。"""
+        rows = [(index, 3.0 + 0.2 * math.sin(index / 5.0)) for index in range(60)]
+        rows[30] = (30, 30.0)
+        entries = self.check_for(rows)
+        self.assertEqual(entries['spike']['count'], 1)
+
+    def test_spike_ratio_validation(self):
+        path = self.write_csv('s.csv', _series(60))
+        body = {'action': 'check', 'input': {'form': 'path', 'path': path}}
+        for bad in (1, 0.5, 'x'):
+            error = self.expect_error(dict(body, parameters={'spikeRatio': bad}), 'INVALID_INPUT')
+            self.assertIn('spikeRatio', error['message'])
+
     def test_constant_fill_detected_and_zero_split(self):
         rows = _series(60, constant_from=10, constant_to=39)
         entries = self.check_for(rows)

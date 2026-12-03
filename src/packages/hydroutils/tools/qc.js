@@ -259,6 +259,18 @@ function inputSpecParameters() {
       items: { type: 'number' },
       description: INLINE_DESCRIPTION,
     },
+    // 真机事故（2026-12-03，CAMELS 验收）：`hydro_series` 落的序列产物是三列
+    // `basin,time,streamflow`，不给 column 会报「无法自动识别数值列」；Python
+    // 侧一直支持这两个字段，但参数表没暴露 → DSH 在进 logic 前就丢掉，用户
+    // 没有任何合法写法能指定列。多列 CSV 必须能显式指定。
+    column: {
+      type: 'string',
+      description: '数值列名：多列 CSV 必填（如 hydro_series 产物里的 `streamflow`）；恰有两列时可省略。',
+    },
+    timeColumn: {
+      type: 'string',
+      description: '时间列名（可选）；缺省按 time/date/日期 自动识别。',
+    },
     basinId: {
       type: 'string',
       description: '流域标识：dataset 形态必填；path/inline 形态只用于产物归属与图例。',
@@ -331,6 +343,14 @@ export function createQcToolDefinition(deps) {
       spikeSigma: {
         type: 'number',
         description: '尖峰判定的稳健倍数（>0，默认 6）。干旱流域常量多时稳健尺度会自动兜底。',
+      },
+      spikeRatio: {
+        type: 'number',
+        description:
+          '尖峰幅度比下限（>1，默认 4）：尖峰值必须同时是两侧邻居的这么多倍。'
+          + '为什么需要它——只按"偏离局部中位数"判定时，真实洪峰会被误报'
+          + '（实测 CAMELS 一个干净流域 12692 天误报 157 个）；真实涨落一天内'
+          + '不会变成邻居的 4 倍，传感器毛刺会。',
       },
       maxMissingRun: {
         type: 'integer',

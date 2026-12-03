@@ -75,6 +75,11 @@ kind: string            # 可选过滤：public / selfmade / station / event / �
 `ready` 是**调用时现算**的（目录、attributes 表头、units info、列名、每个 basin 的 CSV），
 不是登记那一刻的快照——目录被删掉的数据集会立刻显示为未就绪。
 
+`ready:false` 时 `missing` **一次列出全部缺件**（units info + 每个缺 CSV 的 basin），
+不会"补一处又冒一处"。若直接拿未就绪数据集去读，`hydro_series` 也会在构造上游 reader 前
+先报 `数据集目录还没就绪：缺少 …`（并给出 `create_template` 的补救路径），
+而不是上游那句没有信息量的 `StopIteration:`。
+
 ### 1.3 status（查看某个数据集的就绪状态）
 
 ```yaml
@@ -190,7 +195,11 @@ timeUnit: string        # 数据集有多个时间步长时必填（1h/3h/1D/8D/
 - 内部调 `reader.read_ts_xrdataset()`；`floodevent` 类走 `read_ts_xrdataset_augmented()`。
 - **不用 `read_timeseries()`**：它返回 `dict[unit, ndarray]` 且带隐式清洗，语义与产物 meta 不一致。
 - 规模守卫：`流域数 × 时间步数 × 变量数 > 1e8` 直接拒绝（CAMELS 全量会 OOM）。
-- 产物可直喂 `hydro_diagnose`、`hydro_plot`、`hydro_convert`。
+- 产物是**长格式** CSV（一行一个「对象 × 时刻」）：`<对象id列>, time, 变量…`，对象 id 列名跟随上游
+  `dim`（`basin`/`station`/`STCD`），值是**原始字符串**（`01052500` 不会变成 `1052500`）。
+- 产物可直喂 `hydro_inspect`、`hydro_qc`、`hydro_plot`、`hydro_convert`；
+  `hydro_diagnose` 要的是"一条时间序列"，多对象产物需按 id 过滤，或直接用 dataset 形态
+  （`{dataset, basinId, variable, timeRange}`）——插件会在内部物化单对象 CSV。
 
 ### 3.2 read_multi（跨多数据集批量取）
 

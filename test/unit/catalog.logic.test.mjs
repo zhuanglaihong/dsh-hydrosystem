@@ -125,6 +125,10 @@ describe('hydro_catalog：数据集解析（TC-12-02）', () => {
       (error) => {
         assert.equal(error.code, 'INVALID_INPUT')
         assert.match(error.details.hint, /register_local/)
+        // 提示里的参数名必须是 id（register_local 的真实参数）——真机发现
+        // 早期写成了 dataset:"<id>"，用户照抄必然报"缺少 id"。
+        assert.match(error.details.hint, /id:"/)
+        assert.doesNotMatch(error.details.hint, /register_local", dataset:/)
         return true
       },
     )

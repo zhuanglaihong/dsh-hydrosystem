@@ -175,7 +175,7 @@
 > **为什么是 CSV 而不是 `.nc`（rev3 裁决，reviewer-A P0-3）**：4 个消费工具（inspect/diagnose/plot/convert）的 Python 侧只认 `.csv/.json/.npz`（`inspect.logic.js:45` 的 `SUPPORTED_EXTENSIONS`）。落 `.nc` 就必须同时改 4 个 Python 脚本的读取层，还额外引入「维度名 basin/station 在不同 reader 下不同」的分支——那是把复杂度摊到 4 个地方。改落 CSV 只需在**一个**地方（series 写产物时）把 Dataset 摊平成 `time,<basin>,<var>` 长/宽表，下游全部代码零改动，用户还能直接用 Excel 打开。
 > `meta.json` 必须记录：每个变量的原始单位（从 `attrs['units']` 读，读不到记 `null` 并 hint）、`dim`（`basin`/`station`/`STCD`）、`timeUnit`、行数、真实覆盖时间段、以及 `upstreamReturnShape`（`dict`/`dataset`，便于排障）。
 
-**载荷列布局**（宽表，一行一个时刻）：
+**载荷列布局**（**长格式**：一行一个「对象 × 时刻」；rev4 校正——早期写成"宽表"与下面的列定义自相矛盾，实现一直是长格式）：
 
 | 列 | 说明 |
 |---|---|
@@ -184,6 +184,8 @@
 | 每个变量一列 | 多变量时并列；forecast 的 `lead_step` 摊平成 `<var>_lead<N>` 列 |
 
 多时间步长时**每个 unit 一个文件**：`data-<unit>.csv`（例如 `data-1D.csv`、`data-3h.csv`），避免不同步长混在一张表里。
+
+> 长格式的两个已确认后果（真机 2026-12-03）：①对象 id 列名跟随上游 `dim`，值保持**原始字符串**（`01052500` 不会变成 `1052500`）；②同一张表里多个对象意味着同一时刻出现多行，`hydro_diagnose` 这类要求"一条时间序列"的工具不能直接吃，需用 dataset 形态（`{dataset,basinId,variable,timeRange}`）或先按 id 过滤——文档必须在 series 的 hints 里说清楚。
 
 ### 2.3 DataSpec 第三形态（数据集引用）
 

@@ -200,6 +200,7 @@
 | R17 | 环境未就绪 → `ENV_NOT_READY` + hints 指向 `hydro_workspace({action:'ensure'})`；**不得**让 Python 侧去装环境 |
 | R18 | 计算由 Python 侧完成；JS 侧只做参数归一、路径解析、调用与结果整形（与 specs/07 R12 同构） |
 | R19 | **列数上限**由 `config.maxInspectColumns`（默认 500）控制，JS 侧随请求下发 `maxColumns`；Python 侧截断 `columns` 并回 `columnsTotal`/`columnsTruncated`。截断只影响 `columns` 与列级 anomaly，**不得**影响 `rows`、时间轴体检或聚合后的 warnings |
+| R21 | **对象 id 列按文本读**（rev4，真机事故）：列名命中 `basin` / `basin_id` / `gage_id` / `station` / `station_id` / `STCD` / `id` / `object_id`（大小写不敏感）时，列类型固定为 `string`，不参与数值统计，也不报 `CONSTANT_COLUMN`。依据：`hydro_series` 落下的 `basin` 列是 `"01052500"`，按数字读会报成 `1052500`（前导零丢失、与真实 id 对不上），单流域序列还会被误报常数列 |
 | R20 | **`path` 指向目录** → `INVALID_INPUT`，message 明确"path 指向的是目录"，提示给出目录里的具体文件。**不得**报"文件类型（无扩展名）不受支持"（用户实测的 W10：误导性错误） |
 
 ### 3.1 Python 侧依赖分层（specs/README 环境分层 + 14.2）
@@ -301,6 +302,8 @@
 | TC-06-35 | 数值列含 `-9999`/`9999`/`-999`/`-32768`（样本 < 1000） | `main` | `SUSPECT_SENTINEL`（带 `column`/`count`/命中值）；`min`/`max` 不被改写；warnings 聚合提示 |
 | TC-06-36 | `path` 指向目录（带 `.csv` 后缀） | `main` | `INVALID_INPUT`，message 含"目录"，不出现"（无扩展名）不受支持" |
 | TC-06-36b | 无扩展名的路径（JS 侧闸门，零 I/O） | 调用 | 拒收文案必须提到"path 可能指向目录" |
+| TC-06-38 | `basin` 列是 `"01052500"`（单流域序列） | `main` | 列类型 `string`、无 `min`/`max`、**不报** `CONSTANT_COLUMN`；同表的数值列统计不变（R21） |
+| TC-06-38b | `STCD` 列是 `"00123"` | `main` | 同样按 `string` 处理，不误报常数列（R21） |
 | TC-06-37 | 注入抛错的上游探测器（`ValueError('boom')`）与返回 `'0h'` 的探测器 | `main` | warnings 只出现"降级为内置实现"，**不含** `detect_time_interval`/`0h`/`pytz`/`Traceback` |
 
 ## 7. 未决问题

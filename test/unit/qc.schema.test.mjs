@@ -183,3 +183,15 @@ test('两个分支互斥：action 判别字段与 schema 分支一一对应', ()
   assert.equal(branches.length, 2)
   assert.deepEqual(branches.map((branch) => branch.properties.action.const), ['check', 'clean'])
 })
+
+test('参数表必须暴露 input.column / input.timeColumn（多列 CSV 必需）', () => {
+  // 真机事故（2026-12-03，CAMELS 验收）：hydro_series 落的序列产物是三列
+  // `basin,time,streamflow`，直接喂 hydro_qc 会报
+  // 「无法自动识别数值列（CSV 有 2 个非时间列）」——Python 侧早就支持
+  // `input.column` / `input.timeColumn`，但工具参数表没暴露，DSH 会在进入
+  // logic 之前就把这两个字段丢掉，用户没有任何合法写法能指定列。
+  const definition = createQcToolDefinition({})
+  const properties = definition.parameters.input.properties
+  assert.ok(properties.column, 'input 缺 column 参数')
+  assert.ok(properties.timeColumn, 'input 缺 timeColumn 参数')
+})

@@ -256,6 +256,8 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | R12 | **并发安全**（字段名 `isConcurrencySafe`，与既有工具一致）：`list`=true、`status`=true；`register_local`=false、`download`=false、`create_template`=false、`remove`=false |
 | R13 | `download` 为长任务：超时用 `installTimeoutMs` 同量级（默认 900s），进度写 `<stateRoot>/download-progress.json` |
 | R14 | `status` 对 `ready:false` 必须给 `missing` 数组，不能只说"未就绪" |
+| R16 | **缺件一次报全**（rev4，真机事故）：`ready:false` 时 `missing` 必须把所有缺件一起列出（units info + 每个缺 CSV 的 basin），不能"修一处又冒一处"。JS 侧 `checkReadiness()` 在 units info 残缺时跳过"首列/列名"检查（它们依赖 units info，会给出误导信息），但**必须继续**检查缺 CSV |
+| R17 | **读取前的目录就绪预检**（rev4，真机事故）：`dataset_ops._construct_reader()` 对 `reader ∈ {selfmade, longterm}` 先跑 `_assert_layout_ready()`，缺件 → `INVALID_INPUT` + `details.missing` + hint（指向 `create_template`/`status`）。依据：未就绪数据集上 `hydro_series` 只会返回 `Error: StopIteration:`——上游 `set_data_source_describe()` 用 `next(...)` 找 units info，找不到就抛裸异常，用户完全无法定位 |
 | R15b | **`status` 必须回 `supportedActions`**（`{catalog, series}`）：模型不该靠"调一次、看报错"反推这个数据集能干什么。表来自 `src/data/readers.js` 的 `actionsForReader()`，与 Python 侧 `_require_object_ids_support()` 必须一致（`grdc`/`crd`/`rsvrinflow` 没有 `read_object_ids`；`grdc`/`crd`/`rsvrinflow`/`station`/`forecast` 不走 `read_ts`） |
 
 ## 4. 错误与 hints
@@ -478,4 +480,6 @@ id 含 `-`（如 `basin-a`）时缓存文件名匹配不上，`read_ts_xrdataset
 | TC-11-39 | 已登记且 `path` 仍存在 | 再登记同目录不再起子进程（探测次数 0）；枚举出的流域数沿用上次 |
 | TC-11-40 | 公开别名且布局已验证 | 有界枚举一次流域数：`basinCount` 为真实值，预算 ≤30 秒 |
 | TC-11-41 | 枚举超时 | 登记照常成功，`basinCount:null` + hint 说明"没能在 N 秒内枚举"且"读取具体流域不受影响" |
+| TC-11-43 | attributes 列了 a/b，只有 a.csv，且无 units info | `missing` 同时含 `1D_units_info.json` 与 `1D/b.csv`（R16） |
+| TC-11-44 | 自制目录缺 units info + 缺一个 basin 的 CSV | 读取（`read_ts`）→ `INVALID_INPUT`，message 一次点名两项，hint 指向 `create_template`（R17） |
 | TC-11-42 | 调用器返回信封 `{ok,data}` | `basinCount` 必须从 `data.total` 取到；真机曾因直读 `result.total` 而静默漏掉枚举结果 |

@@ -75,6 +75,10 @@ export const QC_CLASS = 'qc'
 
 const DEFAULT_PARAMETERS = Object.freeze({
   spikeSigma: 6,
+  // 真机事故（2026-12-03，CAMELS `01052500` 12692 天）：只按"偏离局部中位数
+  // 超过 6 倍稳健尺度"判定，会把 157 个真实洪峰（1.2%）报成尖峰。日流量是
+  // 重尾序列，洪峰天然偏离中位数好几倍；毛刺的真实特征是"相对两侧邻居的倍数"。
+  spikeRatio: 4,
   constantRun: 10,
   constantZeroRun: 30,
   maxMissingRun: 3,
@@ -430,6 +434,19 @@ function readParameters(input) {
     parameters.spikeSigma = value
   }
 
+  if (input.spikeRatio !== undefined) {
+    const value = input.spikeRatio
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 1) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'spikeRatio 必须是 > 1 的有限数。', {
+        details: {
+          allowed: '(1, +inf)',
+          why: '它是"尖峰值 / 两侧邻居"的倍数下限；<= 1 等于关掉幅度判据。',
+        },
+      })
+    }
+    parameters.spikeRatio = value
+  }
+
   if (input.maxInterpolateSteps !== undefined) {
     const value = input.maxInterpolateSteps
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
@@ -645,7 +662,12 @@ function buildRequestParams({ action, spec, checks, fix, smoothMethod, parameter
   const params = {
     op: action === 'check' ? 'qc_check' : 'qc_clean',
     action,
-    input: spec.form === 'path'
+    // 判据是「有没有物化后的 path」，不是 `form`：dataset 形态在 JS 侧已经
+    // 物化成 `<cacheRoot>/series/<key>.csv`，`form` 仍是 'dataset'（回显要照实
+    // 说 dataset），但它必须按 path 下发。真机事故（2026-12-03，CAMELS 验收）：
+    // 按 `form === 'path'` 分支会让 dataset 形态落到 inline 分支、下发
+    // `inline: null` → Python 报「input.inline 必须是数字数组」。
+    input: spec.path !== null && spec.path !== undefined
       ? { form: 'path', path: spec.path, timeColumn: spec.timeColumn, column: spec.column }
       : { form: 'inline', inline: spec.inline },
     checks,

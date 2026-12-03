@@ -431,6 +431,37 @@ describe('hydro_dataset.create_template（TC-11-13…15）', () => {
     )
   })
 
+  it('TC-11-43 缺件必须一次报全（units info + 缺 CSV 同时报）', async () => {
+    // 真机事故（2026-12-03）：只报 units info，用户补完再 status 才发现还缺一个
+    // basin 的 CSV —— "修一处又冒一处"是最招人烦的体验。就绪检查必须一次报全。
+    const root = join(DATASETS_DIR, 'half-broken')
+    const io = createFakeIo({
+      dirs: [
+        DATASETS_DIR,
+        REGISTRY_DIR,
+        root,
+        join(root, 'attributes'),
+        join(root, 'timeseries'),
+        join(root, 'timeseries', '1D'),
+      ],
+      files: {
+        [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\na,10\nb,20\n',
+        [join(root, 'timeseries', '1D', 'a.csv')]: 'time,flow\n2024-01-01,1.0\n2024-01-02,2.0\n',
+      },
+    })
+    const result = await run(io, {
+      action: 'register_local',
+      id: 'half-broken',
+      path: root,
+      reader: 'selfmade',
+      timeUnit: '1D',
+    })
+    assert.equal(result.registered.ready, false)
+    const missing = result.registered.missing.join(' | ')
+    assert.match(missing, /1D_units_info\.json/)
+    assert.match(missing, /1D[/\\]b\.csv|b\.csv/)
+  })
+
   it('R21：variables 参数真正生效（数组与对象两种写法）', async () => {
     const root = join(DATASETS_DIR, 'vars-arr')
     const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })

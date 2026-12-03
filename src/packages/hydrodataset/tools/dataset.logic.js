@@ -562,24 +562,26 @@ async function checkReadiness(io, { path, reader, publicAlias, timeUnits }) {
       missing.push(`timeseries/${unit}_units_info.json（空对象，没有登记任何变量）`)
     }
   }
-  if (missing.length > 0) {
+  // units info 有问题时不再做"首列/列名"检查（它们要读 units info，会给出误导信息），
+  // 但**缺 CSV 仍要一起报**：一次报全，避免"补一处又冒一处"（真机事故 2026-12-03：
+  // 缺 units info 时 status 只报一条，补完才发现还缺一个 basin 的 CSV）。
+  const unitsIncomplete = missing.length > 0
+  if (unitsIncomplete) {
     const unitsMissing = await requireUnitsInfo(io, { path, timeUnits })
     if (unitsMissing !== null) hints.push(unitsMissing)
-    return { ready: false, missing, hints }
-  }
-
-  const wrongFirstColumn = await checkFirstColumn(io, { path, timeUnits })
-  if (wrongFirstColumn !== null) {
-    missing.push('CSV 首列不是 time')
-    hints.push(wrongFirstColumn)
-    return { ready: false, missing, hints }
-  }
-
-  const columnsMismatch = await checkColumnNames(io, { path, timeUnits })
-  if (columnsMismatch !== null) {
-    missing.push('列名与 units info 不一致')
-    hints.push(columnsMismatch)
-    return { ready: false, missing, hints }
+  } else {
+    const wrongFirstColumn = await checkFirstColumn(io, { path, timeUnits })
+    if (wrongFirstColumn !== null) {
+      missing.push('CSV 首列不是 time')
+      hints.push(wrongFirstColumn)
+    }
+    const columnsMismatch = wrongFirstColumn === null
+      ? await checkColumnNames(io, { path, timeUnits })
+      : null
+    if (columnsMismatch !== null) {
+      missing.push('列名与 units info 不一致')
+      hints.push(columnsMismatch)
+    }
   }
 
   const absentCsv = await findAbsentBasinCsv(io, { path, timeUnits, basinIds: lines.slice(1).map((line) => line.split(',')[0].trim()) })
@@ -589,8 +591,8 @@ async function checkReadiness(io, { path, reader, publicAlias, timeUnits }) {
       '上游要为 attributes.csv 里**每个** basin 找到同名 CSV；缺一个就整批读不出来'
         + '（FileNotFoundError），哪怕本次只想读其它 basin。',
     )
-    return { ready: false, missing, hints }
   }
+  if (missing.length > 0) return { ready: false, missing, hints }
   return { ready: true, missing, hints }
 }
 

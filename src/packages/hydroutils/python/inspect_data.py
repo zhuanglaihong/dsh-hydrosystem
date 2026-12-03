@@ -814,7 +814,7 @@ def inspect_table(table, params, interval_fn=None):
     time_index = _resolve_time_index(names, params)
     requested_values = _resolve_value_indices(names, params)
     unit = _effective_unit(params)
-    types = [_column_type(index, column, time_index)
+    types = [_column_type(index, column, time_index, names[index])
              for index, column in enumerate(columns)]
     _assert_value_columns_are_numeric(names, types, requested_values)
     # 未指定 valueColumns 时，负值/极端值/常量只在"自动识别出的数值列"上判（§2.4）
@@ -1105,7 +1105,23 @@ def _effective_unit(params):
     return _optional_text(spec.get('unit'))
 
 
-def _column_type(index, cells, time_index):
+#: 对象标识列（流域/站点 id）。这类列即使在 CSV 里是一串数字，也必须按文本读：
+#: 真机事故（2026-12-03）——`hydro_series` 落下的 `basin` 列值是 `"01052500"`，
+#: 体检把它当数字后报告成 `1052500`（前导零丢失，与真实 id 对不上），
+#: 又因为单流域序列该列恒定而误报 `CONSTANT_COLUMN`。
+#: 上游 xarray 里这些维度就是 object/字符串，插件这边不能悄悄改语义。
+OBJECT_ID_COLUMNS = frozenset({
+    'basin', 'basin_id', 'basinid', 'gage_id', 'gageid',
+    'station', 'station_id', 'stationid', 'stcd', 'id', 'object_id',
+})
+
+
+def is_object_id_column(name):
+    """列名是否是对象标识列（大小写不敏感）。"""
+    return str(name).strip().lower() in OBJECT_ID_COLUMNS
+
+
+def _column_type(index, cells, time_index, name=None):
     """列类型（specs/06 §2.4 + 边界条款 B16）：time > number > string。
 
     空单元格算缺测、不参与判定（否则整列空值会被判成 string，掩盖"全缺测列"）。
@@ -1117,6 +1133,8 @@ def _column_type(index, cells, time_index):
     """
     if time_index is not None and index == time_index:
         return 'time'
+    if name is not None and is_object_id_column(name):
+        return 'string'
     parseable = 0
     unparseable = 0
     for cell in cells:
@@ -1189,7 +1207,7 @@ def _column_anomalies(name, finite, rows, cells, groups):
         # 与 specs/07 R7 统一：无法解析即缺测。
         _group_record(groups, 'UNPARSEABLE_CELLS', column=name, total=len(dirty), examples=examples)
 
-    if len(finite) >= 2 and min(finite) == max(finite):
+    if len(finite) >= 2 and min(finite) == max(finite) and not is_object_id_column(name):
         anomalies.append({
             'code': 'CONSTANT_COLUMN',
             'column': name,

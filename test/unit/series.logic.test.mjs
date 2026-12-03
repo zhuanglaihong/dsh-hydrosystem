@@ -92,6 +92,9 @@ describe('hydro_series：action 契约（TC-12-11）', () => {
       (error) => {
         assert.equal(error.code, 'INVALID_INPUT')
         assert.match(error.details.hint, /register_local/)
+        // 参数名必须是 id（register_local 的真实参数），不能写成 dataset
+        assert.match(error.details.hint, /id:"/)
+        assert.doesNotMatch(error.details.hint, /register_local", dataset:/)
         return true
       },
     )

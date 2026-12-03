@@ -250,6 +250,11 @@ test('TC-13-07 阈值校验（R17）', async () => {
   for (const value of [0, -1, Number.NaN]) {
     await expectError(() => handleQcAction(validArgs({ spikeSigma: value }), deps), 'INVALID_INPUT')
   }
+  // 幅度比必须 > 1：<=1 等于把"相对邻居突出"这条判据关掉，会退回
+  // 误报真实洪峰的老行为（CAMELS 实测 157/12692）。
+  for (const value of [1, 0.5, -2, Number.NaN]) {
+    await expectError(() => handleQcAction(validArgs({ spikeRatio: value }), deps), 'INVALID_INPUT')
+  }
   await expectError(() => handleQcAction(validArgs({ minValue: 10, maxValue: 1 }), deps), 'INVALID_INPUT')
   await expectError(() => handleQcAction(validArgs({ smoothResample: 'linear' }), deps), 'INVALID_INPUT')
   const ok = await handleQcAction(validArgs({ maxInterpolateSteps: 0 }), deps)
@@ -323,7 +328,7 @@ test('TC-13-12 dataset 形态：物化路径必须在插件自有根里', async 
     timeRange: ['2014-01-01', '2014-06-30'],
     unit: 'mm/d',
   }
-  const { deps } = makeDeps({
+  const { deps, calls } = makeDeps({
     config: { allowDataOutsideWorkspace: false, cacheRoot: '/cache', artifactsDir: '/artifacts' },
     resolveDataset: async () => resolved,
   })
@@ -333,6 +338,13 @@ test('TC-13-12 dataset 形态：物化路径必须在插件自有根里', async 
   )
   assert.equal(ok.input.form, 'dataset')
   assert.equal(ok.input.dataset, 'camels-us')
+  // 回显是 dataset，但**下发**必须是物化后的 path：真机事故（2026-12-03）里
+  // 按 `form === 'path'` 分派会让 dataset 形态落到 inline 分支、下发
+  // `inline:null` → Python 报「input.inline 必须是数字数组」，dataset 形态
+  // 在 hydro_qc 里等于完全不能用。
+  const request = calls.invoke[0]
+  assert.equal(request.params.input.form, 'path')
+  assert.equal(request.params.input.path, '/cache/series/abc.csv')
 
   const { deps: bad } = makeDeps({
     config: { allowDataOutsideWorkspace: false, cacheRoot: '/cache' },
@@ -400,6 +412,7 @@ test('TC-13-16 check 请求组装与结果整形', async () => {
   assert.equal(request.params.fix, 'none')
   assert.deepEqual(request.params.checks, [...QC_CHECKS])
   assert.equal(request.params.parameters.spikeSigma, 6)
+  assert.equal(request.params.parameters.spikeRatio, 4)
   assert.equal(request.params.parameters.constantRun, 10)
   assert.deepEqual(request.params.timeRange, ['2014-01-01', '2014-06-30'])
   assert.equal(request.params.input.form, 'path')
@@ -414,6 +427,22 @@ test('TC-13-16 check 请求组装与结果整形', async () => {
   assert.deepEqual(result.checks[1].samples, [{ at: '2014-01-06', value: 40 }])
   assert.equal(result.artifactId, undefined)
   assert.equal(calls.artifacts.length, 0)
+})
+
+test('TC-13-47 多列 CSV：input.column / timeColumn 必须下发到 Python', async () => {
+  // 真机事故（CAMELS 验收）：三列序列产物 `basin,time,streamflow` 不给 column
+  // 就被 Python 判成「无法自动识别数值列」。这里守住"参数不被吞"。
+  const { deps, calls } = makeDeps()
+  await handleQcAction(
+    {
+      action: 'check',
+      input: { path: 'data/q.csv', column: 'streamflow', timeColumn: 'time' },
+    },
+    deps,
+  )
+  const request = calls.invoke[0]
+  assert.equal(request.params.input.column, 'streamflow')
+  assert.equal(request.params.input.timeColumn, 'time')
 })
 
 test('TC-13-17 clean 落产物：staging → commit(qc/clean) → artifactId', async () => {

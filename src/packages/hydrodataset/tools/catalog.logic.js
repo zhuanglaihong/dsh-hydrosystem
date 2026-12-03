@@ -460,8 +460,9 @@ async function requireRecord(deps, datasetId) {
     `数据集 ${datasetId} 尚未登记。`,
     {
       details: {
-        hint: '先登记：{action:"register_local", dataset:"<id>", reader:"selfmade", path:"<数据目录>", timeUnit:"1D"}；'
-          + '或 {action:"list"} 看已登记的数据集。',
+        hint: '先登记：hydro_dataset {action:"register_local", id:"<数据集id>", reader:"selfmade", '
+          + 'path:"<绝对路径>", timeUnit:"1D"}；或用 hydro_dataset {action:"list"} / '
+          + 'hydro_workspace {action:"datasets"} 查看已登记的数据集。',
       },
     },
   )
