@@ -97,7 +97,7 @@ const DEFAULT_RETENTION_SERIES_DAYS = 30
  */
 const DEFAULT_RETENTION_QC_DAYS = 90
 /** 默认的启用水文包。 */
-const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils', 'hydrodataset'])
+const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils', 'hydrodataset', 'hydromodel'])
 
 /**
  * 归一后的配置：下游拿到的永远是可直接使用的形状。

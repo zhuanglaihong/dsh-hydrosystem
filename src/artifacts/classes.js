@@ -63,6 +63,19 @@ export const ARTIFACT_CLASSES = Object.freeze({
    * 且用户常在多轮分析里反复回看同一份结果。
    */
   qc: Object.freeze({ mirror: false, ttlDays: 90, keepPerKey: 5 }),
+  /**
+   * 率定结果：**永不自动删除**。
+   *
+   * 用户原话「将率定结果保留，得出最佳参数后再在验证期上运行」——一份率定
+   * 可能要跑十几分钟到几小时，删掉就是删用户工作。`keepPerKey: 1` 是因为
+   * content-key 已经包含模型/算法/参数/时段，同 key 只可能是 `force:true` 重算，
+   * 留最新一份就够。
+   */
+  calibration: Object.freeze({ mirror: false, ttlDays: null, keepPerKey: 1 }),
+  /**
+   * 模拟序列：中间产物，可被 plot / diagnose 引用；30 天、同 key 3 份。
+   */
+  simulation: Object.freeze({ mirror: false, ttlDays: 30, keepPerKey: 3 }),
 })
 
 /**

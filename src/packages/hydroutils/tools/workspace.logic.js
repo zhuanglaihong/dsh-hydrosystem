@@ -838,6 +838,30 @@ function guideAction() {
         startWith: "先 action:'check' 看问题；确定要修再用 action:'clean'（默认 fix:'mask'）",
       },
       {
+        name: 'hydro_model',
+        purpose: '模型选择入口：14 个模型里哪些能率定、各有哪些参数、3 种率定算法与 6 个目标函数、依赖是否齐全',
+        actions: ['list', 'describe', 'check'],
+        startWith: "action:'list' 把模型摆给用户选；再 describe 看参数范围",
+      },
+      {
+        name: 'hydro_calibrate',
+        purpose: '在训练期率定模型参数：给 dataset/basinId/训练期/测试期，产最佳参数 + 指标，产物永久保留',
+        actions: [],
+        startWith: "先 hydro_model list 选模型；不熟算法就用默认 SCE_UA",
+      },
+      {
+        name: 'hydro_simulate',
+        purpose: '用参数（或率定结果）跑一遍模型，得模拟流量序列（可存 mm/d 或 m^3/s）',
+        actions: [],
+        startWith: '临时试算给 parameters；接率定产物给 fromCalibration',
+      },
+      {
+        name: 'hydro_evaluate',
+        purpose: '用率定参数在验证期跑一遍并算 NSE/KGE/RMSE，指标口径与 hydro_diagnose 一致',
+        actions: [],
+        startWith: 'fromCalibration 指向 hydro_calibrate 返回的 artifacts[].path',
+      },
+      {
         name: 'hydro_convert',
         purpose: '量纲换算：流量 m^3/s ↔ 径流深 mm/d，面积换算',
         actions: [],
@@ -856,7 +880,10 @@ function guideAction() {
       '2. hydro_dataset status 看 ready / basinCount / timeRange / supportedActions',
       '3. hydro_catalog object_ids 拿到要分析的流域或站点 id',
       '4. hydro_series read_ts 读成 CSV（或直接在 plot/inspect/diagnose 里用 dataset 形态）',
-      '5. hydro_plot / hydro_diagnose / hydro_inspect 消费数据',
+      '5. hydro_plot / hydro_diagnose / hydro_inspect / hydro_qc 消费数据',
+      '6. （可选）hydro_model list/describe 选模型与看参数范围',
+      '7. hydro_calibrate 在训练期率定（产物永久保留），再 hydro_evaluate 在验证期算指标',
+      '8. hydro_simulate 用参数或率定结果跑序列，结果可喂 hydro_plot / hydro_diagnose',
     ],
     intents: GUIDE_INTENTS.map((item) => ({
       intent: item.intent,

@@ -138,10 +138,11 @@ export const Config = z.object({
 
   /**
    * 启用的水文包；后续新增包时在此追加。
-   * `hydroutils` → hydro_inspect / hydro_diagnose / hydro_plot / hydro_convert / hydro_workspace；
-   * `hydrodataset` → hydro_dataset。
+   * `hydroutils` → hydro_inspect / hydro_diagnose / hydro_plot / hydro_convert / hydro_qc / hydro_workspace；
+   * `hydrodataset` → hydro_dataset / hydro_catalog / hydro_series；
+   * `hydromodel` → hydro_model / hydro_calibrate / hydro_simulate / hydro_evaluate（率定依赖是可选装）。
    */
-  enabledPackages: z.array(z.string()).default(['hydroutils', 'hydrodataset']),
+  enabledPackages: z.array(z.string()).default(['hydroutils', 'hydrodataset', 'hydromodel']),
   /** 只启用部分工具；空数组表示全部启用。 */
   enabledTools: z.array(z.string()).default([]),
 })

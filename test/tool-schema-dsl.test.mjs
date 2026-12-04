@@ -107,6 +107,9 @@ function parametersSection(text) {
 const NON_TOOL_FILES = new Set([
   // 单位规划：同族换算系数与跨族拒绝，被 plot / diagnose 共用
   'unit-plan.js',
+  // 率定/模拟/评估三个工具的共享外壳与 schema 片段：不是工具本身，被三者共用
+  'run-tool.js',
+  'run-schemas.js',
 ])
 
 /** 参与检查的工具文件（带包前缀，避免两个包同名文件互相掩盖）。 */
@@ -193,6 +196,10 @@ const DEFINITION_FACTORIES = [
   ['hydrodataset/dataset.js', 'createDatasetToolDefinition', { config: {}, io: {} }],
   ['hydrodataset/catalog.js', 'createCatalogToolDefinition', { config: {}, io: {}, invoke: async () => ({}) }],
   ['hydrodataset/series.js', 'createSeriesToolDefinition', { config: {}, io: {}, artifacts: {}, invoke: async () => ({}) }],
+  ['hydromodel/model.js', 'createModelToolDefinition', { config: {}, env: {}, paths: {} }],
+  ['hydromodel/calibrate.js', 'createCalibrateToolDefinition', { config: {}, env: {}, paths: {} }],
+  ['hydromodel/simulate.js', 'createSimulateToolDefinition', { config: {}, env: {}, paths: {} }],
+  ['hydromodel/evaluate.js', 'createEvaluateToolDefinition', { config: {}, env: {}, paths: {} }],
 ]
 
 test('所有工具文件都必须登记在上面（漏登 = 没被真机 DSL 校验过）', () => {

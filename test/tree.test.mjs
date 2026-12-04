@@ -94,6 +94,11 @@ const REQUIRED_FILES = [
   'src/data/prompt-section.js',
   'src/packages/hydrodataset/tools/dataset.js',
   'src/packages/hydrodataset/python/dataset_download.py',
+  // C 域（specs/15）：模型率定
+  'src/packages/hydromodel/models.js',
+  'src/packages/hydromodel/tools/model.js',
+  'src/packages/hydromodel/tools/model.logic.js',
+  'src/packages/hydromodel/python/model_info.py',
   ...CONFIG_FILES,
 ]
 

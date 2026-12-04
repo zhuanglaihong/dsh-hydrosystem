@@ -20,6 +20,7 @@ import { startAutoProvision } from './env/provision.js'
 import { createDataContext } from './data/context.js'
 import { registerPromptSection } from './data/prompt-section.js'
 import { registerHydrodataset } from './packages/hydrodataset/index.js'
+import { registerHydromodel } from './packages/hydromodel/index.js'
 import { registerHydroutils } from './packages/hydroutils/index.js'
 
 /**
@@ -50,8 +51,11 @@ export const inject = ['tools']
 const PACKAGE_REGISTRARS = {
   // A 域（核验与可视化）：hydroutils 的 6 个工具
   hydroutils: registerHydroutils,
-  // B 域（数据管理）：hydro_dataset（P8-2 起；catalog/series 在 P8-3 接入）
+  // B 域（数据管理）：hydro_dataset / hydro_catalog / hydro_series
   hydrodataset: registerHydrodataset,
+  // C 域（模型率定）：hydro_model / hydro_calibrate / hydro_simulate / hydro_evaluate
+  // 依赖是可选装（hydromodel + numba + spotpy），缺依赖时工具照常注册并如实报 ready:false。
+  hydromodel: registerHydromodel,
 }
 
 /**

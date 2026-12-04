@@ -14,8 +14,22 @@ import assert from 'node:assert/strict'
 
 import { ARTIFACT_CLASSES, classPolicy } from '../../src/artifacts/classes.js'
 
-test('TC-03-23 已注册产物类齐全：plot / diagnose / convert / series', () => {
-  assert.deepEqual(Object.keys(ARTIFACT_CLASSES).sort(), ['convert', 'diagnose', 'plot', 'qc', 'series'])
+test('TC-03-23 已注册产物类齐全（新增产物必须在这里显式登记，否则清理与镜像会静默失效）', () => {
+  assert.deepEqual(Object.keys(ARTIFACT_CLASSES).sort(), [
+    'calibration',
+    'convert',
+    'diagnose',
+    'plot',
+    'qc',
+    'series',
+    'simulation',
+  ])
+})
+
+test('TC-03-23e 率定结果永不自动删除，模拟序列 30 天', () => {
+  assert.equal(classPolicy('calibration').ttlDays, null, '一次率定可能几小时，删掉就是删用户工作')
+  assert.equal(classPolicy('calibration').mirror, false)
+  assert.equal(classPolicy('simulation').ttlDays, 30)
 })
 
 test('TC-03-23b series 类策略：不镜像、30 天、同 key 保留 5 份', () => {
