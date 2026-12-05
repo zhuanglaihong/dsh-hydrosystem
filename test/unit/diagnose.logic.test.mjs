@@ -18,6 +18,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 
 import {
   DEFAULT_METRICS,
@@ -631,8 +632,8 @@ test('TC-07-13a 相对路径按会话工作目录解析成绝对路径再下发'
   }), deps)
 
   const params = calls.invoke[0].params
-  assert.equal(params.observed.path, '/ws/data/obs.csv', '相对路径必须以会话工作目录为基准')
-  assert.equal(params.simulated.path, '/ws/data/sim.csv')
+  assert.equal(params.observed.path, resolve('/ws', 'data', 'obs.csv'), '相对路径必须以会话工作目录为基准')
+  assert.equal(params.simulated.path, resolve('/ws', 'data', 'sim.csv'))
   assert.equal(params.workspaceRoot, '/ws', 'Python 侧需要用同一个 root 复核 realpath 边界')
   assert.equal(params.allowDataOutsideWorkspace, false)
   assert.equal(params.maxInputBytes, 268435456, '默认 256 MiB 必须显式下发给 Python')
@@ -646,7 +647,7 @@ test('TC-07-13b 绝对路径落在工作区内：放行', async () => {
     observed: { path: '/ws/data/obs.csv', column: 'q' },
     simulated: { inline: [1, 2, 3, 4] },
   }), deps)
-  assert.equal(calls.invoke[0].params.observed.path, '/ws/data/obs.csv')
+  assert.equal(calls.invoke[0].params.observed.path, resolve('/ws', 'data', 'obs.csv'))
 })
 
 test('TC-07-13c 相对路径越界 / 绝对路径在工作区外：INVALID_INPUT，不起 Python', async () => {

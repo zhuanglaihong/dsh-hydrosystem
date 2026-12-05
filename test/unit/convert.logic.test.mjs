@@ -10,6 +10,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 
 import {
   AREA_UNITS,
@@ -412,7 +413,7 @@ test('TC-09-08 area 非法（0 / 负数 / NaN / 字符串 / 长度不匹配）�
 test('TC-09-08b area 为 DataSpec：路径按会话工作目录解析后下发', async () => {
   const { deps, calls } = makeDeps()
   await handleConvert(validArgs({ area: { path: 'area.csv', column: 'area' } }), deps)
-  assert.deepEqual(calls.invoke[0].params.area, { path: '/ws/area.csv', column: 'area' })
+  assert.deepEqual(calls.invoke[0].params.area, { path: resolve('/ws', 'area.csv'), column: 'area' })
   assert.equal(calls.invoke[0].params.areaUnit, 'km^2')
 })
 
@@ -580,7 +581,7 @@ test('TC-09-13 相对路径解析成绝对路径并下发 workspaceRoot', async 
   const { deps, calls } = makeDeps()
   await handleConvert({ input: { path: 'data/q.csv', column: 'q', unit: 'm^3/s' }, targetUnit: 'mm/d', area: 1000 }, deps)
   const params = calls.invoke[0].params
-  assert.equal(params.input.path, '/ws/data/q.csv')
+  assert.equal(params.input.path, resolve('/ws', 'data', 'q.csv'))
   assert.equal(params.workspaceRoot, '/ws')
   assert.equal(params.allowDataOutsideWorkspace, false)
   assert.equal(params.maxInputBytes, 268435456)
@@ -605,7 +606,7 @@ test('TC-09-13c allowDataOutsideWorkspace=true：工作区外路径放行', asyn
     config: { maxInlineSamples: 4096, allowDataOutsideWorkspace: true, maxInputBytes: 2048 },
   })
   await handleConvert({ input: { path: '/data/outside/q.csv', unit: 'm^3/s' }, targetUnit: 'mm/d', area: 1 }, deps)
-  assert.equal(calls.invoke[0].params.input.path, '/data/outside/q.csv')
+  assert.equal(calls.invoke[0].params.input.path, resolve('/data', 'outside', 'q.csv'))
   assert.equal(calls.invoke[0].params.allowDataOutsideWorkspace, true)
   assert.equal(calls.invoke[0].params.maxInputBytes, 2048)
 })

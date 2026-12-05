@@ -11,6 +11,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
@@ -123,7 +124,7 @@ test('TC-12-30 hydro_inspect：path 形态完全不触发物化', async () => {
 
   await handleInspect({ input: { path: 'data/q.csv' } }, deps)
   assert.equal(calls.resolve.length, 0)
-  assert.equal(calls.invoke[0].params.input.path, '/ws/data/q.csv')
+  assert.equal(calls.invoke[0].params.input.path, resolve('/ws', 'data', 'q.csv'))
 })
 
 /* ------------------------------------------------------------------ *

@@ -20,6 +20,9 @@ import { sep } from 'node:path'
  * @param {{ copyFails?: boolean }} [options]
  * @returns {any}
  */
+/** 把 join() 出来的本机路径统一成 POSIX 形式，方便与测试里的字面量比较。 */
+const posix = (value) => String(value).split(sep).join('/').replace(/^[A-Za-z]:/, '')
+
 function createMemoryIo({ copyFails = false } = {}) {
   /** @type {Map<string, any>} */
   const entries = new Map()
@@ -189,10 +192,10 @@ test('TC-03-19 plot 类复制到工作区 .dsh-hydrosystem 并写自忽略 .giti
   })
 
   assert.equal(result.mirrored, true)
-  assert.equal(result.workspacePath, '/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png')
-  assert.deepEqual(result.paths, ['/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png'])
+  assert.equal(posix(result.workspacePath), '/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png')
+  assert.deepEqual(result.paths.map(posix), ['/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png'])
   assert.deepEqual(result.warnings, [])
-  assert.equal(await io.fs.readFile(result.workspacePath), 'AAAAA')
+  assert.equal(await io.fs.readFile(posix(result.workspacePath)), 'AAAAA')
   const gitignore = await io.fs.readFile('/ws/.dsh-hydrosystem/.gitignore')
   assert.equal(gitignore, '*\n!.gitignore\n')
 })
@@ -295,6 +298,6 @@ test('TC-03-19e 多图产物：paths 全给，workspacePath 取首图；_adhoc d
     workspaceRoot: '/ws',
   })
   assert.equal(result.paths.length, 2)
-  assert.equal(result.workspacePath, '/ws/.dsh-hydrosystem/plot/_adhoc-9f8e7d6c/001/timeseries-a1b2c3d4.png')
+  assert.equal(posix(result.workspacePath), '/ws/.dsh-hydrosystem/plot/_adhoc-9f8e7d6c/001/timeseries-a1b2c3d4.png')
   assert.ok(result.paths.includes('/ws/.dsh-hydrosystem/plot/_adhoc-9f8e7d6c/001/timeseries-a1b2c3d4.svg'))
 })

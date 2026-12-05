@@ -300,10 +300,10 @@ test('门面 mirror 支持静态 workspaceRoot 与按次 getWorkspaceRoot', asyn
     envFingerprint: async () => ENV,
   })
   const second = await viaGetter.mirror(meta)
-  assert.match(String(second.workspacePath), /^\/ws-getter\/\.dsh-hydrosystem\//)
+  assert.match(String(second.workspacePath), /^(?:[A-Za-z]:)?[\\/]ws-getter[\\/]\.dsh-hydrosystem[\\/]/)
 
   const viaOverride = await viaGetter.mirror(meta, { workspaceRoot: '/ws-call' })
-  assert.match(String(viaOverride.workspacePath), /^\/ws-call\/\.dsh-hydrosystem\//)
+  assert.match(String(viaOverride.workspacePath), /^(?:[A-Za-z]:)?[\\/]ws-call[\\/]\.dsh-hydrosystem[\\/]/)
 })
 
 /* ------------------------------------------------------------------ *

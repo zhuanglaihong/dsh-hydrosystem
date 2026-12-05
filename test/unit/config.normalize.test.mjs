@@ -100,7 +100,7 @@ describe('resolveDshHome（R3）', () => {
   })
 
   test('R3 DSH_HOME 前后空白会被去掉后采用', () => {
-    assert.equal(resolveDshHome({ DSH_HOME: '  /opt/dsh  ' }), join('/opt', 'dsh'))
+    assert.equal(resolveDshHome({ DSH_HOME: '  /opt/dsh  ' }), '/opt/dsh')
   })
 })
 

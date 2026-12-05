@@ -985,7 +985,7 @@ test('TC-R18d JS 层：目录/不存在文件不做存在性检查，但相对�
     simulated: { path: 'no/such/dir/sim.csv', column: 'q' },
   }, deps)
   assert.equal(calls.length, 1, '扩展名合法、边界内即放行，存在性由 Python 判定')
-  assert.equal(calls[0].params.observed.path, join('/ws', 'no', 'such', 'dir', 'obs.csv'), 'R15：下发的必须是绝对路径')
+  assert.equal(calls[0].params.observed.path, resolve('/ws', 'no', 'such', 'dir', 'obs.csv'), 'R15：下发的必须是绝对路径')
   assert.equal(calls[0].params.workspaceRoot, '/ws')
 })
 

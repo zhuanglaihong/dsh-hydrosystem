@@ -15,6 +15,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 
 import {
   QC_ACTIONS,
@@ -416,7 +417,7 @@ test('TC-13-16 check 请求组装与结果整形', async () => {
   assert.equal(request.params.parameters.constantRun, 10)
   assert.deepEqual(request.params.timeRange, ['2014-01-01', '2014-06-30'])
   assert.equal(request.params.input.form, 'path')
-  assert.equal(request.params.input.path, '/ws/data/q.csv')
+  assert.equal(request.params.input.path, resolve('/ws', 'data', 'q.csv'))
   assert.equal(request.params.workspaceRoot, '/ws')
   assert.equal(request.params.maxInputBytes, 268435456)
 

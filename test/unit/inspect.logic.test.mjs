@@ -14,6 +14,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 
 import {
   INSPECT_DESCRIPTION,
@@ -426,7 +427,7 @@ test('TC-06-08c env.status 抛错 / 未接线：归为 ENV_NOT_READY 而不是 I
 test('TC-06-09 相对路径按会话工作目录解析成绝对路径再下发', async () => {
   const { deps, calls } = makeDeps()
   await handleInspect({ input: { path: 'data/q.csv' } }, deps)
-  assert.equal(calls.invoke[0].params.input.path, '/ws/data/q.csv')
+  assert.equal(calls.invoke[0].params.input.path, resolve('/ws', 'data', 'q.csv'))
   assert.equal(calls.invoke[0].params.workspaceRoot, '/ws')
   assert.equal(calls.workspace.length, 1, '解析路径前必须向 workingDirectory 取一次目录')
   assert.equal(calls.workspace[0].agent, deps.agent)
@@ -435,7 +436,7 @@ test('TC-06-09 相对路径按会话工作目录解析成绝对路径再下发',
 test('TC-06-09b 绝对路径落在工作区内放行；越界 INVALID_INPUT 且不起 Python', async () => {
   const { deps, calls } = makeDeps()
   await handleInspect({ input: { path: '/ws/data/q.csv' } }, deps)
-  assert.equal(calls.invoke[0].params.input.path, '/ws/data/q.csv')
+  assert.equal(calls.invoke[0].params.input.path, resolve('/ws', 'data', 'q.csv'))
 
   const escape = await expectHydroError(
     () => handleInspect({ input: { path: '../outside/secret.csv' } }, deps),

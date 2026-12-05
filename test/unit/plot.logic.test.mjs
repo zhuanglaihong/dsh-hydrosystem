@@ -13,6 +13,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -555,7 +556,7 @@ test('TC-08-21b workspaceRoot 为空时回退 workingDirectory 服务，并把�
   deps.workingDirectory = { ensure: async () => '/ws-from-service' }
   await handlePlot({ kind: 'timeseries', series: [{ path: 'data/001.csv', column: 'q' }] }, deps)
 
-  assert.equal(calls.invoke[0].params.series[0].input.path, '/ws-from-service/data/001.csv')
+  assert.equal(calls.invoke[0].params.series[0].input.path, resolve('/ws-from-service', 'data', '001.csv'))
   assert.equal(calls.invoke[0].params.workspaceRoot, '/ws-from-service')
   assert.deepEqual(calls.mirrorOptions[0], { workspaceRoot: '/ws-from-service' })
 })

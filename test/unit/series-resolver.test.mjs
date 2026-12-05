@@ -321,7 +321,7 @@ describe('createDatasetResolver：缓存与物化', () => {
     assert.equal(resolved.column, 'value')
     assert.equal(resolved.timeColumn, 'time')
     assert.equal(resolved.unit, 'mm/d')
-    assert.match(resolved.path, /\/cache\/hydrosystem\/series\/[0-9a-f]{16}\.csv$/)
+    assert.match(resolved.path, /[\\/]cache[\\/]hydrosystem[\\/]series[\\/][0-9a-f]{16}\.csv$/)
   })
 
   it('命中缓存 → 不跑 Python，副文件里的单位照常返回', async () => {
