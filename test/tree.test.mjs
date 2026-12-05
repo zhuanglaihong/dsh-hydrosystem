@@ -88,9 +88,10 @@ const REQUIRED_FILES = [
   'src/data/registry.js',
   'src/data/readers.js',
   'src/data/doctor.js',
-  // 上手引导（specs/14）：能力说明注入 + 模糊意图默认路径
+  // 上手引导（specs/14/16）：模糊意图默认路径；水文知识改为插件自带 skill
   'src/data/onboarding.js',
-  'src/data/prompt-section.js',
+  'src/skills/index.js',
+  'src/skills/hydrosystem/SKILL.md',
   'src/packages/hydrodataset/tools/dataset.js',
   'src/packages/hydrodataset/python/dataset_download.py',
   // C 域（specs/15）：模型率定

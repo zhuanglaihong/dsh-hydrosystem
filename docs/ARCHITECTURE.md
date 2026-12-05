@@ -36,7 +36,7 @@ venv 是 Word 的程序文件，产物和数据集是你的文档。
 
 ```
 ┌────────────────────────────────────────────────────────────┐
-│ L2 治理     hydro-expert preset · 专属 UI（设置页/产物浏览）  │
+│ L2 治理     自带 skill（按需加载的知识） · 专属 UI（面板/产物浏览） │
 ├────────────────────────────────────────────────────────────┤
 │ L1 能力域   hydroutils(5工具) · hydrodataset+source(5工具)   │
 │             hydromodel(率定)  · torchhydro(LSTM 训练/推理)    │
@@ -92,7 +92,7 @@ src/packages/<hydro_pkg>/
 
 ### L2 治理
 
-- **preset**：`hydro-expert` = persona + skill + 工具子集（按域裁剪，例如"CAL 期只用 A+B+C 域"）。
+- **skill**：`hydro-expert` = 插件自带的操作手册，宿主在会话开始给出**一行目录**，模型判断任务匹配后才加载正文（specs/16）。不再使用 preset，也不注入常驻系统提示——用户不干水文时不付这笔 token。
 - **UI**：设置页（环境状态 + locations + 产物浏览），客户端插件，不依赖 Host 进程。
 
 ---
@@ -280,9 +280,10 @@ hydro_dataset register --id camels_us --path /Volumes/Data/CAMELS_US
 | **P8-2** 数据集管理 | 登记表读写 + `hydro_dataset`（register/list/status/remove；register 支持本地目录 + download + create-template） | 自建布局登记→读取→断言流域数/变量/单位 |
 | **P8-3** 读取 | `hydro_catalog` + `hydro_series` + `DataSpec.dataset` + 自制数据模板文档 | series 产物直喂 diagnose/plot |
 | P9 下载与验证 | 公开数据集下载（需用户确认）+ 端到端验证 | — |
-| P10 发布打磨 | 市场页/图标/三平台 CI/专家 preset/UI | — |
-| P11 hydromodel | 率定工具 | 先调研依赖再开 |
-| P12 torchhydro | LSTM 训练/推理 | **先定二级 venv 方案**再开 |
+| P10 发布打磨 | 市场页/图标/三平台 CI（已完成，v0.1.1） | — |
+| P11 率定与知识 | hydromodel 4 工具（已完成）+ 自带 skill（specs/16） | 先调研依赖再开 |
+| P12 UI | 状态条 + 侧边栏专用面板 | 只读路由 + 宿主 slot |
+| P13 torchhydro | LSTM 训练/推理 | **先定二级 venv 方案**再开 |
 
 > 清洗 (`hydro_qc`) 和事件切分 (`hydro_events`) 延后——用户裁定"数据清洗之后再说，事件切分后续再加入"。
 

@@ -18,7 +18,7 @@ import { defaultRoots, normalizeConfig } from './config.normalize.js'
 import { createNodeIo } from './bridge/node-io.js'
 import { startAutoProvision } from './env/provision.js'
 import { createDataContext } from './data/context.js'
-import { registerPromptSection } from './data/prompt-section.js'
+import { registerSkillProvider } from './skills/index.js'
 import { registerHydrodataset } from './packages/hydrodataset/index.js'
 import { registerHydromodel } from './packages/hydromodel/index.js'
 import { registerHydroutils } from './packages/hydroutils/index.js'
@@ -118,10 +118,13 @@ export function apply(ctx, config) {
     /** @type {Array<() => void>} */
     const disposers = []
 
-    // 系统提示注入：让模型知道「用户不会说工具名」以及模糊意图的默认路径。
-    // 放在包装配之前注册，卸载时最后释放（工具都注销了，说明也该先撤）。
-    const promptDisposer = registerPromptSection(ctx, io.logger)
-    if (promptDisposer !== null) disposers.push(promptDisposer)
+    // 水文知识做成**插件自带的 skill**（specs/16）：
+    //   - 目录只占一行（名字 + 一句话描述），正文只在模型判断任务匹配后才加载；
+    //   - 绝不写进常驻系统提示，否则用户不用水文时也被这段知识影响（用户明确要求）；
+    //   - `skills` 是可选服务：宿主没有时只 warn，13 个工具照常注册。
+    // 放在包装配之前注册，卸载时最后释放。
+    const skillDisposer = registerSkillProvider(ctx, io.logger)
+    if (skillDisposer !== null) disposers.push(skillDisposer)
 
     for (const packageName of resolved.enabledPackages) {
       const register = PACKAGE_REGISTRARS[packageName]

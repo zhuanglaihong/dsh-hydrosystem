@@ -92,8 +92,9 @@ Python 运行脚本时会把**脚本所在目录**插入 `sys.path[0]`。因此 
 | [11-tool-dataset](11-tool-dataset.md) | `tools/dataset` | P8-2 | implemented（真机冒烟） |
 | [12-catalog-series](12-catalog-series.md) | `tools/catalog` + `tools/series` | P8-3 | implemented（真机冒烟） |
 | [13-tool-qc](13-tool-qc.md) | `tools/qc` | P9-a | implemented（rev2，两路审阅后重写） |
-| [14-onboarding](14-onboarding.md) | `data/onboarding` + `data/prompt-section` | P9-b | implemented（真机重载后生效） |
-| [15-hydromodel](15-hydromodel.md) | `packages/hydromodel`（4 工具） | P11 | implemented（rev4：真机验证通过，待用户验收） |
+| [14-onboarding](14-onboarding.md) | `data/onboarding`（guide 常量） | P9-b | 常驻提示部分已被 16 取代 |
+| [15-hydromodel](15-hydromodel.md) | `packages/hydromodel`（4 工具） | P11 | implemented（rev8：按模型调用次数定档位） |
+| [16-skill](16-skill.md) | `skills/*`（插件自带 skill） | P11 | implemented |
 
 ## 豁免
 

@@ -1,9 +1,11 @@
-# 14 — 上手引导（能力说明注入 + 模糊意图默认路径）
+# 14 — 上手引导（模糊意图默认路径；常驻提示已由 16 取代）
 
-> 状态：implemented（真机重载后生效）
+> 状态：部分取代（specs/16 把水文知识改成插件自带 skill，不再注入常驻系统提示；
+> 本 spec 保留的只有 `ASK_USER_CATEGORIES` / `GUIDE_INTENTS` / `GUIDE_EXAMPLES`，
+> 它们通过 `hydro_workspace` 的 `guide` 动作出现，不进入任何会话的常驻提示）
 > 阶段：P9-b
 > 依赖：05（guide 输出契约）
-> 对应实现：`src/data/onboarding.js`、`src/data/prompt-section.js`、`src/data/guidance.js`、
+> 对应实现：`src/data/onboarding.js`、`src/data/guidance.js`、
 > `src/packages/hydroutils/tools/workspace.logic.js`（guide）、`src/index.js`（注册）
 
 ## 1. 背景与范围
