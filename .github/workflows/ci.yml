@@ -48,6 +48,11 @@ jobs:
               tail -n 120 test-output.txt
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
+            # 同时把失败用例抛成 annotation：公开仓库的 check-run annotations 免登录可读。
+            grep -n "not ok" test-output.txt | head -n 15 | while IFS=: read -r ln _rest; do
+              msg=$(sed -n "${ln},$((ln + 12))p" test-output.txt | tr '\n' ' ' | cut -c1-900)
+              echo "::error title=失败用例::${msg}"
+            done
             exit 1
           }
       - name: 打包内容自检（files 列表与实际文件一致）
