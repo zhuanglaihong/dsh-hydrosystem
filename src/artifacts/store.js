@@ -443,6 +443,13 @@ export async function commitArtifact(input) {
     return withDir(finalMeta, location.dir)
   } catch (error) {
     const code = errorCode(error)
+    // Windows 上 rename 到**已存在的目录**报 EPERM/EACCES（POSIX 给 EEXIST/ENOTEMPTY），
+    // 同一语义必须走"槽位已占用"的收敛逻辑：并发先到者复用、损坏槽位隔离重建。
+    // 少了这一条，Windows 上重复提交同一产物会直接 INTERNAL，TC-P4-03c 也拿不到 prune 提示。
+    if ((code === 'EPERM' || code === 'EACCES' || code === 'EBUSY')
+      && (await existsSafe(io, location.dir))) {
+      return resolveExistingSlot({ config, io, location, meta: finalMeta, stagingDir, cause: error })
+    }
     if (code === 'EEXIST' || code === 'ENOTEMPTY' || code === 'ENOTDIR') {
       return resolveExistingSlot({ config, io, location, meta: finalMeta, stagingDir, cause: error })
     }

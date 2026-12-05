@@ -24,7 +24,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { sep, join } from 'node:path'
 
 import { normalizeDatasetId } from '../../src/artifacts/layout.js'
 import { pruneArtifacts } from '../../src/artifacts/prune.js'
@@ -509,7 +509,7 @@ test('TC-P4-08 极端 dataset 名：全部 hash 成合法段，且落盘不越�
     assert.match(meta.artifactId, /^ds-[0-9a-f]{8}\/001\/plot\/timeseries-[0-9a-f]{8}$/)
     const resolved = await realpath(slotOf(env, meta.artifactId))
     assert.ok(
-      resolved.startsWith(`${root}/`),
+      resolved === root || resolved.startsWith(`${root}${sep}`),
       `${why} 的产物目录必须落在 artifacts/ 内，实际 ${resolved}`,
     )
   }

@@ -146,8 +146,26 @@ def _probe(modules):
     }
 
 
+def _reconfigure_stdio():
+    """把 stdout/stderr 固定成 UTF-8。
+
+    Windows 上子进程 stdout 默认走 locale 编码（cp1252/cp936），信封里的中文
+    会直接 UnicodeEncodeError；桥接层虽然设了 PYTHONIOENCODING，用户手工跑脚本
+    时没有这个保护，所以在入口自己兜一层。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding='utf-8')
+        except (ValueError, OSError):  # 已被替换成不支持 reconfigure 的流
+            pass
+
+
 def main(argv):
     """入口：无论发生什么都要输出合法 JSON 并以 0 退出。"""
+    _reconfigure_stdio()
     modules = list(DEFAULT_MODULES)
     # 第三方库 import 期间可能往 stdout 打印，先临时改道到 stderr。
     real_stdout = sys.stdout

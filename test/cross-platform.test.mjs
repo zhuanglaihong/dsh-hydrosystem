@@ -18,7 +18,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '')
 
@@ -58,6 +58,11 @@ function collect(dir, accept) {
 /** 允许出现 POSIX 绝对路径的文件（扫描独立解释器的 brew 位置）。 */
 const POSIX_PATH_ALLOWLIST = new Set(['src/env/locate.js'])
 
+/** 仓库内相对路径，统一用 `/`——Windows 上 `join()` 给的是反斜杠。 */
+function relativeOf(file) {
+  return relative(ROOT, file).split(sep).join('/')
+}
+
 test('src/ 里不得出现 POSIX 绝对路径字面量（locate.js 的 brew 扫描位除外）', () => {
   const files = collect(join(ROOT, 'src'), (name) => name.endsWith('.js'))
   assert.ok(files.length > 10, '扫描逻辑可能失效')
@@ -65,11 +70,11 @@ test('src/ 里不得出现 POSIX 绝对路径字面量（locate.js 的 brew 扫�
   /** @type {string[]} */
   const offenders = []
   for (const file of files) {
-    const relative = file.replace(`${ROOT}/`, '')
-    if (POSIX_PATH_ALLOWLIST.has(relative)) continue
+    const rel = relativeOf(file)
+    if (POSIX_PATH_ALLOWLIST.has(rel)) continue
     const text = readFileSync(file, 'utf8')
     for (const pattern of [/'\/bin\//, /"\/bin\//, /'\/usr\/(?:bin|local)/, /'\/tmp\//, /"\/tmp\//]) {
-      if (pattern.test(text)) offenders.push(`${relative} → ${pattern}`)
+      if (pattern.test(text)) offenders.push(`${rel} → ${pattern}`)
     }
   }
   assert.deepEqual(offenders, [], `发现硬编码 POSIX 路径（应先经 path.join 或注入平台配置）：\n${offenders.join('\n')}`)
@@ -82,7 +87,7 @@ test('src/ 里不得出现开发机绝对路径（/Users/、/home/、盘符）',
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
     for (const pattern of [/\/Users\/[A-Za-z]/, /\/home\/[A-Za-z]/, /[A-Za-z]:\\\\Users/]) {
-      if (pattern.test(text)) offenders.push(`${file.replace(`${ROOT}/`, '')} → ${pattern}`)
+      if (pattern.test(text)) offenders.push(`${relativeOf(file)} → ${pattern}`)
     }
   }
   assert.deepEqual(offenders, [])
@@ -95,8 +100,8 @@ test('Python 脚本不得硬编码 /tmp 或使用 shell=True', () => {
   const offenders = []
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
-    if (/['"]\/tmp\//.test(text)) offenders.push(`${file.replace(`${ROOT}/`, '')} → /tmp/`)
-    if (/shell\s*=\s*True/.test(text)) offenders.push(`${file.replace(`${ROOT}/`, '')} → shell=True`)
+    if (/['"]\/tmp\//.test(text)) offenders.push(`${relativeOf(file)} → /tmp/`)
+    if (/shell\s*=\s*True/.test(text)) offenders.push(`${relativeOf(file)} → shell=True`)
   }
   assert.deepEqual(offenders, [])
 })
@@ -106,12 +111,12 @@ test('process.platform 只允许出现在 IO 适配层（其余模块经注入 i
   /** @type {string[]} */
   const offenders = []
   for (const file of files) {
-    const relative = file.replace(`${ROOT}/`, '')
+    const rel = relativeOf(file)
     const text = readFileSync(file, 'utf8')
     if (!/process\.platform/.test(text)) continue
     // bridge/node-io.js 是唯一允许的地方（它把平台注入给其它模块）
-    if (relative === 'src/bridge/node-io.js') continue
-    offenders.push(relative)
+    if (rel === 'src/bridge/node-io.js') continue
+    offenders.push(rel)
   }
   assert.deepEqual(
     offenders,

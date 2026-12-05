@@ -1956,6 +1956,23 @@ def _sorted_dir_names(directory):
 # ----------------------------------------------------------------------
 
 
+def _reconfigure_stdio():
+    """把 stdout/stderr 固定成 UTF-8。
+
+    Windows 上子进程 stdout 默认走 locale 编码（cp1252/cp936），信封里的中文
+    会直接 UnicodeEncodeError；桥接层虽然设了 PYTHONIOENCODING，用户手工跑脚本
+    时没有这个保护，所以在入口自己兜一层。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding='utf-8')
+        except (ValueError, OSError):  # 已被替换成不支持 reconfigure 的流
+            pass
+
+
 def main(argv=None, renderer=None):
     """执行一次 plot 请求。
 
@@ -1966,6 +1983,7 @@ def main(argv=None, renderer=None):
     Returns:
         int: 退出码（0 成功 / 2 输入错误 / 1 执行失败）。
     """
+    _reconfigure_stdio()
     arguments = list(sys.argv if argv is None else argv)
     try:
         payload = _execute(arguments, renderer)

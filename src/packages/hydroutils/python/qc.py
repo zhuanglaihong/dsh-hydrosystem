@@ -1347,7 +1347,25 @@ def run_clean(params):
     }
 
 
+def _reconfigure_stdio():
+    """把 stdout/stderr 固定成 UTF-8。
+
+    Windows 上子进程 stdout 默认走 locale 编码（cp1252/cp936），信封里的中文
+    会直接 UnicodeEncodeError；桥接层虽然设了 PYTHONIOENCODING，用户手工跑脚本
+    时没有这个保护，所以在入口自己兜一层。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, 'reconfigure', None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding='utf-8')
+        except (ValueError, OSError):  # 已被替换成不支持 reconfigure 的流
+            pass
+
+
 def main(argv=None):
+    _reconfigure_stdio()
     argv = list(sys.argv if argv is None else argv)
     envelope_stream = sys.stdout
     sys.stdout = sys.stderr   # 上游会 print，不能污染信封

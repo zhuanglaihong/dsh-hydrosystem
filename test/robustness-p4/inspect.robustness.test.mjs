@@ -125,7 +125,9 @@ test('TC-P4-15d [RED] 10 万列的 CSV：截断到 maxInspectColumns 且显式�
     'inspect_data.py',
     { input: { path: csv }, workspaceRoot: base },
     join(base, 'staging'),
-    { python: SYSTEM_PYTHON },
+    // 10 万列要真解析一遍（约 30 MB CSV），CI 的 macOS runner 比开发机慢一截，
+    // 用生产默认 60s 会超时；这里给足 4 分钟，超时才算真的退化。
+    { python: SYSTEM_PYTHON, timeoutMs: 240_000 },
   )
 
   assert.equal(

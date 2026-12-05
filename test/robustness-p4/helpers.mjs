@@ -116,6 +116,10 @@ export function pythonEnv(extra = {}) {
     MPLCONFIGDIR: MPL_DIR,
     PYTHONPYCACHEPREFIX: PY_CACHE,
     PYTHONDONTWRITEBYTECODE: '1',
+    // Windows 上子进程 stdout 走 locale 编码（cp1252/cp936），信封里的中文会
+    // UnicodeEncodeError；生产桥接层本来就会设这两项，测试助手必须保持一致。
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1',
     ...extra,
   }
 }
@@ -195,6 +199,7 @@ export async function runScript(script, request, {
 export async function invokeScript(script, params, artifactDir, {
   python = SYSTEM_PYTHON,
   io = createNodeIo(),
+  timeoutMs,
 } = {}) {
   try {
     const result = await bridgeInvoke({
@@ -204,6 +209,7 @@ export async function invokeScript(script, params, artifactDir, {
       params,
       artifactDir,
       io,
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
     })
     return {
       ok: result.ok,
