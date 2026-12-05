@@ -993,5 +993,54 @@ class NoSurpriseDownloadTest(unittest.TestCase):
         dataset_ops._assert_no_surprise_download('selfmade', '/tmp/whatever')
 
 
+class SentinelMaskTest(unittest.TestCase):
+    """缺测标记必须在读入层摘掉：CAMELS 的 -999 会先被换算成 -28.2885。"""
+
+    def setUp(self):
+        self.module = dataset_ops
+
+    def test_scaled_sentinel_is_masked(self):
+        import numpy as np
+
+        values = np.array([3.0, 5.0, -28.288483, 7.0, -28.288483] * 40)
+        masked, notes = self.module.mask_sentinels(values)
+        self.assertEqual(int(np.isnan(masked).sum()), 80)
+        self.assertEqual(int((masked == -28.288483).sum()), 0)
+        joined = ' '.join(notes)
+        self.assertIn('-999', joined)
+        self.assertIn('缺测', joined)
+
+    def test_raw_sentinel_is_masked(self):
+        import numpy as np
+
+        masked, notes = self.module.mask_sentinels(np.array([1.0, -999.0, 2.0]))
+        self.assertTrue(np.isnan(masked[1]))
+        self.assertIn('-999', ' '.join(notes))
+
+
+    def test_dataset_masking_marks_nan(self):
+        if not HAVE_DATA_LIBS:
+            self.skipTest('缺少 numpy/pandas/xarray')
+        import numpy as np
+        import xarray as xr
+
+        values = np.array([[1.0, -28.288483, 2.0, -28.288483, 3.0] * 7])
+        ds = xr.Dataset(
+            {'streamflow': (('basin', 'time'), values)},
+            coords={'basin': ['b1'], 'time': np.arange(values.shape[1])},
+        )
+        notes = self.module._mask_dataset_sentinels(ds)
+        self.assertTrue(notes)
+        self.assertEqual(int(np.isnan(ds['streamflow'].values).sum()), 14)
+
+    def test_genuine_negative_series_is_left_alone(self):
+        import numpy as np
+
+        values = np.array([1.0, 2.0, -0.2, 3.0, -0.15, 4.0, -0.3])
+        masked, notes = self.module.mask_sentinels(values)
+        self.assertEqual(notes, [])
+        self.assertTrue(np.array_equal(masked, values))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

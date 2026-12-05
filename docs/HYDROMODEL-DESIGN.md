@@ -50,7 +50,7 @@
 |---|---|---|
 | 有哪些模型 / 算法 | `hydro_model` | 只读目录：列出 14 个模型、3 种算法、目标函数、依赖是否就绪 |
 | 选流域 / 时期 | （复用数据域） | `hydro_dataset` / `hydro_catalog` / `hydro_series` 已能选流域看数据 |
-| 率定 | `hydro_calibrate` | 给模型 + 算法 + 流域 + 时段 → 同步跑（v1），产出最佳参数 |
+| 率定 | `hydro_calibrate` | 给模型 + 算法 + 流域 + 时段 → 同步跑（v1），产出最佳参数；**支持 `basins[]` 多流域并行**（`parallel` = auto/off/整数） |
 | 最佳参数在验证期运行 | `hydro_simulate` | 用一组参数（或引用某次率定）在新时段跑出流量序列 |
 | 算 NSE 等指标 | `hydro_evaluate`（薄）/ 复用 `hydro_diagnose` | 对率定产物做验证期评估；或把模拟序列喂 diagnose |
 
@@ -70,12 +70,21 @@
 
 ### 4.2 `hydro_calibrate`（率定，核心，长任务）
 - 参数：`model`（枚举，来自 list）、`algorithm`（SCE_UA/GA/scipy）、`dataset` + `basinId`（复用 DataSpec 数据集形态）、
-  `trainPeriod` / `testPeriod`、`warmupLength`、`loss`（NSE/KGE/RMSE...）、算法参数子对象、`paramRangeFile`（可选）、`basinArea`（可选，换算用）。
+  `trainPeriod` / `testPeriod`、`warmupLength`、`loss`（NSE/KGE/RMSE...）、算法参数子对象、`paramRangeFile`（可选，完整范围文件）、`paramRanges`（可选，只覆盖几个参数，其余用默认）、`basinArea`（可选，换算用）。
 - 返回（v1 同步，无 `taskId`/`status`）：`state:"done"` + `bestParams`（**物理值**）+ `bestParamsNormalized` + `objectiveValue`
   + `metrics`（验证期 9 键全 nullable）+ `warmupWindow`/`evalWindow` + `artifactId` + `reused`（详见 spec §2.2）。
 - **warmup 语义（rev3 修正）**：上游是从 period 头部切掉 warmup 天；插件改为**向前多取**，因此 `trainPeriod` 里每一天
   都是有效训练数据，校验只看 `len(trainPeriod) ≥ 365` 且 `effectiveWarmup ≥ 30`（见 spec §3.4）。
 - 产物类 `calibration`：`artifacts/<dataset>/<basin>/calibration/<model>-<algorithm>-<key8>/`，载荷 `calibration.json`（参数+指标）+ 配置回显 + 验证期 `qsim.csv`（供后续 plot/diagnose）。
+
+### 4.2a 多流域并行（已实现）
+
+- `basins:["a","b","c"]` 走批量：插件层开 `workers` 个 Python 进程，逐流域入库、逐流域出指标；
+  `parallel:"off"` 回到逐条串行（回退路径），`parallel:4` 显式指定进程数。
+- 并行度 `workers = max(1, min(流域数, 核数-1, floor((可用内存-2GB)/512MB), 8))`：
+  实测单进程峰值 424MB、15 核、8 并发后单次 CPU +43%（发热/带宽），所以留一个核、封顶 8。
+- 真机实测（5 流域 × 5 年训练，gr4j，rep=200）：串行 20s → 并行 5s，**结果逐字段完全相同**。
+- agent 级并发默认关闭；确实需要时传 `allowConcurrentCalls:true`（会让 DSH 允许同一轮并发调用）。
 
 ### 4.3 `hydro_simulate`（用参数跑模拟）
 - 参数：`model`、`parameters`（一组具体值，或 `fromCalibration: <artifactId>` 引用率定结果）、`dataset`+`basinId`、

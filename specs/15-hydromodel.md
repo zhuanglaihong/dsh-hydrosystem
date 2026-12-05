@@ -1,9 +1,9 @@
 # 15 — 率定能力域：`hydro_model` / `hydro_calibrate` / `hydro_simulate` / `hydro_evaluate`
 
-> 状态：draft（rev3：并入 reviewer-hm-a 的 12 条 P0 / 18 条 P1，并用实测替换「统一 mm/d」的错误假设）
+> 状态：implemented（rev6：并入 reviewer-hm-a 的 12 条 P0 / 18 条 P1，用实测替换「统一 mm/d」的错误假设；rev6 增加多流域批量与并行度，已真机实测）
 > 阶段：P11 前期（率定）
 > 依赖：03-artifact-store · 04-env-provision · 11-tool-dataset · 12-catalog-series · 13-tool-qc · 14-onboarding
-> 对应实现：`src/packages/hydromodel/{index.js, tools/*.{js,logic.js}, python/*.py}`（尚未创建）
+> 对应实现：`src/packages/hydromodel/{index.js, models.js, tools/{model,model.logic,run.logic,run-schemas,run-tool,calibrate,simulate,evaluate}.js, python/{model_info,model_run}.py}`
 > 上游包：`hydromodel 0.4.0`（Requires-Python >=3.11；venv 3.12.12）
 > 设计：`docs/HYDROMODEL-DESIGN.md`（§8 为已拍板决策）
 
@@ -173,10 +173,10 @@ UnifiedCalibrator.__init__        unified_calibrate.py:101
   - 逐项探测 `hydromodel.models.model_dict`、`hydromodel.models.model_config`、`numba`、`spotpy`、`scipy`、`hydroutils`（事实 5c/14：不能只信 `check_dependencies()`，也不能走上层包）。
 - 不落产物。
 
-### 2.2 `hydro_calibrate`（率定，`isConcurrencySafe:false`）
+### 2.2 `hydro_calibrate`（率定，`isConcurrencySafe` 默认 false，见 §3.8）
 
 - `action` 只有一个值 `calibrate` → **单 object 根 schema**（无 `oneOf`）。**v1 无 `status`**（后台轮询列 v2）。
-- 参数：`model`(enum，只含 **10** 个可率定)、`algorithm`(enum 默认 `SCE_UA`)、`dataset`+`basinId`(必填)、`trainPeriod`+`testPeriod`(必填，`[start,end]`)、`warmupLength`(默认 **365**)、`loss`(enum 默认 `NSE`)、`algorithmParams`(子对象)、`paramRangeFile`(可选)、`basinArea`(可选；单位换算与 `dhf` 用)、`mainRiverLength`(可选；**仅 `dhf` 必填**，登记表不存这个量，缺则 `INVALID_INPUT`)、`qc`(bool 默认 true)、`force`/`reuse`。
+- 参数：`model`(enum，只含 **10** 个可率定)、`algorithm`(enum 默认 `SCE_UA`)、`dataset`(必填)、`basinId`(单流域) / `basins`(**多流域数组，与 `basinId` 二选一**，见 §3.8)、`parallel`(多流域并行度 `"auto"`(默认)/`"off"`/整数)、`allowConcurrentCalls`(默认 false，允许 agent 级并发调用)、`trainPeriod`+`testPeriod`(必填，`[start,end]`)、`warmupLength`(默认 **365**)、`loss`(enum 默认 `NSE`)、`algorithmParams`(子对象)、`paramRangeFile`(可选，完整范围文件)、`paramRanges`(可选，**部分覆盖** `{参数名: [下限, 上限]}`，未列出的参数保持 `MODEL_PARAM_DICT` 默认值；与 `paramRangeFile` 同时给时逐项覆盖文件里的同名参数)、`basinArea`(可选；单位换算与 `dhf` 用)、`mainRiverLength`(可选；**仅 `dhf` 必填**，登记表不存这个量，缺则 `INVALID_INPUT`)、`qc`(bool 默认 true)、`force`/`reuse`。
 - **warmup 语义（唯一口径，rev3 修正 rev2 的矛盾）**：
   - 上游是「从 period 里**切掉**头部 warmup 天」（`:174`）；
   - 插件改为**向前多取**：实际读取从 `trainPeriod[0] − warmupLength` 开始，因此 **`trainPeriod` 里的每一天都是有效训练数据**；
@@ -202,6 +202,27 @@ UnifiedCalibrator.__init__        unified_calibrate.py:101
   - `calibration_config.yaml`（全量入参回显，可用于「率定→再评估」续接）
   - `simulated_series.csv`（验证期 `time,qsim,qobs`，可直接喂 `hydro_plot`/`hydro_diagnose`）
   - SCE-UA 采样数据库**写临时目录、用完 `shutil.rmtree`**，不进产物（事实 17）。
+
+**参数范围的三种用法**（真机驱动，rev6）：
+
+| 想做的事 | 怎么传 | 进复用键的东西 |
+|---|---|---|
+| 全用模型默认范围 | 都不传 | 无（老产物仍可命中） |
+| 换一份完整范围文件 | `paramRangeFile` | 文件内容 sha256 |
+| 只改几个参数，其余默认 | `paramRanges: {x1: [200, 800]}` | `paramRanges` 逐项值 |
+| 文件 + 微调 | 两者同时给 | 两者都进键 |
+
+两条实现约束（都是真机事故）：
+
+1. **部分覆盖必须由插件合并**：上游 `read_model_param_dict(file, strict=True)` 要求
+   `param_name` 与 `param_range` 完全对齐，少一个就抛 `ParamRangeConfigError`。所以
+   Python 侧先用 `MODEL_PARAM_DICT` 补全、写出完整临时文件，再交给上游。
+2. **`param_range_file` 必须真的进 `training_cfgs`**：上游
+   `UnifiedCalibrator.__init__` 只从 `training_cfgs['param_range_file']` 读它
+   （`unified_calibrate.py:179`），取不到就静默用默认范围。曾经我们只把文件用于事后
+   「参数贴边」提示、没接进 config，于是**用户改的范围是一张废纸**——已修，并有
+   `TC-15-52…55`（JS）与 `ParamRangeMergeTest`（Python，含"上游读合并文件后确实拿到新界"）守护。
+
 
 ### 2.3 `hydro_simulate`（模拟，`isConcurrencySafe:false`）
 
@@ -270,6 +291,85 @@ UnifiedCalibrator.__init__        unified_calibrate.py:101
 - **SCE-UA 约束**：`npg=2·n_param+1`、`npt=npg·ngs`，burn-in 先评估 `npt` 个个体、`rep` 用完即停 → 必须满足 **`(2·n_param+1)·ngs ≤ rep`**；否则退化为纯抽样（不报错）。xaj(15)：`ngs=20 → rep≥620`；gr4j(4)：`ngs=20 → rep≥180`。默认值按模型规模给，不照抄上游 1000/1000。
 - 成本参考（存根测，非 numba 实测）：xaj 单次模拟 787 ms、gr4j 23 ms → xaj 1000 次 ≈ 13 分钟、gr4j ≈ 25 秒；真 numba 需重测。
 - spotpy 会往 stdout 打进度 → 插件把 stdout 重定向到 stderr，信封 stdout 只留单行 JSON（事实 17）。
+
+### 3.5a 指标偏低时的两条提示（rev4，真机驱动）
+
+率定/模拟失败之外还有第三种情况：**跑通了但数字很难看**，用户没有任何线索。rev4 固定两条：
+
+| 触发 | 提示 | 依据 |
+|---|---|---|
+| 指标 NSE < 0.3 | 两条并列原因：①模型族没有积雪模块；②喀斯特/大裂隙/强地下蓄水流域超出桶模型结构。并给判据「先拿一份已知不错的模拟序列用 hydro_diagnose 作对照」 | 01052500（frac_snow 0.35）率出 NSE 0.047；02202600（frac_snow 0.0005）0.505；02235200（喀斯特泉，Bias +0.52）上游原生 `open_dataset` 通路 objective 0.5026（= NSE −0.50），与插件一致 |
+| 最佳参数贴在量程边界（距上限或下限 ≤ 量程 5%） | 「最佳参数贴在边界上：x1 到了上限 1200…通常说明该流域需要的调蓄能力超出模型可表达的范围」 | 02235200 上 gr4j 最优 `x1 1155/1200`、`x3 287/300`；对 1500 组随机参数扫全空间，全局最好 NSE 也只有 −3.83，说明不是优化器没找到，而是范围外才可能更好 |
+| 验证期观测均值 / 训练期观测均值 ∉ [0.7, 1.3] | 「两个时期不是同一个气候态…指标偏低反映数据非平稳性」 | 02202600 训练期 0.742 mm/d、验证期 0.359 mm/d（48%），NSE 0.539 → 0.029 |
+
+- 训练期观测均值写进 `calibration.json` 的 `trainObsMean`；`obsMean` 由 `op_simulate` 内部回传给 `op_evaluate` 用（不进输出 schema）。
+- **`frac_snow` 读不到是常态**：CAMELS 的 reader 把静态变量收敛到 23 个标准名，`frac_snow` 不在其中（`read_attr_xrdataset` 直接 `ValueError: 'frac_snow' is not a recognized standard static variable`）。所以「积雪比例」这条只在**自制数据集把 frac_snow 写进 attributes.csv** 时生效，其余情况靠上面的 NSE 阈值兜底。
+- **`objective_value` 的符号**：上游 SCE-UA 最小化的是「负的目标函数」，所以 NSE 场景下 `objective_value = −NSE`。真机上 02235200 的 `objective 0.4638` 对应 NSE **−0.4638**，不要读成「NSE 0.46」。原生通路对照（`/tmp/probe_native.py`）给出 `0.5026`，同样应读作 NSE −0.50 —— 两者一致，说明数据通道没有偏差，是模型结构在喀斯特流域的上限。
+- 两条都只是 warning，绝不阻断。
+
+### 3.5b 复用提示与观测负流量（rev5，真机驱动）
+
+**复用提示**：复用只认「完全相同的输入」（§3.6 的 key）。差一个字段就重新率定是**设计选择**——训练期换一天，最优参数就不同，拿旧结果冒充会静默错。但用户看不到这件事，所以 rev5 补两条提示：
+
+| 场景 | 提示 |
+|---|---|
+| 精确命中 | 「命中已有率定产物（artifactId），输入完全一致，跳过率定。想强制重算就传 force:true。」复用时过滤掉上一次的「已删除采样中间库」记录，避免误以为这次也跑了。 |
+| 同数据集/流域/模型算法，但 key 不同 | 「库里已有一份同流域同模型的率定产物（artifactId），但**目标函数**不同，所以这次重新率定。」差异字段用中文名列出（数据集/流域/模型/算法/目标函数/预热天数/训练期/测试期/是否先质检/算法参数/参数范围文件/登记表版本）。 |
+
+两条实现约束：①`meta.params` 里**没有 `dataset`**（数据集属于槽位路径），比较它必然「不同」→ 必须排除，否则给出假提示；②刚提交的产物会出现在 `list` 里 → 必须按 artifactId 排除「自己」。
+
+**观测负流量**：真机发现 CAMELS `02235200` 1981–2004 期 809 个负值**全部精确等于 `-28.288483`**（`01013500` 也出现同一个值 92 次）——这是数据集的**缺测填充值**，不是真实流量；它占 9.2%，把均值拉到 -1.09，率定被旧守卫整体拒绝。
+
+rev5 的处理顺序：
+
+1. **先在原始单位上识别填充值**：负值里出现次数最多、且次数 ≥ `max(5, 0.5%·n)`、且值 ≤ -10 的常数 → 置 `NaN` + warning。量级条件不可省（连续 5 天 -0.2 是真实负流量的常见形态）。
+2. **必须在单位折算之前做**：同一个 -28.2885 m³/s 折算成径流深后是 -8.21，按折算后的量级判定就会漏检（真机踩过）。
+3. 清洗后仍有负值：均值 ≤0 或占比 >20% → `INVALID_INPUT`，`details` 给 `negativeCount/negativeShare/meanFlow`，hint 指明两条路（`hydro_qc {action:"check"}` / `hydro_inspect` 核查；确认真实负流量则传 `allowNegativeFlow:true`，负值按 0 处理）。小比例负值只 warning。
+4. `allowNegativeFlow` 是 `hydro_calibrate` / `hydro_simulate` 的显式开关，默认 false。
+
+### 3.8 多流域批量率定与并行度（rev6，真机实测驱动）
+
+**为什么要有两条路**：单流域路径保持不变（返回体逐字段与 rev5 一致），批量是纯增量——
+老产物、老测试、老用法都不动，出问题时把 `basins` 改回 `basinId` 就退回原状。
+
+**三种调用方式**（从安全到激进）：
+
+| 方式 | 怎么传 | 行为 |
+| --- | --- | --- |
+| 单流域（原路径） | `basinId:"01013500"` | 与 rev5 完全一致，一次 Python 进程 |
+| 多流域并行（默认） | `basins:["a","b","c"]` | 一次调用内开 `workers` 个进程，逐流域入库 |
+| 多流域串行（回退） | `basins:[…], parallel:"off"` | 逐个跑，任意时刻只有一个进程 |
+| 显式并行度 | `basins:[…], parallel:4` | 开 4 个进程（1–32） |
+| agent 级并发（兜底） | 各自调用 + `allowConcurrentCalls:true` | DSH 允许同一轮并发多次调用本工具 |
+
+**并行度规则**（`resolveWorkers()`，纯函数、可单测）：
+
+```
+workers = max(1, min(流域数, 核数-1, floor((可用内存-2GB)/512MB), 8))
+```
+
+- `核数-1`：留一个核给 DSH 宿主（真机 15 核 → 14）。
+- `512MB/进程`：实测单次率定峰值 RSS **424MB**（gr4j，10 年日值）；48GB 机器上内存不是瓶颈，但小机器会先撞内存。
+- `上限 8`：实测 8 并发仍有 5.5× 加速，但单次 CPU 时间从 14.9s 涨到 21.2s（+43%，发热/内存带宽）；
+  实测 5 流域：串行 **20s** → auto（`workers:5`）**5s**，**结果逐字段完全相同**（含 bestParams 与 9 项指标）——
+  并行不改变数值，只改变墙钟。
+- 宿主未提供核数/内存时退回 `workers=1`（宁可慢，不要算错）。
+
+**失败隔离**：某个流域失败（流域不存在、全是负值、数据太短、模型不适用）**不影响其它流域**。
+逐条返回 `items[].ok=false` + `items[].error:{code,message}`，整体 `state` 取 `done`/`partial`/`failed`，
+顶层给一条汇总 warning。这里刻意不做「一个失败就整批回滚」：率定是长任务，丢掉 9 个成功结果去报 1 个失败是反的。
+
+**参数冲突**：`basinId` 与 `basins` 同时给是错误（不是合并）——用户很容易以为会追加，
+结果少了/多了流域比起一个明确的报错难查得多。
+
+**SCE-UA 预算"合法≠够用"**（真机踩到，`speuBudgetWarning`）：`rep=200/ngs=10/kstop=5` 满足
+`(2n+1)·ngs ≤ rep`，但只够跑 2 轮，上游返回的其实是"初始种群里最好的那个"——两个完全不同的流域
+（`02152100` 与 `02464000`）返回了**一模一样**的四参数（同种子 → 同初始种群）。现在：
+- `speuBudgetWarning` 在 `轮数 < 3` 时给 warning（说明轮数、每轮评估数、建议 `rep`）；
+- `defaultAlgorithmParams` 的默认 `rep` 改为 `min(5000, max(1000, 3×每轮))`（gr4j 1000、xaj 1860），
+  不再只满足"能跑一轮"。
+- 实测对照（`02464000`，5 年训练）：`rep=200` → NSE 0.3257（与另一流域同参数）；
+  `rep=1000` → 0.5564；`rep=3000` → 0.6298。
 
 ### 3.6 产物与 content-key
 
@@ -391,15 +491,30 @@ UnifiedCalibrator.__init__        unified_calibrate.py:101
 | TC-15-30 | `pip list --format=freeze` | **不含** `pyarrow`/`scikit-learn`/`bmipy`/`rich`/`muskingumcunge`/`ipykernel`/`pytest` |
 | TC-15-31 | venv 体积 | `du -sh` ≤ 540MB（基线 433MB + 100MB 余量） |
 | TC-15-32 | 缺 hydromodel 的存量环境 | 4 个工具不注册、`hydro_model check` `ready:false`、`hydro_workspace status` 提示；**不判环境损坏** |
+| TC-15-46 | 复用命中时输出含「跳过率定」与 force 提示，且不起子进程 | JS 单测 |
+| TC-15-47 | 近似但不等的旧产物 → 提示「目标函数不同」并重新率定，不念未变字段 | JS 单测 |
+| TC-15-48 | `allowNegativeFlow` 透传（不传时不下发） | JS 单测 |
+| TC-15-49 | 近似提示不把自己当近似产物、不报「数据集不同」 | JS 单测 |
+| TC-15-50 | 重复的负常数被识别为填充值（≥5 次、≤-10、且发生在单位折算前） | Python 单测 |
+| TC-15-51 | 负值占比 >20% 且未开 allowNegativeFlow → INVALID_INPUT 且 details 含三项统计 | Python 单测 |
 | TC-15-33 | loss 配置形状 | 下发 `{"type":"time_series","obj_func":"NSE"}`；断言上游解析出 `neg_nashsutcliffe`（**不是** 静默回落 RMSE——传 `{"name":"NSE"}` 会回落，事实 4c） |
 | TC-15-34 | `model:"dhf"` 缺 `mainRiverLength` | `INVALID_INPUT`，消息含 `main_river_length`（事实 9b） |
+| TC-15-57 | `resolveWorkers` 五种输入（流域数/核数/内存/上限/串行回退） | JS 单测 |
+| TC-15-58 | `basinId`+`basins` 冲突、空数组、空串、超 32、非法 `parallel` 全部拦住 | JS 单测 |
+| TC-15-59 | 批量：逐流域入库、结果按输入顺序、`summary` 计数正确 | JS 单测 |
+| TC-15-60 | 批量：单流域失败不影响其它，`state:partial` 且 `items[].error` 如实 | JS 单测 |
+| TC-15-61 | `parallel:"off"` 串行（并发峰值恒为 1） | JS 单测 |
+| TC-15-62 | auto 真的并行且并发度不超过 `workers` | JS 单测 |
+| TC-15-63 | 单流域路径返回体与 rev5 完全一致（无 `mode`） | JS 单测 |
+| TC-15-64 | batch 输出（成功项 + 失败项 + summary）通过真实 schema | JS 单测 |
+| TC-15-65 | 预算只够 <3 轮时给 `speuBudgetWarning`；默认预算不触发 | JS 单测 |
 | TC-15-35 | 模 型关键字名 | `xaj` 收到 `params=`、`gr4j` 收到 `parameters=`（同一个适配表分派，事实 8） |
 
 ## 7. 未决问题
 
 1. **`warmup` 向前多取的实现位置**：是在数据物化层多读 `warmupLength` 天（推荐），还是在模型调用层把 `warmup_length` 传 0 并自己切分？前者改动小，但要确认 `p_and_e` 与 `qobs` 同步多读、且 `evalWindow` 不被污染。
 2. **`basinArea` 来源**：登记表 `area` vs 属性表实时读；`dhf` 还可能需要 `main_river_length`（当前登记表不存）。
-3. **多流域**：上游逐 basin 串行可复用，但产物槽位与 content-key 需按 basin 分组；v1 不做，v2 评估。
+3. ~~**多流域**~~：rev6 已实现（§3.8）——插件层按 basin 分组并行调用，上游仍是逐 basin 串行；content-key 天然按 basin 分槽。上游自带的跨 basin 合并率定仍未使用（`calibrate()` 对多 basin 也是逐条跑）。
 4. **import 税**：每次调用 1.29s（存根测）；`simulate` 单次 xaj 0.787s，import 开销 4–5 倍。是否上常驻 worker 留待真机体感决定。
 5. **`stat_error_i` 与上游 `stat_error` 的数值差异**：需要一条对齐测试量化（尤其 FHV/FLV），若差异不可忽略则改用它并在 diagnose 同步。
 6. **真机验收脚本**：xaj/gr4j 在 CAMELS `01052500` 上跑多久、`rep` 取多少——等装完环境先做单次计时（用户启动）。

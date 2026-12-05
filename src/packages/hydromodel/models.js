@@ -147,8 +147,48 @@ export function defaultAlgorithmParams(algorithmId, nParams) {
   if (!found) return {}
   if (algorithmId !== 'SCE_UA') return { ...found.params }
   const ngs = Number(found.params.ngs)
-  const minimum = nParams === null ? 620 : (2 * nParams + 1) * ngs
-  return { ...found.params, ngs, rep: Math.max(1000, minimum) }
+  // 至少给 3 轮（每轮 (2n+1)*ngs 次评估）。只给 1–2 轮时上游跑完 burn-in 就停下，
+  // 返回的其实是"初始种群里最好的那个"——真机踩过：两个完全不同的流域用
+  // rep=200/ngs=10 率定，返回了**一模一样**的四参数（种子相同 → 初始种群相同）。
+  const perLoop = nParams === null ? 620 : (2 * nParams + 1) * ngs
+  // 上限 5000：xaj 单次模拟约 0.9 s，5000 次已经是一小时量级，再多用户等不起。
+  return { ...found.params, ngs, rep: Math.min(5000, Math.max(1000, 3 * perLoop)) }
+}
+
+/**
+ * SCE-UA 实际能跑几轮（每轮 `(2n+1)*ngs` 次评估）。
+ * @param {number|null} nParams
+ * @param {Record<string, unknown>} params
+ * @returns {number}
+ */
+export function speuLoops(nParams, params) {
+  if (nParams === null) return Number.POSITIVE_INFINITY
+  const ngs = Number(params.ngs ?? 20)
+  const rep = Number(params.rep ?? 0)
+  if (!Number.isFinite(ngs) || ngs < 2 || !Number.isFinite(rep) || rep < 1) return 0
+  return Math.floor(rep / ((2 * nParams + 1) * ngs))
+}
+
+/**
+ * SCE-UA 预算偏低时的提示（轮数 < 3）。合法不等于够用——这是两件事：
+ * `speuBudgetProblem` 拦"根本跑不起来"，这里提示"跑起来了但基本等于没搜"。
+ *
+ * @param {string} algorithmId
+ * @param {number|null} nParams
+ * @param {Record<string, unknown>} params
+ * @returns {string|null}
+ */
+export function speuBudgetWarning(algorithmId, nParams, params) {
+  if (algorithmId !== 'SCE_UA' || nParams === null) return null
+  const loops = speuLoops(nParams, params)
+  if (!Number.isFinite(loops) || loops >= 3) return null
+  const ngs = Number(params.ngs ?? 20)
+  const rep = Number(params.rep ?? 0)
+  const perLoop = (2 * nParams + 1) * ngs
+  return `SCE-UA 预算偏低：rep=${rep} 只够跑 ${loops} 轮（每轮 ${perLoop} 次评估）。`
+    + '轮数太少时上游几乎只做了初始抽样，返回的是"初始种群里最好的那个"——'
+    + '不同流域用同一个随机种子甚至可能返回完全相同的参数。'
+    + `建议 rep 至少 ${3 * perLoop}（3 轮），或把 ngs 调小。`
 }
 
 /**

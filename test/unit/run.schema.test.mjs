@@ -90,6 +90,17 @@ const SIMULATE_DATA = {
   warnings: [],
 }
 
+test('TC-15-40b 参数表的 enum 必须是真实 id，不能是数组下标', async () => {
+  const { calibrateParameters } = await import('../../src/packages/hydromodel/tools/run-schemas.js')
+  const { ALGORITHMS, CALIBRATABLE_MODEL_IDS, LOSSES } = await import('../../src/packages/hydromodel/models.js')
+  const parameters = calibrateParameters()
+  assert.deepEqual(parameters.algorithm.enum, ALGORITHMS.map((item) => item.id))
+  assert.deepEqual(parameters.model.enum, [...CALIBRATABLE_MODEL_IDS])
+  assert.deepEqual(parameters.loss.enum, LOSSES.map((item) => item.id))
+  // `Object.keys(数组)` 会给出 "0"/"1"/"2"，真机上表现为「algorithm 必须是 0/1/2」
+  assert.equal(parameters.algorithm.enum.includes('0'), false)
+})
+
 test('TC-15-41 calibrate 的新产物输出合 schema', async () => {
   const definition = createCalibrateToolDefinition(depsWith(CALIBRATE_DATA))
   const output = await definition.execute(CALIBRATE_INPUT)
@@ -168,4 +179,36 @@ test('TC-15-45 evaluate 输出合 schema（qsim 为 null 时也应通过）', as
   assert.deepEqual(validate(output, definition.output.schema), [])
   assert.equal(output.action, 'evaluate')
   assert.equal(output.qsim, null)
+})
+test('TC-15-64 batch 输出合 schema（成功项 + 失败项 + summary）', async () => {
+  const payload = {
+    data: { ...CALIBRATE_DATA, basinId: 'b1' },
+    warnings: [],
+  }
+  const deps = depsWith(payload)
+  deps.system = { cpuCount: 15, freeMemBytes: 48 * 1024 * 1024 * 1024 }
+  // 第二个流域失败：批量里必须能表达「这项没成」而不是丢掉整批
+  deps.invokePython = async (call) => {
+    if (call.params.basinId === 'b2') {
+      const error = new Error('观测数据太短')
+      error.code = 'INVALID_INPUT'
+      throw error
+    }
+    return { data: { ...CALIBRATE_DATA, basinId: call.params.basinId }, warnings: [] }
+  }
+  const definition = createCalibrateToolDefinition({
+    ...deps,
+    invokePython: deps.invokePython,
+    system: deps.system,
+  })
+  const output = await definition.execute({
+    model: 'gr4j',
+    dataset: 'demo',
+    basins: ['b1', 'b2'],
+    trainPeriod: ['1981-01-01', '2004-12-31'],
+    testPeriod: ['2005-01-01', '2014-09-30'],
+  })
+  assert.deepEqual(validate(output, definition.output.schema), [])
+  assert.equal(output.mode, 'batch')
+  assert.equal(output.items[1].ok, false)
 })

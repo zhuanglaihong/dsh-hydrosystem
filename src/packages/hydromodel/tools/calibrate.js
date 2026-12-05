@@ -8,7 +8,7 @@
  * @module dsh-hydrosystem/packages/hydromodel/tools/calibrate
  */
 import { CALIBRATE_DESCRIPTION, handleCalibrate } from './run.logic.js'
-import { calibrateOutputSchema, calibrateParameters } from './run-schemas.js'
+import { calibrateAnyOutputSchema, calibrateParameters } from './run-schemas.js'
 import { buildRunTool, registerRunTool } from './run-tool.js'
 
 /**
@@ -20,7 +20,9 @@ export function createCalibrateToolDefinition(deps) {
     name: 'hydro_calibrate',
     description: CALIBRATE_DESCRIPTION,
     parameters: calibrateParameters(),
-    outputSchema: calibrateOutputSchema(),
+    outputSchema: calibrateAnyOutputSchema(),
+    // agent 级并发默认关闭（DSH 会串行执行，最安全）；只有显式 allowConcurrentCalls:true 才放行。
+    concurrency: (args) => args?.allowConcurrentCalls === true,
     handler: (args) => handleCalibrate(args, deps),
   })
 }

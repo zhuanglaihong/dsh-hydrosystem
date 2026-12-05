@@ -21,6 +21,8 @@ import {
   LOSSES,
   MODELS,
   defaultAlgorithmParams,
+  speuBudgetWarning,
+  speuLoops,
   nParamsOf,
   speuBudgetProblem,
 } from '../../src/packages/hydromodel/models.js'
@@ -108,13 +110,31 @@ describe('hydro_model：契约常量', () => {
   test('TC-15-04 SCE-UA 默认预算满足 (2n+1)·ngs ≤ rep；不足时给出解释', () => {
     const xaj = defaultAlgorithmParams('SCE_UA', 15)
     assert.equal(xaj.ngs, 20)
-    assert.equal(xaj.rep, 1000)
+    // 默认预算要够跑 3 轮：15 参数 × ngs=20 → 每轮 620 次，3 轮 1860
+    assert.equal(xaj.rep, 1860)
     assert.equal(speuBudgetProblem('SCE_UA', 15, xaj), null)
     const problem = speuBudgetProblem('SCE_UA', 15, { ngs: 100, rep: 100 })
     assert.equal(typeof problem, 'string')
     assert.match(problem ?? '', /31 × 100|3100|rep/)
     // 非 SCE-UA 不参与该判定
     assert.equal(speuBudgetProblem('GA', 15, {}), null)
+  })
+
+  test('TC-15-04b 预算"合法但不够用"必须提示（真机：两个流域返回了相同参数）', () => {
+    // gr4j 4 参数、ngs=10 → 每轮 90 次；rep=200 只够 2 轮
+    assert.equal(speuLoops(4, { ngs: 10, rep: 200 }), 2)
+    const warning = speuBudgetWarning('SCE_UA', 4, { ngs: 10, rep: 200 })
+    assert.equal(typeof warning, 'string')
+    assert.match(warning ?? '', /只够跑 2 轮/)
+    assert.match(warning ?? '', /完全相同的参数/)
+    // 默认预算不该触发
+    const defaults = defaultAlgorithmParams('SCE_UA', 4)
+    assert.equal(speuBudgetWarning('SCE_UA', 4, defaults), null)
+    assert.ok(speuLoops(4, defaults) >= 3)
+    // 非 SCE-UA 不参与
+    assert.equal(speuBudgetWarning('GA', 4, { ngs: 10, rep: 20 }), null)
+    // 参数个数未知（不可率定模型）时也不提示
+    assert.equal(speuBudgetWarning('SCE_UA', null, { ngs: 10, rep: 20 }), null)
   })
 })
 

@@ -15,6 +15,7 @@
  * @module dsh-hydrosystem/packages/hydromodel
  */
 
+import { availableParallelism, cpus, freemem } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -79,10 +80,19 @@ export function registerHydromodel(ctx, deps) {
     script: fileURLToPath(new URL(`./python/${scriptName}`, import.meta.url)),
   })
 
+  // 本机能力：批量率定用它决定开几个进程（核数-1、留 2GB 余量，上限 8）。
+  // 每次装配取一次即可——核数与内存在一次会话里不会变，而 freemem 只是上限的
+  // 软约束，取快照比每次调用再测更稳定（否则同一批任务会算出不同并行度）。
+  const system = {
+    cpuCount: typeof availableParallelism === 'function' ? availableParallelism() : cpus().length,
+    freeMemBytes: freemem(),
+  }
+
   const runDeps = (scriptName) => ({
     config,
     io,
     env,
+    system,
     paths: pathsFor(scriptName),
     datasets,
     artifacts,

@@ -71,12 +71,30 @@ export function calibrateParameters() {
       required: true,
     },
     dataset: { ...DATASET_PROPERTY, required: true },
-    basinId: { ...STRING, description: '流域 id（hydro_catalog object_ids 查看）。', required: true },
+    basinId: {
+      ...STRING,
+      description: '单个流域 id（hydro_catalog object_ids 查看）。与 basins 二选一。',
+    },
+    basins: {
+      ...STRING_ARRAY,
+      description:
+        '多流域并行率定：流域 id 数组（最多 32 个）。每个流域单独入库、单独出指标；某个流域失败不影响其它。与 basinId 二选一。',
+    },
+    parallel: {
+      oneOf: [{ type: 'string', enum: ['auto', 'off'] }, { type: 'integer' }],
+      description:
+        '多流域时的并行度：默认 "auto"（按本机核数与可用内存自动定，留一个核给宿主）；"off" 回到逐个串行；也可以给整数（1–32）显式指定进程数。',
+    },
+    allowConcurrentCalls: {
+      ...BOOLEAN,
+      description:
+        '允许 agent 在一轮里同时发起多次本工具调用（默认 false = DSH 串行执行，最安全的回退）。批量率定请优先用 basins，它内部的并发是受控的。',
+    },
     trainPeriod: { ...DATE_RANGE, description: '训练期 ["起","止"]，两端含；至少 365 天。', required: true },
     testPeriod: { ...DATE_RANGE, description: '测试期 ["起","止"]，必须晚于训练期；至少 30 天。', required: true },
     algorithm: {
       ...STRING,
-      enum: Object.keys(ALGORITHMS),
+      enum: ALGORITHMS.map((item) => item.id),
       description: '率定算法：SCE_UA（默认，稳健）/ GA（需要 deap）/ scipy。',
     },
     loss: { ...STRING, enum: LOSSES.map((item) => item.id), description: '目标函数，默认 NSE。' },
@@ -86,9 +104,18 @@ export function calibrateParameters() {
     },
     warmupLength: { type: 'integer', description: '预热天数（在训练期之前多取，默认 365）。' },
     paramRangeFile: { ...STRING, description: '自定义参数上下限文件（YAML/JSON）；不给则用模型默认范围。' },
+    paramRanges: {
+      ...NUMBER_MAP,
+      description:
+        '只改几个参数的范围，其余保持模型默认。形如 {"x1": [100, 800], "x3": [10, 120]}：键是参数名（hydro_model {action:"describe"} 可查），值是 [下限, 上限]。与 paramRangeFile 同时给时，这里的项覆盖文件里的同名参数。',
+    },
     basinArea: { ...NUMBER, description: '流域面积 km²；观测是 m³/s 时需要（登记表有 area 可省）。' },
     mainRiverLength: { ...NUMBER, description: '主河道长度 km；只有 dhf 模型需要。' },
     qc: { ...BOOLEAN, description: '率定前先质检（默认 true）；发现严重问题会拦住并给修复路径。' },
+    allowNegativeFlow: {
+      ...BOOLEAN,
+      description: '观测里有真实负流量（潮汐河段/回水）时设为 true：负值按 0 处理继续率定。默认 false——先让用户用 hydro_qc 确认是填充值还是真实负值。',
+    },
     force: { ...BOOLEAN, description: '忽略已有产物，强制重算。' },
     reuse: { ...BOOLEAN, description: '同参数命中已有产物时直接复用（默认 true）。' },
   }
@@ -155,6 +182,74 @@ export function calibrateOutputSchema() {
   }
 }
 
+/** 输出 schema：`hydro_calibrate` 的多流域批量分支。 */
+export function calibrateBatchOutputSchema() {
+  const ITEM = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      basinId: { type: 'string', required: true },
+      ok: { type: 'boolean', required: true },
+      state: NULLABLE_STRING,
+      bestParams: nullable('object'),
+      metrics: nullable('object'),
+      artifactId: NULLABLE_STRING,
+      reused: { type: 'boolean', required: true },
+      warnings: WARNINGS_PROPERTY,
+      hints: HINTS_PROPERTY,
+      error: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              code: { type: 'string', required: true },
+              message: { type: 'string', required: true },
+            },
+          },
+          { type: 'null' },
+        ],
+      },
+    },
+  }
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      action: { ...STRING, required: true },
+      mode: { ...STRING, required: true },
+      state: { ...STRING, required: true },
+      workers: { type: 'integer', required: true },
+      parallel: { ...STRING, required: true },
+      items: { type: 'array', items: ITEM },
+      summary: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          requested: { type: 'integer', required: true },
+          succeeded: { type: 'integer', required: true },
+          failed: { type: 'integer', required: true },
+          workers: { type: 'integer', required: true },
+          wallSeconds: { type: 'integer', required: true },
+        },
+      },
+      warnings: WARNINGS_PROPERTY,
+      hints: HINTS_PROPERTY,
+    },
+  }
+}
+
+/**
+ * `hydro_calibrate` 的完整输出 schema：单流域分支 + 批量分支。
+ *
+ * 两个分支靠 `mode` 区分（单流域没有 `mode` 字段），`const` 判别在这里用不上
+ * （单流域分支的 `mode` 是缺省的），所以用两个 object 的 oneOf——DSH 只要求
+ * 分支数 ≥2，不要求判别字段。
+ */
+export function calibrateAnyOutputSchema() {
+  return { oneOf: [calibrateOutputSchema(), calibrateBatchOutputSchema()] }
+}
+
 /** 参数表：`hydro_simulate`。 */
 export function simulateParameters() {
   return {
@@ -165,6 +260,10 @@ export function simulateParameters() {
     parameters: { ...NUMBER_MAP, description: '物理参数（hydro_model describe 看名字与范围）。与 fromCalibration 二选一。' },
     fromCalibration: { ...STRING, description: '率定产物里的 calibration.json 路径。与 parameters 二选一。' },
     warmupLength: { type: 'integer', description: '预热天数（默认 365）。' },
+    allowNegativeFlow: {
+      ...BOOLEAN,
+      description: '观测里有真实负流量时设为 true：负值按 0 处理再算指标。默认 false。',
+    },
     unit: { ...STRING, enum: ['mm/d', 'm^3/s'], description: '输出单位，默认 mm/d（径流深）。' },
     basinArea: { ...NUMBER, description: '输出 m³/s 时需要的流域面积 km²。' },
     force: { ...BOOLEAN, description: '忽略已有产物，强制重算。' },

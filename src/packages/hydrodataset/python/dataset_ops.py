@@ -1252,6 +1252,96 @@ def _assert_not_silently_empty(params, action, obj, summary, warnings):
     )
 
 
+#: 水文文件里通用的缺测标记。上游 reader 读进来之后会先按单位换算，
+#: 于是 CAMELS 的 -999 cfs 会变成 -28.2885 m³/s —— 在下游看起来就是"负流量"。
+#: 真机验收时这个值把 02235200 的训练期均值拉到 -1.0，KGE 目标函数直接变成 NaN。
+#: 结论：缺测必须在**读入层**就摘掉，不能留给下游用启发式去猜。
+_SENTINEL_VALUES = (-999.0, -9999.0, -32768.0, 9999.0, 32768.0, 99999.0)
+_SENTINEL_TOLERANCE = 1e-3
+
+#: 常见换算系数，只用来把"换算后的缺测"反推回原始标记（写提示文案用）。
+_SENTINEL_SCALES = (
+    (1.0, '原值'),
+    (0.028316846592, 'cfs→m³/s'),
+    (0.001, 'l/s→m³/s'),
+    (0.003785411784, 'gal/s→m³/s'),
+)
+
+
+def _sentinel_origin(value):
+    """把 -28.2885 反推成「原始 -999 按 cfs→m³/s 换算」，推不出返回 None。"""
+    for sentinel in _SENTINEL_VALUES:
+        for scale, label in _SENTINEL_SCALES:
+            candidate = sentinel * scale
+            if abs(value - candidate) <= max(_SENTINEL_TOLERANCE, abs(candidate) * 1e-5):
+                if label == '原值':
+                    return '原始缺测标记 %g' % sentinel
+                return '原始缺测标记 %g 按 %s 换算后的结果' % (sentinel, label)
+    return None
+
+
+def mask_sentinels(values):
+    """把缺测标记从一条数值序列里摘掉，返回 (masked, notes)。
+
+    两条判据：
+    1. 直接命中缺测标记（-999 / -9999 / 9999 / …）；
+    2. 一个**反复出现的负常数**（次数 ≥ max(5, 0.5%)，量级 ≤ -10）——换算后的缺测，
+       例如 CAMELS 的 -28.2885。量级条件不能省：连续几天 -0.2 是真实负流量。
+    """
+    import numpy as np
+
+    array = np.asarray(values, dtype=float)
+    masked = array.copy()
+    notes = []
+    finite = masked[np.isfinite(masked)]
+    if finite.size == 0:
+        return masked, notes
+
+    for sentinel in _SENTINEL_VALUES:
+        hit = np.isfinite(masked) & (np.abs(masked - sentinel) <= _SENTINEL_TOLERANCE)
+        count = int(hit.sum())
+        if count:
+            masked[hit] = np.nan
+            notes.append('发现 %d 个 %g 缺测标记，已按缺测处理。' % (count, sentinel))
+
+    negatives = masked[np.isfinite(masked) & (masked < 0)]
+    if negatives.size:
+        unique, counts = np.unique(np.round(negatives, 6), return_counts=True)
+        index = int(np.argmax(counts))
+        value = float(unique[index])
+        count = int(counts[index])
+        threshold = max(5, int(round(finite.size * 0.005)))
+        if count >= threshold and value <= -10.0:
+            hit = np.isfinite(masked) & (np.abs(masked - value) <= 1e-6)
+            masked[hit] = np.nan
+            origin = _sentinel_origin(value)
+            reason = ('%s，不是真实负流量' % origin) if origin else '看起来是缺测填充值，不是真实负流量'
+            notes.append('发现 %d 个完全相同的负值 %.4f（%s），已按缺测处理。' % (count, value, reason))
+
+    return masked, notes
+
+
+def _mask_dataset_sentinels(dataset):
+    """把 Dataset 里每个数值变量的缺测标记摘掉，返回提示文案列表。"""
+    import numpy as np
+
+    notes = []
+    for name in list(dataset.data_vars):
+        data = dataset[name]
+        try:
+            values = np.asarray(data.values, dtype=float)
+        except (TypeError, ValueError):
+            continue
+        if values.size == 0:
+            continue
+        masked, variable_notes = mask_sentinels(values)
+        if not variable_notes:
+            continue
+        dataset[name] = data.copy(data=masked.reshape(values.shape))
+        notes.extend('%s（%s）' % (name, note) for note in variable_notes)
+    return notes
+
+
 def _series_result(params, action, artifact_dir):
     """执行一次 series 读取，返回 (data, warnings)。"""
     reader = _require(params, 'reader')
@@ -1299,6 +1389,11 @@ def _series_result(params, action, artifact_dir):
             '该数据集有多个时间步长：%s。请指定 timeUnit。' % ', '.join(sorted(unit_map)),
             {'hint': '用 hydro_dataset status 查看 timeUnits。'},
         )
+
+    for unit_name, dataset in unit_map.items():
+        for note in _mask_dataset_sentinels(dataset):
+            if note not in warnings:
+                warnings.append(note)
 
     files = []
     summary = None
@@ -1609,6 +1704,13 @@ def materialize_vector(params, artifact_dir):
             {'hint': '可用步长：%s' % ', '.join(sorted(unit_map))},
         )
 
+    warnings = []
+    # 缺测标记（-999 家族，含被换算成 -28.2885 的那种）必须在物化前摘掉：
+    # 这条通路是 DataSpec 第三形态的唯一实现，inspect/diagnose/plot/convert/qc
+    # 都靠它取数，漏在这里等于所有下游工具都会拿到"负流量"。
+    for note in _mask_dataset_sentinels(dataset):
+        warnings.append(note)
+
     obj_dim = _object_dim(dataset)
     time_dim = _time_dim(dataset)
     if obj_dim is None or time_dim is None:
@@ -1634,7 +1736,6 @@ def materialize_vector(params, artifact_dir):
             {'hint': '可用变量：%s' % ', '.join(str(name) for name in dataset.data_vars)},
         )
 
-    warnings = []
     # 额外维（forecast 的 lead_step）没法用两列 CSV 表达：`reset_index` 会产出
     # 重复时间戳，下游会报"时间列存在重复时间戳"。这里提前拒绝并指路。
     extra_dims = [name for name in dataset[variable].dims if name not in (obj_dim, time_dim)]

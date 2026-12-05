@@ -8,10 +8,19 @@
  * 本文件不 import `@deepseek-ai/dsh-tools`（`defineTool` 在注册层），依赖通过 `deps`
  * 注入，因此可以在没有任何宿主服务的环境下单测。
  */
+import { createHash } from 'node:crypto'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 
 import { ERROR_CODES, HydroToolError } from '../../../bridge/errors.js'
-import { CALIBRATABLE_MODEL_IDS, ALGORITHMS, LOSSES, nParamsOf, speuBudgetProblem } from '../models.js'
+import {
+  CALIBRATABLE_MODEL_IDS,
+  ALGORITHMS,
+  LOSSES,
+  defaultAlgorithmParams,
+  nParamsOf,
+  speuBudgetProblem,
+  speuBudgetWarning,
+} from '../models.js'
 
 /** 率定产物类（`src/artifacts/classes.js`）。 */
 export const CALIBRATION_CLASS = 'calibration'
@@ -29,7 +38,7 @@ const MIN_TRAIN_DAYS = 365
 const MIN_TEST_DAYS = 30
 const DEFAULT_METRICS = ['NSE', 'KGE', 'RMSE']
 const SUPPORTED_METRICS = ['NSE', 'KGE', 'RMSE', 'Bias', 'ubRMSE', 'Corr', 'R2', 'FHV', 'FLV']
-const ALGORITHM_IDS = Object.keys(ALGORITHMS)
+const ALGORITHM_IDS = ALGORITHMS.map((item) => item.id)
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const INSTALL_HINT =
@@ -128,6 +137,89 @@ function positiveNumber(value, field) {
   return number
 }
 
+/**
+ * 读取「部分参数范围」覆盖项（`{x1: [100, 800], x3: [10, 120]}`）。
+ *
+ * 用户要的是「只改几个参数的范围，其余保持上游默认」，而上游
+ * `read_model_param_dict(file, strict=True)` 要求文件里该模型的 `param_name` 与
+ * `param_range` **完全对齐**（缺一个就抛 `ParamRangeConfigError`）。两者冲突，
+ * 所以这里只做形状校验，**合并交给 Python 侧**——它手里才有 `MODEL_PARAM_DICT`
+ * 的权威参数名与默认范围，参数名写错时能给出「可用参数是哪些」。
+ *
+ * @param {unknown} raw 用户输入
+ * @returns {Record<string, [number, number]> | null}
+ */
+function readParamRanges(raw) {
+  if (raw === undefined || raw === null) return null
+  if (!isPlainObject(raw)) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      'paramRanges 必须是对象，形如 {"x1": [100, 800]}。',
+      { details: { hint: '键是参数名，值是两个数的数组（下限、上限）；没列出的参数保持默认范围。' } },
+    )
+  }
+  /** @type {Record<string, [number, number]>} */
+  const ranges = {}
+  for (const [name, value] of Object.entries(raw)) {
+    const key = String(name).trim()
+    if (key === '') {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'paramRanges 里不能有空参数名。')
+    }
+    if (!Array.isArray(value) || value.length !== 2) {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        `paramRanges.${key} 必须是 [下限, 上限] 两个数，收到 ${JSON.stringify(value)}。`,
+      )
+    }
+    const low = Number(value[0])
+    const high = Number(value[1])
+    if (!Number.isFinite(low) || !Number.isFinite(high)) {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        `paramRanges.${key} 的下限和上限都必须是有限数字，收到 ${JSON.stringify(value)}。`,
+      )
+    }
+    if (!(low < high)) {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        `paramRanges.${key} 的下限必须小于上限（收到 ${low} 与 ${high}）。`,
+        { details: { hint: '下限等于上限会让该参数被钉死，上游会直接拒绝这份范围。' } },
+      )
+    }
+    ranges[key] = [low, high]
+  }
+  return Object.keys(ranges).length === 0 ? null : ranges
+}
+
+/**
+ * 参数范围文件的 sha256（进复用键）。
+ *
+ * 曾经这里恒为 `null`，于是「同一流域同一个模型、只换了范围文件」会命中旧产物，
+ * 用户以为新范围生效了、其实拿的是旧参数——静默错比报错难查得多。
+ *
+ * @param {string} path 绝对路径
+ * @param {Record<string, any>} io 注入的 io（`fs.readFileBytes` 优先）
+ * @returns {Promise<string>}
+ */
+async function hashFile(path, io) {
+  try {
+    if (typeof io?.fs?.readFileBytes === 'function') {
+      const bytes = await io.fs.readFileBytes(path)
+      return `sha256:${createHash('sha256').update(Buffer.from(bytes)).digest('hex')}`
+    }
+    if (typeof io?.fs?.readFile === 'function') {
+      const text = await io.fs.readFile(path)
+      return `sha256:${createHash('sha256').update(String(text), 'utf8').digest('hex')}`
+    }
+  } catch (error) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `读不到 paramRangeFile：${path}（${describeError(error)}）。`,
+    )
+  }
+  throw new HydroToolError(ERROR_CODES.INTERNAL, '产物复用需要读文件内容，但 io.fs 既不提供 readFileBytes 也不提供 readFile。')
+}
+
 /* ------------------------------------------------------------------ *
  * 环境 / 接线 / 数据集
  * ------------------------------------------------------------------ */
@@ -223,7 +315,18 @@ function isWithin(root, target) {
  * @param {RunDeps} deps
  * @returns {Promise<any>}
  */
-export async function handleCalibrate(input, deps) {
+/**
+ * 单个流域的率定（batch 与单次调用共用这一条路径）。
+ *
+ * 单独抽出来的理由：批量就是"把同一个流域的流程跑 N 遍"，
+ * 任何分叉（复用判定、警告透传、发散不入库）都只应有一份实现。
+ *
+ * @param {string} basinId
+ * @param {any} input
+ * @param {import('./run.logic.js').RunDeps} deps
+ * @returns {Promise<any>}
+ */
+async function calibrateOne(basinId, input, deps) {
   const model = readEnum(input?.model, 'model', CALIBRATABLE_MODEL_IDS)
   const algorithm = input?.algorithm === undefined ? DEFAULT_ALGORITHM : readEnum(input.algorithm, 'algorithm', ALGORITHM_IDS)
   const loss = input?.loss === undefined ? DEFAULT_LOSS : readEnum(input.loss, 'loss', LOSSES.map((item) => item.id))
@@ -250,16 +353,16 @@ export async function handleCalibrate(input, deps) {
     )
   }
 
-  const basinId = String(input?.basinId ?? '').trim()
-  if (basinId === '') {
-    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '缺少参数 basinId（要率定的流域 id）。', {
-      details: { hint: '用 hydro_catalog {action:"object_ids"} 看这个数据集有哪些流域。' },
-    })
-  }
   const dataset = await resolveDataset(deps, input?.dataset)
 
   const nParams = nParamsOf(model)
   const algorithmParams = isPlainObject(input?.algorithmParams) ? { ...input.algorithmParams } : {}
+  // 预算"合法"与"够用"是两件事：rep 只够 1–2 轮时上游跑完 burn-in 就停，
+  // 返回的是初始种群里最好的那个（真机踩过：两个不同流域给出完全相同的参数）。
+  const budgetWarning = speuBudgetWarning(algorithm, nParams, {
+    ...defaultAlgorithmParams(algorithm, nParams),
+    ...algorithmParams,
+  })
   if (algorithm === 'SCE_UA') {
     const budgetProblem = speuBudgetProblem(algorithm, nParams ?? 0, algorithmParams)
     if (budgetProblem !== null && Object.keys(algorithmParams).length > 0) {
@@ -289,6 +392,7 @@ export async function handleCalibrate(input, deps) {
   if (paramRangeFile !== null && paramRangeFile.trim() === '') {
     throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'paramRangeFile 不能是空字符串。')
   }
+  const paramRanges = readParamRanges(input?.paramRanges)
 
   await assertReady(deps)
   const { python, script } = wiring(deps)
@@ -312,6 +416,8 @@ export async function handleCalibrate(input, deps) {
   if (input?.basinArea !== undefined) params.basinArea = Number(input.basinArea)
   if (input?.mainRiverLength !== undefined) params.mainRiverLength = Number(input.mainRiverLength)
   if (paramRangeFile !== null) params.paramRangeFile = paramRangeFile
+  if (paramRanges !== null) params.paramRanges = paramRanges
+  if (input?.allowNegativeFlow === true) params.allowNegativeFlow = true
 
   const storeParams = {
     dataset: dataset.id,
@@ -324,9 +430,12 @@ export async function handleCalibrate(input, deps) {
     testPeriod,
     qc: params.qc,
     algorithmParams,
-    paramRangeFileSha256: null,
+    paramRangeFileSha256: paramRangeFile === null ? null : await hashFile(paramRangeFile, deps.io),
     datasetRecordUpdatedAt: dataset.updatedAt,
   }
+  // 只在真的给了覆盖范围时才进键：否则老产物（键里没有这个字段）全部失配，
+  // 用户每次都会"重新率定"，等于把复用关掉。
+  if (paramRanges !== null) storeParams.paramRanges = paramRanges
   const artifacts = deps.artifacts
   if (input?.reuse !== false && input?.force !== true && artifacts !== undefined && typeof artifacts.find === 'function') {
     const found = await artifacts.find({
@@ -340,8 +449,24 @@ export async function handleCalibrate(input, deps) {
     if (found?.hit === true && isPlainObject(found.meta)) {
       const extra = isPlainObject(found.meta.extra) ? found.meta.extra : {}
       const result = isPlainObject(extra.result) ? extra.result : null
-      if (result !== null) {
-        return shapeCalibration(result, { ...found.meta, dir: found.dir ?? found.meta.dir }, true)
+      // 旧版本曾把"发散"的结果也入库（参数全是 null）。那种产物不能复用：
+      // 它会把一次本该重跑的诊断永久钉死成"成功但没有参数"。
+      const usable = result !== null && result.diverged !== true && hasFiniteParam(result.bestParams)
+      if (usable) {
+        const artifactId = String(found.meta.artifactId ?? found.dir ?? '')
+        const notice = `命中已有率定产物（${artifactId}），输入完全一致，跳过率定。想强制重算就传 force:true。`
+        // 「已删除采样中间库」是上一次真跑时的动作记录，复用时再念一遍只会让人
+        // 以为这次也跑了。其他警告（填充值、单位折算、低分提示）照旧保留。
+        const kept = (Array.isArray(result.warnings) ? result.warnings : []).filter(
+          (item) => !String(item).includes('采样中间库'),
+        )
+        const warnings = [...kept, notice]
+        if (budgetWarning !== null) warnings.push(budgetWarning)
+        return shapeCalibration(
+          { ...result, warnings },
+          { ...found.meta, dir: found.dir ?? found.meta.dir },
+          true,
+        )
       }
     }
   }
@@ -351,6 +476,7 @@ export async function handleCalibrate(input, deps) {
   }
   const staging = await artifacts.newStaging()
   let data
+  let envelopeWarnings = []
   try {
     const response = await deps.invokePython({
       python,
@@ -360,6 +486,9 @@ export async function handleCalibrate(input, deps) {
       options: { artifactDir: staging.dir, timeoutMs: Number(deps.config?.calibrateTimeoutMs ?? 1_800_000) },
     })
     data = isPlainObject(response?.data) ? response.data : {}
+    // 警告在信封顶层（`{ok,data,artifacts,warnings}`），不在 data 里——读错层会让
+    // "流域可能缺积雪模块"这类提示凭空消失（真机踩过）。
+    envelopeWarnings = Array.isArray(response?.warnings) ? response.warnings.map(String) : []
   } catch (error) {
     await cleanup(staging)
     throw asToolError(error, '率定脚本执行失败')
@@ -386,7 +515,22 @@ export async function handleCalibrate(input, deps) {
     timeUnit: typeof data.timeUnit === 'string' ? data.timeUnit : null,
     stepHours: numberOrNull(data.stepHours),
     parameterNames: Array.isArray(data.parameterNames) ? data.parameterNames.map(String) : [],
-    warnings: Array.isArray(data.warnings) ? data.warnings.map(String) : [],
+    warnings: envelopeWarnings,
+  }
+
+  // 发散（目标函数 NaN/Inf）时不能入库：一份"参数全是 null"的产物以后会被
+  // 当成可用结果喂给 evaluate，比不给结果更糟。
+  if (result.diverged === true) {
+    await cleanup(staging)
+    result.warnings = [
+      ...result.warnings,
+      '率定发散了：目标函数算不出有限值，参数不可用，所以没有保存这次结果。',
+    ]
+    result.hints = [
+      '换一个目标函数（例如 NSE 或 RMSE）再试；或把 algorithmParams.rep 调大。',
+      '如果反复发散，先用 hydro_qc {action:"check"} 看训练期的缺测与异常值——观测里的填充值/负值过多时目标函数会变得没有意义。',
+    ]
+    return shapeCalibration({ ...result, artifactId: null }, null, false)
   }
 
   let meta
@@ -399,10 +543,7 @@ export async function handleCalibrate(input, deps) {
       basins: [basinId],
       params: storeParams,
       inputs: [],
-      payloads: files.map((file) => ({
-        name: basenameOf(String(file.path ?? file.name ?? '')),
-        bytes: Number(file.bytes ?? 0),
-      })),
+      payloads: files.map((file) => payloadOf(file)),
       extra: { result },
       force: input?.force === true,
     })
@@ -412,6 +553,17 @@ export async function handleCalibrate(input, deps) {
       details: { hint: '产物库目录可能不可写；可用 hydro_workspace {action:"prune", dryRun:true} 体检。' },
     })
   }
+  // 复用只认「完全相同的输入」；差一个字段就重新率定是对的，但用户有权知道
+  // 「库里已经有一份几乎一样的产物，差在哪」。否则他会以为每次都在白跑。
+  const nearMiss = await nearMissNote(
+    deps,
+    storeParams,
+    dataset.id,
+    basinId,
+    typeof meta?.artifactId === 'string' ? meta.artifactId : null,
+  )
+  if (nearMiss !== null) result.warnings = [...result.warnings, nearMiss]
+  if (budgetWarning !== null) result.warnings = [...result.warnings, budgetWarning]
   return shapeCalibration(result, meta, false)
 }
 
@@ -437,15 +589,127 @@ function metricsOrNull(value) {
   return out
 }
 
+/**
+ * 把 Python 返回的 `files[]` 变成产物库认的载荷声明。
+ *
+ * 关键点：**不要给没报字节数的载荷补 0**。产物库会拿声明值和磁盘实际大小核对，
+ * 补 0 会让每次提交都失败（真机踩过：`声明 0，实际 504066`）。省略即"不校验"。
+ */
+function payloadOf(file) {
+  /** @type {{name: string, bytes?: number}} */
+  const payload = { name: basenameOf(String(file.path ?? file.name ?? '')) }
+  const bytes = Number(file.bytes)
+  if (Number.isFinite(bytes) && bytes >= 0) payload.bytes = bytes
+  return payload
+}
+
 function artifactsFromMeta(meta) {
-  if (!isPlainObject(meta) || !Array.isArray(meta.payloads)) return []
-  return meta.payloads
+  // 产物库的 meta 用 `files` 存载荷清单（name/bytes），不是 `payloads`——那是提交入参的名字。
+  if (!isPlainObject(meta) || !Array.isArray(meta.files)) return []
+  return meta.files
     .filter((item) => isPlainObject(item))
     .map((item) => ({
       name: String(item.name ?? ''),
       path: typeof meta.dir === 'string' ? join(meta.dir, String(item.name ?? '')) : String(item.name ?? ''),
       bytes: Number(item.bytes ?? 0),
     }))
+}
+
+/**
+ * 复用键的中文字段名（只用于提示，不参与计算）。
+ */
+const STORE_FIELD_LABELS = {
+  dataset: '数据集',
+  basinId: '流域',
+  model: '模型',
+  algorithm: '算法',
+  loss: '目标函数',
+  warmupLength: '预热天数',
+  trainPeriod: '训练期',
+  testPeriod: '测试期',
+  qc: '是否先质检',
+  algorithmParams: '算法参数',
+  paramRangeFileSha256: '参数范围文件',
+  paramRanges: '自定义参数范围',
+  datasetRecordUpdatedAt: '登记表版本',
+}
+
+/**
+ * 字段是否相同（结构相等，**不受键顺序影响**）。
+ *
+ * 曾经的实现是 `JSON.stringify(a) === JSON.stringify(b)`：产物库里存的是
+ * canonicalize 之后的对象（键按字母序），而内存里的 `algorithmParams` 还是用户
+ * 传入的顺序（rep/ngs/kstop），于是"算法参数"被误报成差异——用户看到
+ * 「但算法参数不同，所以重新率定」，而他根本没改参数。这类假差异比不报更糟：
+ * 它让人怀疑整个复用判定。
+ */
+function sameField(left, right) {
+  const normalize = (value) => {
+    if (Array.isArray(value)) return value.map(normalize)
+    if (isPlainObject(value)) {
+      /** @type {Record<string, unknown>} */
+      const sorted = {}
+      for (const key of Object.keys(value).sort()) sorted[key] = normalize(value[key])
+      return sorted
+    }
+    return value ?? null
+  }
+  return JSON.stringify(normalize(left)) === JSON.stringify(normalize(right))
+}
+
+/**
+ * 找出「同数据集、同流域、同模型算法、但输入不完全相同」的已有率定产物。
+ *
+ * 返回一句可以直接给用户看的中文说明，或 null。读不到 meta（损坏/权限）时安
+ * 静返回 null —— 提示是附加值，不能因为它让率定失败。
+ */
+async function nearMissNote(deps, storeParams, datasetId, basinId, exclude) {
+  const artifacts = deps.artifacts
+  if (artifacts === undefined || typeof artifacts.list !== 'function') return null
+  const readFile = deps.io?.fs?.readFile
+  if (typeof readFile !== 'function') return null
+  let items = []
+  try {
+    const listed = await artifacts.list({
+      className: CALIBRATION_CLASS,
+      dataset: datasetId,
+      basin: basinId,
+      limit: 20,
+    })
+    items = Array.isArray(listed?.items) ? listed.items : []
+  } catch {
+    return null
+  }
+  const kind = `${storeParams.model}-${storeParams.algorithm}`
+  let best = null
+  for (const item of items) {
+    if (String(item?.kind ?? '') !== kind) continue
+    // 刚提交的这份自己会出现在 list 里，不能把"自己"当成"库里的近似产物"。
+    if (exclude !== null && String(item?.artifactId ?? '') === exclude) continue
+    let previous = null
+    try {
+      const text = await readFile(join(String(item.path ?? ''), 'meta.json'), 'utf8')
+      const meta = JSON.parse(String(text))
+      previous = isPlainObject(meta?.params) ? meta.params : null
+    } catch {
+      previous = null
+    }
+    if (previous === null) continue
+    // dataset 不在 meta.params 里（它属于槽位路径），比较它必然"不同"，会给出假提示。
+    const different = Object.keys(storeParams)
+      .filter((key) => key !== 'dataset')
+      .filter((key) => !sameField(previous[key], storeParams[key]))
+    if (different.length === 0) continue
+    if (best === null || different.length < best.different.length) best = { item, different }
+  }
+  if (best === null) return null
+  const names = best.different.map((key) => STORE_FIELD_LABELS[key] ?? key).join('、')
+  return `库里已有一份同流域同模型的率定产物（${String(best.item.artifactId ?? '')}），但${names}不同，所以这次重新率定。如果只想用那份结果，直接把它喂给 hydro_evaluate 即可。`
+}
+
+function hasFiniteParam(parameters) {
+  if (!isPlainObject(parameters)) return false
+  return Object.values(parameters).some((value) => typeof value === 'number' && Number.isFinite(value))
 }
 
 function shapeCalibration(result, meta, reused) {
@@ -473,7 +737,7 @@ function shapeCalibration(result, meta, reused) {
     artifacts: artifactsFromMeta(meta),
     reused: reused === true,
     warnings: Array.isArray(result.warnings) ? result.warnings : [],
-    hints: [],
+    hints: Array.isArray(result.hints) ? result.hints : [],
   }
 }
 
@@ -505,6 +769,235 @@ function asToolError(error, prefix) {
  * @param {{ evaluate?: boolean }} [options]
  * @returns {Promise<any>}
  */
+
+// ----------------------------------------------------------------------
+// 多流域率定（batch）
+// ----------------------------------------------------------------------
+
+/** 并行度上限。实测 8 并发仍有 5.5× 加速，但单次 CPU 时间已经涨 43%（发热/带宽）。 */
+export const DEFAULT_PARALLEL_CAP = 8
+/** 一次调用最多几个流域：再多就该分批跑，避免一个调用挂几个小时。 */
+export const MAX_BATCH_BASINS = 32
+/** 每个率定进程的峰值内存按 512 MB 估（实测 gr4j 424 MB）。 */
+const BYTES_PER_WORKER = 512 * 1024 * 1024
+/** 给宿主与系统留的余量。 */
+const MEMORY_RESERVE_BYTES = 2 * 1024 * 1024 * 1024
+
+/**
+ * 算出这次跑几个进程。
+ *
+ * 用户的问题其实是"以后多流域并行会不会按本机 CPU 自动定"——会，但只看 CPU 不够：
+ * 每个率定进程约 424 MB 常驻，内存吃紧时开 15 个会把机器拖进 swap。
+ * 所以取三者最小：核数-1（留一个给 DSH 自己）、可用内存能容纳的进程数、效率上限 8。
+ *
+ * @param {{basinCount:number, parallel?:any, cpuCount?:number|null, freeMemBytes?:number|null}} spec
+ * @returns {number}
+ */
+export function resolveWorkers(spec) {
+  const basins = Math.max(1, Math.floor(Number(spec.basinCount) || 1))
+  const requested = spec.parallel
+  if (requested === 'off' || requested === 1) return 1
+  if (typeof requested === 'number' && Number.isFinite(requested)) {
+    const wanted = Math.max(1, Math.min(MAX_BATCH_BASINS, Math.floor(requested)))
+    return Math.min(basins, wanted)
+  }
+  const cpu = Number(spec.cpuCount)
+  const byCpu = Number.isFinite(cpu) && cpu > 0 ? Math.max(1, Math.floor(cpu) - 1) : 1
+  const free = Number(spec.freeMemBytes)
+  const byMemory = Number.isFinite(free) && free > 0
+    ? Math.max(1, Math.floor((free - MEMORY_RESERVE_BYTES) / BYTES_PER_WORKER))
+    : DEFAULT_PARALLEL_CAP
+  return Math.max(1, Math.min(basins, byCpu, byMemory, DEFAULT_PARALLEL_CAP))
+}
+
+/** `parallel` 参数：'auto'（默认）/ 'off'（串行）/ 正整数（显式进程数）。 */
+export function readParallel(raw) {
+  if (raw === undefined || raw === null || raw === 'auto') return 'auto'
+  if (raw === false || raw === 'off' || raw === 'serial') return 'off'
+  if (raw === true) return 'auto'
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 1 || value > MAX_BATCH_BASINS || Math.floor(value) !== value) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `parallel 只能是 "auto"、"off" 或 1–${MAX_BATCH_BASINS} 的整数，收到 ${JSON.stringify(raw)}。`,
+      { details: { hint: '不确定就不传：默认按本机核数与内存自动决定；parallel:"off" 回到串行。' } },
+    )
+  }
+  return Math.floor(value)
+}
+
+/**
+ * 要率定的流域列表：`basins` 优先，否则 `basinId`。
+ *
+ * 两者同时给是**错误**而不是"合并"——用户很可能以为 basinId 会追加进去，
+ * 结果发现少了/多了流域，比报错难查得多。
+ */
+export function readBasins(input) {
+  const hasList = input?.basins !== undefined && input?.basins !== null
+  const hasSingle = input?.basinId !== undefined && input?.basinId !== null && String(input.basinId).trim() !== ''
+  if (hasList && hasSingle) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      'basinId 与 basins 只能给一个：要么单流域 basinId，要么多流域 basins 数组。',
+      { details: { hint: '多流域请把流域 id 放进 basins: ["01013500","02202600"]。' } },
+    )
+  }
+  if (!hasList) {
+    if (!hasSingle) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '缺少参数 basinId（要率定的流域 id）或 basins（多流域）。', {
+        details: { hint: '用 hydro_catalog {action:"object_ids"} 看这个数据集有哪些流域。' },
+      })
+    }
+    return [String(input.basinId).trim()]
+  }
+  if (!Array.isArray(input.basins)) {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'basins 必须是流域 id 的数组。')
+  }
+  /** @type {string[]} */
+  const seen = []
+  for (const item of input.basins) {
+    const id = String(item ?? '').trim()
+    if (id === '') {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'basins 里不能有空字符串。')
+    }
+    if (!seen.includes(id)) seen.push(id)
+  }
+  if (seen.length === 0) {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'basins 不能是空数组。')
+  }
+  if (seen.length > MAX_BATCH_BASINS) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `一次最多 ${MAX_BATCH_BASINS} 个流域（收到 ${seen.length} 个），请分批跑。`,
+      { details: { hint: '一个调用跑几十个流域会挂很久；分成几批更容易定位失败的那一个。' } },
+    )
+  }
+  return seen
+}
+
+/**
+ * 以固定并发度跑一组任务（顺序无关，结果按输入顺序返回）。
+ *
+ * 不用 Promise.all(items.map(fn)) 是因为那样会一次把 N 个率定全发起来——
+ * 15 个流域就 15 个进程，恰好是我们要防的事。
+ *
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} limit
+ * @param {(item: T, index: number) => Promise<R>} worker
+ * @returns {Promise<R[]>}
+ */
+async function runWithLimit(items, limit, worker) {
+  const results = new Array(items.length)
+  let next = 0
+  const runners = []
+  const size = Math.max(1, Math.min(limit, items.length))
+  for (let slot = 0; slot < size; slot += 1) {
+    runners.push((async () => {
+      for (;;) {
+        const index = next
+        next += 1
+        if (index >= items.length) return
+        results[index] = await worker(items[index], index)
+      }
+    })())
+  }
+  await Promise.all(runners)
+  return results
+}
+
+function batchItemFromResult(basinId, result) {
+  return {
+    basinId,
+    ok: true,
+    state: result?.state ?? null,
+    bestParams: isPlainObject(result?.bestParams) ? result.bestParams : null,
+    metrics: isPlainObject(result?.metrics) ? result.metrics : null,
+    artifactId: typeof result?.artifactId === 'string' ? result.artifactId : null,
+    reused: result?.reused === true,
+    warnings: Array.isArray(result?.warnings) ? result.warnings : [],
+    hints: Array.isArray(result?.hints) ? result.hints : [],
+    error: null,
+  }
+}
+
+function batchItemFromError(basinId, error) {
+  const code = typeof error?.code === 'string' ? error.code : ERROR_CODES.INTERNAL
+  const message = error instanceof Error ? error.message : String(error ?? '未知错误')
+  return {
+    basinId,
+    ok: false,
+    state: null,
+    bestParams: null,
+    metrics: null,
+    artifactId: null,
+    reused: false,
+    warnings: [],
+    hints: [],
+    error: { code, message },
+  }
+}
+
+/**
+ * 多流域率定：一次调用里按 parallel 跑多个流域。
+ *
+ * 为什么不让 agent 直接并发调用这个工具：那样每个调用各自抢产物库写锁、
+ * 各自判断并发度，最后同时起来 N 个进程把 CPU 打满。batch 把并发关在一个调用里，
+ * 并发度由 `resolveWorkers` 统一决定，并且**某个流域失败不影响其它流域**。
+ */
+export async function handleCalibrateBatch(input, deps) {
+  const basins = readBasins(input)
+  const parallel = readParallel(input?.parallel)
+  const workers = resolveWorkers({
+    basinCount: basins.length,
+    parallel,
+    cpuCount: deps.system?.cpuCount,
+    freeMemBytes: deps.system?.freeMemBytes,
+  })
+  const startedAt = typeof deps.now === 'function' ? deps.now() : Date.now()
+  const results = await runWithLimit(basins, workers, async (basinId) => {
+    try {
+      return batchItemFromResult(basinId, await calibrateOne(basinId, input, deps))
+    } catch (error) {
+      // 单个流域失败是**数据问题**（流域不存在、全是负值、数据太短），
+      // 不该让另外 9 个流域的结果一起丢掉。
+      return batchItemFromError(basinId, error)
+    }
+  })
+  const finishedAt = typeof deps.now === 'function' ? deps.now() : Date.now()
+  const succeeded = results.filter((item) => item.ok).length
+  const failed = results.length - succeeded
+  return {
+    action: 'calibrate',
+    mode: 'batch',
+    state: failed === 0 ? 'done' : (succeeded === 0 ? 'failed' : 'partial'),
+    workers,
+    parallel: parallel === 'auto' ? `auto(${workers})` : String(parallel),
+    items: results,
+    summary: {
+      requested: basins.length,
+      succeeded,
+      failed,
+      workers,
+      wallSeconds: Math.max(0, Math.round((finishedAt - startedAt) / 1000)),
+    },
+    warnings: failed === 0 ? [] : [`${failed} 个流域没有跑成功，逐条见 items[].error；成功的流域结果已入库。`],
+    hints: [],
+  }
+}
+
+/**
+ * `hydro_calibrate` 的入口：单流域走原路径，多流域走 batch。
+ *
+ * 单流域保持原样（返回体与以前完全一致），这样 13 个工具的老用法、
+ * 老产物、老测试都不用动——batch 是纯增量能力。
+ */
+export async function handleCalibrate(input, deps) {
+  const basins = readBasins(input)
+  if (basins.length === 1) return calibrateOne(basins[0], input, deps)
+  return handleCalibrateBatch({ ...input, basins }, deps)
+}
+
 export async function handleSimulate(input, deps, options = {}) {
   const model = readEnum(input?.model, 'model', CALIBRATABLE_MODEL_IDS)
   const fromCalibrationInput = input?.fromCalibration === undefined ? null : String(input.fromCalibration)
@@ -544,6 +1037,9 @@ export async function handleSimulate(input, deps, options = {}) {
   const { python, script } = wiring(deps)
   const dataset = await resolveDataset(deps, input?.dataset)
 
+  // 指标清单必须进请求体与复用键：否则「只算 3 个指标」的产物会被「要 9 个指标」
+  // 的调用直接复用，返回里剩下 6 项全是 null（真机踩过）。
+  const metrics = options.evaluate === true ? readMetrics(input?.metrics) : DEFAULT_METRICS
   const params = {
     op: options.evaluate === true ? 'evaluate' : 'simulate',
     model,
@@ -554,14 +1050,17 @@ export async function handleSimulate(input, deps, options = {}) {
     uri: dataset.uri,
     timeUnits: dataset.timeUnits,
     unit,
-    metrics: options.evaluate === true ? readMetrics(input?.metrics) : DEFAULT_METRICS,
+    metrics,
   }
   if (parameters !== null) params.parameters = parameters
   if (fromCalibration !== null) params.fromCalibration = fromCalibration
   if (input?.basinArea !== undefined) params.basinArea = Number(input.basinArea)
+  if (input?.allowNegativeFlow === true) params.allowNegativeFlow = true
 
   const artifacts = deps.artifacts
-  const storeParams = { dataset: dataset.id, basinId, model, period, warmupLength, unit, parameters, fromCalibration }
+  const storeParams = {
+    dataset: dataset.id, basinId, model, period, warmupLength, unit, parameters, fromCalibration, metrics,
+  }
   if (input?.reuse !== false && input?.force !== true && artifacts !== undefined && typeof artifacts.find === 'function') {
     const found = await artifacts.find({
       class: SIMULATION_CLASS,
@@ -584,6 +1083,7 @@ export async function handleSimulate(input, deps, options = {}) {
   }
   const staging = await artifacts.newStaging()
   let data
+  let envelopeWarnings = []
   try {
     const response = await deps.invokePython({
       python,
@@ -593,6 +1093,7 @@ export async function handleSimulate(input, deps, options = {}) {
       options: { artifactDir: staging.dir, timeoutMs: Number(deps.config?.calibrateTimeoutMs ?? 1_800_000) },
     })
     data = isPlainObject(response?.data) ? response.data : {}
+    envelopeWarnings = Array.isArray(response?.warnings) ? response.warnings.map(String) : []
   } catch (error) {
     await cleanup(staging)
     throw asToolError(error, '模拟脚本执行失败')
@@ -612,7 +1113,7 @@ export async function handleSimulate(input, deps, options = {}) {
     parameters: isPlainObject(data.parameters) ? data.parameters : {},
     metrics: metricsOrNull(data.metrics),
     qsim: Array.isArray(data.qsim) ? data.qsim.filter(isPlainObject) : null,
-    warnings: Array.isArray(data.warnings) ? data.warnings.map(String) : [],
+    warnings: envelopeWarnings,
   }
   let meta
   try {
@@ -624,10 +1125,7 @@ export async function handleSimulate(input, deps, options = {}) {
       basins: [basinId],
       params: storeParams,
       inputs: [],
-      payloads: files.map((file) => ({
-        name: basenameOf(String(file.path ?? file.name ?? '')),
-        bytes: Number(file.bytes ?? 0),
-      })),
+      payloads: files.map((file) => payloadOf(file)),
       extra: { result },
       force: input?.force === true,
     })
@@ -650,6 +1148,25 @@ function readMetrics(value) {
     }
   }
   return items
+}
+
+/**
+ * 读率定产物里的 `calibration.json`，把评估需要的上下文捞回来。
+ *
+ * 只做"缺什么补什么"：用户显式给了的值优先。读不到就返回 null，
+ * 后续由 `handleSimulate` 用标准错误提示缺哪个参数。
+ * @param {string} path
+ * @param {RunDeps} deps
+ */
+async function readCalibrationContract(path, deps) {
+  try {
+    const absolute = isAbsolute(path) ? path : resolvePath(deps?.workingRoot ?? process.cwd(), path)
+    const text = await deps.io.fs.readFile(absolute)
+    const parsed = JSON.parse(String(text))
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
 }
 
 function shapeSimulation(result, meta, reused) {
@@ -685,7 +1202,27 @@ export async function handleEvaluate(input, deps) {
       details: { hint: 'hydro_calibrate 返回的 artifacts[].path 里就有它。' },
     })
   }
-  const result = await handleSimulate(input, deps, { evaluate: true })
+  // 率定产物里已经记了 model / dataset / basinId / testPeriod，用户只用指一份文件就够了。
+  const recovered = await readCalibrationContract(input.fromCalibration, deps)
+  if (recovered === null && (input.model === undefined || input.dataset === undefined || input.basinId === undefined)) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `读不到率定产物 ${input.fromCalibration}，所以不知道用哪个模型/数据集/流域。`,
+      {
+        details: {
+          hint: '路径要指向 hydro_calibrate 产出的 calibration.json；也可以显式给 model、dataset、basinId 三个参数。',
+        },
+      },
+    )
+  }
+  const merged = {
+    ...input,
+    model: input.model ?? recovered?.model,
+    dataset: input.dataset ?? recovered?.dataset,
+    basinId: input.basinId ?? recovered?.basinId,
+    period: input.period ?? recovered?.testPeriod,
+  }
+  const result = await handleSimulate(merged, deps, { evaluate: true })
   // 复用 simulate 的执行路径，但对模型要如实报出叫的是 evaluate（否则用户以为
   // 自己选错了工具）。
   return { ...result, action: 'evaluate' }
@@ -705,8 +1242,12 @@ export const CALIBRATE_DESCRIPTION = [
   '典型流程：hydro_model list/describe 选模型 → 本工具率定 → hydro_evaluate 在验证期评估。',
   '- 数据从已登记的数据集读（dataset + basinId），不需要先导出文件。',
   '- 训练期与测试期都要给：训练期 ≥365 天，测试期 ≥30 天且晚于训练期。',
+  '- 模型族都没有积雪模块：雪主导流域（frac_snow 高）的 NSE 会天然很低。先用 hydro_catalog {action:"attributes", variables:["frac_snow"]} 看一眼，别把模型能力边界当成率定失败。',
+  '- 喀斯特、大裂隙或强地下蓄水的流域（退水极慢、基流占比高）同样拟合不上：这类流域需要能表达地下水库的模型。判断办法是先拿一份已知不错的模拟序列用 hydro_diagnose 算一遍作对照，再决定是换流域还是换模型。',
   '- algorithm 默认 SCE_UA（稳健）；GA 需要额外依赖；scipy 更快但容易陷局部极值。',
   '- 产物永久保留（同参数命中会直接复用，force:true 可强制重算）。',
+  '- 多个流域：用 basins:["a","b"] 一次跑完，默认按本机核数与可用内存自动定并行度（留一个核给宿主）；parallel:"off" 回到逐个串行，也可以给整数显式指定进程数。某个流域失败不影响其它（结果里逐条报）。',
+  '- 真正的多进程并行发生在一次调用内部；默认不允许 agent 在一轮里并发调用本工具，要那样做必须显式传 allowConcurrentCalls:true（会自己抢 CPU，只在你确认机器够用时要）。',
   RUN_DESCRIPTION_TAIL,
 ].join('\n')
 

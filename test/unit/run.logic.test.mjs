@@ -38,7 +38,7 @@ function makeDeps(overrides = {}) {
         return {
           artifactId: `${input.dataset}/${input.basins[0]}/${input.class}/${input.kind}-deadbeef`,
           dir: '/artifacts/demo/01052500/calibration/run-deadbeef',
-          payloads: input.payloads,
+          files: input.payloads,
         }
       },
     },
@@ -109,6 +109,14 @@ test('TC-15-20 产物类：率定永久保留、模拟 30 天', async () => {
 /* ------------------------------------------------------------------ *
  * 参数校验
  * ------------------------------------------------------------------ */
+
+test('TC-15-21a 合法算法名必须被接受（数组用 Object.keys 会得到下标）', async () => {
+  const { deps, calls } = makeDeps()
+  for (const algorithm of ['SCE_UA', 'GA', 'scipy']) {
+    await handleCalibrate({ ...BASE, algorithm }, deps)
+  }
+  assert.deepEqual(calls.map((call) => call.params.algorithm), ['SCE_UA', 'GA', 'scipy'])
+})
 
 test('TC-15-21 未知模型 / 未知算法 / 未知目标函数都被拦下', async () => {
   const { deps } = makeDeps()
@@ -232,6 +240,24 @@ test('TC-15-29 calibrate 结果整形：物理参数 + 九项指标 + 产物', a
   assert.deepEqual(result.warmupWindow, { requested: 365, effective: 365, shortened: false })
   assert.match(result.artifactId, /^demo\/01052500\/calibration\/gr4j-SCE_UA-/)
   assert.equal(result.artifactId, committed[0].artifactId ?? result.artifactId)
+  // simulate 也一样：它的 warnings 走同一个信封来源
+  {
+    const { deps } = makeDeps({
+      invokePython: async () => ({ data: SIM_DATA, warnings: ['NSE = -0.217 偏低'] }),
+    })
+    const simulated = await handleSimulate({ ...SIM_INPUT }, deps)
+    assert.deepEqual(simulated.warnings, ['NSE = -0.217 偏低'])
+  }
+
+  // 信封顶层的 warnings 必须透传到结果（真机踩过：读成 data.warnings 就静默丢光）
+  {
+    const { deps } = makeDeps({
+      invokePython: async () => ({ data: CALIBRATE_DATA, warnings: ['该流域积雪比例 frac_snow = 0.35'] }),
+    })
+    const withWarnings = await handleCalibrate(BASE, deps)
+    assert.deepEqual(withWarnings.warnings, ['该流域积雪比例 frac_snow = 0.35'])
+  }
+
   assert.equal(result.artifacts.length, 2)
   assert.equal(result.artifacts[0].path, '/artifacts/demo/01052500/calibration/run-deadbeef/simulated_series.csv')
   const commit = committed[0]
@@ -401,6 +427,53 @@ test('TC-15-38 simulate：未知 unit / 未知指标 → INVALID_INPUT', async (
   )
 })
 
+test('TC-15-43 指标清单进复用键：3 个指标的旧产物不会被 9 个指标的调用复用', async () => {
+  const seen = []
+  const { deps, calls } = makeDeps()
+  deps.artifacts.find = async (query) => {
+    seen.push(query.params)
+    return { hit: true, meta: { artifactId: 'demo/01052500/simulation/series-x', extra: { result: {} } }, dir: '/artifacts/x' }
+  }
+  await handleEvaluate(
+    {
+      fromCalibration: '/artifacts/demo/01052500/simulation/series-x/simulated_series.csv',
+      dataset: 'demo',
+      basinId: '01052500',
+      model: 'gr4j',
+      metrics: ['NSE', 'KGE', 'RMSE', 'Bias'],
+    },
+    deps,
+  )
+  assert.deepEqual(seen[0].metrics, ['NSE', 'KGE', 'RMSE', 'Bias'])
+  // 复用命中时不会再起子进程，这一点也顺带确认（calls 为空）。
+  assert.equal(calls.length, 0)
+})
+
+test('TC-15-41 evaluate 只给 fromCalibration 时从产物恢复 model/dataset/basinId/period', async () => {
+  const contract = {
+    model: 'gr4j',
+    dataset: 'demo',
+    basinId: '01052500',
+    testPeriod: ['2005-01-01', '2014-09-30'],
+  }
+  const { deps, calls } = makeDeps({
+    io: { fs: { readFile: async () => JSON.stringify(contract) } },
+  })
+  const result = await handleEvaluate({ fromCalibration: '/artifacts/demo/01052500/calibration/run-x/calibration.json' }, deps)
+  assert.equal(result.action, 'evaluate')
+  assert.equal(calls[0].params.model, 'gr4j')
+  assert.equal(calls[0].params.basinId, '01052500')
+  assert.deepEqual(calls[0].params.period, ['2005-01-01', '2014-09-30'])
+})
+
+test('TC-15-42 产物读不到时回落到标准错误提示（不静默猜）', async () => {
+  const { deps } = makeDeps({ io: { fs: { readFile: async () => { throw new Error('ENOENT') } } } })
+  await assert.rejects(
+    () => handleEvaluate({ fromCalibration: '/nope/calibration.json' }, deps),
+    (error) => error.code === 'INVALID_INPUT' && /读不到率定产物/.test(error.message),
+  )
+})
+
 test('TC-15-39 evaluate：委托 simulate，动作名与指标透传', async () => {
   const { deps, calls } = makeDeps({ invokePython: async () => ({ data: { ...SIM_DATA, op: 'evaluate', metrics: { NSE: 0.6, KGE: 0.55 } } }) })
   const result = await handleEvaluate(
@@ -420,4 +493,442 @@ test('TC-15-40 evaluate 缺 fromCalibration → INVALID_INPUT', async () => {
     assert.match(error.message, /fromCalibration/)
     return true
   })
+})
+/* ------------------------------------------------------------------ *
+ * 复用判据的透明度（用户会问「下次会不会复用、差一点还算不算一样」）
+ * ------------------------------------------------------------------ */
+
+test('TC-15-46 复用命中时明确告知「跳过了率定」与 force 的用法', async () => {
+  const { deps, calls } = makeDeps()
+  deps.artifacts.find = async () => ({
+    hit: true,
+    meta: { artifactId: 'demo/01052500/calibration/run-abc12345', extra: { result: { model: 'gr4j', algorithm: 'SCE_UA', basinId: '01052500', bestParams: { x1: 300 }, metrics: {} } } },
+    dir: '/artifacts/demo/01052500/calibration/run-abc12345',
+  })
+  const result = await handleCalibrate({ ...BASE }, deps)
+  assert.equal(result.reused, true)
+  assert.equal(calls.length, 0, '命中复用不能再起子进程')
+  assert.ok(result.warnings.some((item) => item.includes('命中已有率定产物')), result.warnings.join('|'))
+  assert.ok(result.warnings.some((item) => item.includes('force:true')), result.warnings.join('|'))
+})
+
+test('TC-15-47 近似但不等的旧产物：说清差在哪，并且仍然重新率定', async () => {
+  const { deps, calls } = makeDeps()
+  // 第一次 find（精确命中）落空；list 给出同流域同模型的一份旧产物，
+  // 它的 meta.params 只跟当前请求差在目标函数上。
+  deps.artifacts.find = async () => ({ hit: false })
+  deps.artifacts.list = async () => ({
+    items: [{ artifactId: 'demo/01052500/calibration/run-old00001', path: '/artifacts/old', kind: 'gr4j-SCE_UA' }],
+    total: 1,
+  })
+  deps.io = {
+    fs: {
+      readFile: async () =>
+        JSON.stringify({
+          params: {
+            dataset: 'demo',
+            basinId: '01052500',
+            model: 'gr4j',
+            algorithm: 'SCE_UA',
+            loss: 'RMSE',
+            warmupLength: 365,
+            trainPeriod: ['1981-01-01', '2004-12-31'],
+            testPeriod: ['2005-01-01', '2014-09-30'],
+            qc: true,
+            algorithmParams: {},
+            paramRangeFileSha256: null,
+            datasetRecordUpdatedAt: DATASET.updatedAt,
+          },
+        }),
+    },
+  }
+  const result = await handleCalibrate({ ...BASE }, deps)
+  assert.equal(result.reused, false)
+  assert.equal(calls.length, 1, '近似不算命中，必须重新率定')
+  const note = result.warnings.find((item) => item.includes('同流域同模型')) ?? ''
+  assert.ok(note.includes('run-old00001'), note)
+  assert.ok(note.includes('目标函数'), note)
+  // 只差一个字段时说「目标函数」就够，不该把没变的东西也念一遍。
+  assert.ok(!note.includes('训练期'), note)
+})
+
+test('TC-15-48 allowNegativeFlow 透传给脚本（负值按 0 处理的开关）', async () => {
+  const { deps, calls } = makeDeps()
+  await handleCalibrate({ ...BASE, allowNegativeFlow: true }, deps)
+  assert.equal(calls[0].params.allowNegativeFlow, true)
+
+  const sim = makeDeps()
+  await handleSimulate({ ...SIM_INPUT, allowNegativeFlow: true }, sim.deps)
+  assert.equal(sim.calls[0].params.allowNegativeFlow, true)
+
+  // 不传时不下发（脚本默认 false，不要给它一个"看起来显式关闭"的值）
+  const plain = makeDeps()
+  await handleCalibrate({ ...BASE }, plain.deps)
+  assert.equal('allowNegativeFlow' in plain.calls[0].params, false)
+})
+
+test('TC-15-49 近似提示不能把自己当近似产物，也不能报「数据集不同」', async () => {
+  const { deps } = makeDeps()
+  deps.artifacts.find = async () => ({ hit: false })
+  deps.artifacts.commit = async (input) => ({
+    artifactId: 'demo/01052500/calibration/run-new00001',
+    dir: '/artifacts/new',
+    files: input.payloads,
+  })
+  deps.artifacts.list = async () => ({
+    items: [
+      { artifactId: 'demo/01052500/calibration/run-new00001', path: '/artifacts/new', kind: 'gr4j-SCE_UA' },
+      { artifactId: 'demo/01052500/calibration/run-old00002', path: '/artifacts/old', kind: 'gr4j-SCE_UA' },
+    ],
+    total: 2,
+  })
+  const base = {
+    dataset: 'demo',
+    basinId: '01052500',
+    model: 'gr4j',
+    algorithm: 'SCE_UA',
+    loss: 'NSE',
+    warmupLength: 365,
+    trainPeriod: ['1981-01-01', '2004-12-31'],
+    testPeriod: ['2005-01-01', '2014-09-30'],
+    qc: true,
+    algorithmParams: {},
+    paramRangeFileSha256: null,
+    datasetRecordUpdatedAt: DATASET.updatedAt,
+  }
+  const oldParams = { ...base, loss: 'RMSE' }
+  deps.io = {
+    fs: {
+      readFile: async (path) =>
+        JSON.stringify({ params: String(path).includes('/old/') ? oldParams : base }),
+    },
+  }
+  const result = await handleCalibrate({ ...BASE }, deps)
+  const note = result.warnings.find((item) => item.includes('同流域同模型')) ?? ''
+  assert.ok(note.includes('run-old00002'), note)
+  assert.ok(!note.includes('run-new00001'), note)
+  assert.ok(!note.includes('数据集不同'), note)
+  assert.ok(note.includes('目标函数'), note)
+})
+
+test('TC-15-50 发散（目标函数 NaN）时不入库，返回 null 参数与明确的下一步', async () => {
+  const { deps, calls, committed } = makeDeps({
+    invokePython: async () => ({
+      data: { ...CALIBRATE_DATA, bestParams: {}, bestParamsNormalized: null, bestParamsRaw: null, objectiveValue: null, diverged: true, metrics: {} },
+      warnings: [],
+    }),
+  })
+  const result = await handleCalibrate({ ...BASE }, deps)
+  assert.equal(calls.length, 1)
+  assert.equal(result.diverged, true)
+  assert.equal(result.artifactId, null)
+  assert.equal(committed.length, 0, '发散结果不能进产物库')
+  assert.ok(result.warnings.some((item) => item.includes('发散')), result.warnings.join('|'))
+  assert.ok(result.hints.some((item) => item.includes('hydro_qc')), result.hints.join('|'))
+})
+
+test('TC-15-51 旧产物里若是发散的（参数全 null），不能复用它', async () => {
+  const { deps, calls } = makeDeps()
+  deps.artifacts.find = async () => ({
+    hit: true,
+    meta: {
+      artifactId: 'demo/01052500/calibration/run-poisoned',
+      extra: { result: { model: 'gr4j', algorithm: 'SCE_UA', basinId: '01052500', bestParams: { x1: null }, diverged: true } },
+    },
+    dir: '/artifacts/poisoned',
+  })
+  const result = await handleCalibrate({ ...BASE }, deps)
+  assert.equal(calls.length, 1, '发散产物必须被视为未命中，重新率定')
+  assert.equal(result.reused, false)
+})
+
+/* ------------------------------------------------------------------ *
+ * 自定义参数范围（部分覆盖 + 复用键）
+ * ------------------------------------------------------------------ */
+
+test('TC-15-52 paramRanges 部分覆盖透传给脚本，未列出的参数保持默认', async () => {
+  const { deps, calls } = makeDeps()
+  await handleCalibrate({ ...BASE, paramRanges: { x1: [200, 800], x3: [10, 120] } }, deps)
+  assert.deepEqual(calls[0].params.paramRanges, { x1: [200, 800], x3: [10, 120] })
+
+  // 不传时不下发：脚本那边会走 MODEL_PARAM_DICT 的默认范围，不要给它一个"空覆盖"。
+  const plain = makeDeps()
+  await handleCalibrate({ ...BASE }, plain.deps)
+  assert.equal('paramRanges' in plain.calls[0].params, false)
+})
+
+test('TC-15-53 paramRanges 形状错误必须拦住（数组/两个数/下限小于上限/非空键）', async () => {
+  const cases = [
+    { bad: 'abc', why: '必须是对象' },
+    { bad: { x1: 100 }, why: '必须是 [下限, 上限] 两个数' },
+    { bad: { x1: [100] }, why: '两个数' },
+    { bad: { x1: [100, 800, 3] }, why: '两个数' },
+    { bad: { x1: [100, 'abc'] }, why: '有限数字' },
+    { bad: { x1: [800, 800] }, why: '下限必须小于上限' },
+    { bad: { x1: [900, 100] }, why: '下限必须小于上限' },
+    { bad: { '': [1, 2] }, why: '空参数名' },
+  ]
+  for (const item of cases) {
+    const { deps, calls } = makeDeps()
+    await assert.rejects(
+      () => handleCalibrate({ ...BASE, paramRanges: item.bad }, deps),
+      (error) => {
+        assert.equal(error.code, 'INVALID_INPUT', JSON.stringify(item))
+        assert.ok(String(error.message).includes(item.why), `${JSON.stringify(item.bad)} → ${error.message}`)
+        return true
+      },
+    )
+    assert.equal(calls.length, 0, `${JSON.stringify(item.bad)} 不该起子进程`)
+  }
+})
+
+test('TC-15-54 paramRanges 进复用键：改了范围就必须重新率定', async () => {
+  const { deps } = makeDeps()
+  /** @type {any[]} */
+  const seen = []
+  deps.artifacts.find = async (input) => {
+    seen.push(input.params)
+    return { hit: false }
+  }
+  await handleCalibrate({ ...BASE, paramRanges: { x1: [200, 800] } }, deps)
+  assert.deepEqual(seen[0].paramRanges, { x1: [200, 800] })
+
+  // 没给范围时键里不该出现这个字段，否则老产物全部失配、复用等于关掉。
+  const plain = makeDeps()
+  /** @type {any[]} */
+  const seenPlain = []
+  plain.deps.artifacts.find = async (input) => {
+    seenPlain.push(input.params)
+    return { hit: false }
+  }
+  await handleCalibrate({ ...BASE }, plain.deps)
+  assert.equal('paramRanges' in seenPlain[0], false)
+})
+
+test('TC-15-55 paramRangeFile 的内容哈希进复用键（换文件不能命中旧产物）', async () => {
+  const bytes = new TextEncoder().encode('gr4j:\n  param_name: [x1]\n  param_range: {x1: [1, 2]}\n')
+  const { deps, calls } = makeDeps({
+    io: { fs: { readFileBytes: async () => bytes } },
+  })
+  /** @type {any[]} */
+  const seen = []
+  deps.artifacts.find = async (input) => {
+    seen.push(input.params)
+    return { hit: false }
+  }
+  await handleCalibrate({ ...BASE, paramRangeFile: '/data/range.yaml' }, deps)
+  assert.match(String(seen[0].paramRangeFileSha256), /^sha256:[0-9a-f]{64}$/)
+  assert.equal(calls[0].params.paramRangeFile, '/data/range.yaml')
+
+  // 同一路径但内容不同 → 哈希不同（这正是「换文件却命中旧产物」的根源）
+  const other = makeDeps({ io: { fs: { readFileBytes: async () => new TextEncoder().encode('different') } } })
+  /** @type {any[]} */
+  const seenOther = []
+  other.deps.artifacts.find = async (input) => {
+    seenOther.push(input.params)
+    return { hit: false }
+  }
+  await handleCalibrate({ ...BASE, paramRangeFile: '/data/range.yaml' }, other.deps)
+  assert.notEqual(seen[0].paramRangeFileSha256, seenOther[0].paramRangeFileSha256)
+
+  // 读不到文件 → INVALID_INPUT（不能静默按 null 进键，否则又会复用错产物）
+  const broken = makeDeps({
+    io: { fs: { readFileBytes: async () => { throw new Error('ENOENT') } } },
+  })
+  await assert.rejects(
+    () => handleCalibrate({ ...BASE, paramRangeFile: '/data/missing.yaml' }, broken.deps),
+    (error) => {
+      assert.equal(error.code, 'INVALID_INPUT')
+      assert.ok(String(error.message).includes('paramRangeFile'))
+      return true
+    },
+  )
+})
+
+test('TC-15-56 近似提示不能把「键顺序不同」误报成差异（对象按结构比较）', async () => {
+  const { deps } = makeDeps()
+  deps.artifacts.find = async () => ({ hit: false })
+  deps.artifacts.list = async () => ({
+    items: [{ artifactId: 'demo/01052500/calibration/run-old00002', path: '/artifacts/old2', kind: 'gr4j-SCE_UA' }],
+    total: 1,
+  })
+  // 产物库里存的是 canonicalize 过的键顺序（kstop/ngs/rep），内存里是用户传入顺序
+  // （rep/ngs/kstop）；只改了 paramRanges，提示里就不该出现「算法参数」。
+  deps.io = {
+    fs: {
+      readFile: async () =>
+        JSON.stringify({
+          params: {
+            dataset: 'demo',
+            basinId: '01052500',
+            model: 'gr4j',
+            algorithm: 'SCE_UA',
+            loss: 'NSE',
+            warmupLength: 365,
+            trainPeriod: ['1981-01-01', '2004-12-31'],
+            testPeriod: ['2005-01-01', '2014-09-30'],
+            qc: true,
+            algorithmParams: { kstop: 2, ngs: 2, rep: 30 },
+            paramRangeFileSha256: null,
+            paramRanges: { x1: [300, 400] },
+            datasetRecordUpdatedAt: DATASET.updatedAt,
+          },
+        }),
+    },
+  }
+  const result = await handleCalibrate(
+    {
+      ...BASE,
+      algorithmParams: { rep: 30, ngs: 2, kstop: 2 },
+      paramRanges: { x1: [310, 400] },
+    },
+    deps,
+  )
+  const note = result.warnings.find((item) => item.includes('同流域同模型')) ?? ''
+  assert.ok(note.includes('自定义参数范围'), note)
+  assert.ok(!note.includes('算法参数'), `键顺序不同不该算差异：${note}`)
+})
+
+/* ------------------------------------------------------------------ *
+ * 多流域批量率定（batch）
+ * ------------------------------------------------------------------ */
+
+test('TC-15-57 resolveWorkers：auto 取「核数-1、内存、上限 8、流域数」的最小值', async () => {
+  const { resolveWorkers } = await import('../../src/packages/hydromodel/tools/run.logic.js')
+  const GB = 1024 * 1024 * 1024
+  // 15 核、48GB 空闲、3 个流域 → 受流域数限制
+  assert.equal(resolveWorkers({ basinCount: 3, parallel: 'auto', cpuCount: 15, freeMemBytes: 48 * GB }), 3)
+  // 4 核 → 核数-1 = 3
+  assert.equal(resolveWorkers({ basinCount: 10, parallel: 'auto', cpuCount: 4, freeMemBytes: 48 * GB }), 3)
+  // 15 核但只有 3.2GB 空闲 → (3.2-2)/0.5 = 2
+  assert.equal(resolveWorkers({ basinCount: 10, parallel: 'auto', cpuCount: 15, freeMemBytes: Math.round(3.2 * GB) }), 2)
+  // 内存算出来是 0/负数时至少要开 1 个（不能因为算错就一个都不跑）
+  assert.equal(resolveWorkers({ basinCount: 10, parallel: 'auto', cpuCount: 15, freeMemBytes: 1 * GB }), 1)
+  // 上限 8：64 核也只开 8
+  assert.equal(resolveWorkers({ basinCount: 40, parallel: 'auto', cpuCount: 64, freeMemBytes: 128 * GB }), 8)
+  // 串行回退
+  assert.equal(resolveWorkers({ basinCount: 10, parallel: 'off', cpuCount: 15, freeMemBytes: 48 * GB }), 1)
+  // 显式数字：夹在 1..32 且不超过流域数
+  assert.equal(resolveWorkers({ basinCount: 10, parallel: 4, cpuCount: 15, freeMemBytes: 48 * GB }), 4)
+  assert.equal(resolveWorkers({ basinCount: 2, parallel: 8, cpuCount: 15, freeMemBytes: 48 * GB }), 2)
+  // 宿主没给核数/内存时退回安全值（1 个核）
+  assert.equal(resolveWorkers({ basinCount: 5, parallel: 'auto' }), 1)
+})
+
+test('TC-15-58 readBasins / readParallel：冲突、空值、去重、超限、非法并行度都拦', async () => {
+  const { readBasins, readParallel } = await import('../../src/packages/hydromodel/tools/run.logic.js')
+  assert.deepEqual(readBasins({ basinId: '01013500' }), ['01013500'])
+  assert.deepEqual(readBasins({ basins: ['b', 'a', 'b'] }), ['b', 'a'], '去重且保序')
+  const bad = [
+    { basinId: 'a', basins: ['b'] },
+    {},
+    { basins: [] },
+    { basins: ['a', ''] },
+    { basins: 'a' },
+    { basins: Array.from({ length: 33 }, (_, i) => `b${i}`) },
+  ]
+  for (const input of bad) {
+    assert.throws(() => readBasins(input), (error) => error.code === 'INVALID_INPUT', JSON.stringify(input))
+  }
+  assert.equal(readParallel(undefined), 'auto')
+  assert.equal(readParallel(true), 'auto')
+  assert.equal(readParallel(false), 'off')
+  assert.equal(readParallel('serial'), 'off')
+  assert.equal(readParallel(4), 4)
+  for (const raw of [0, -1, 33, 2.5, 'four']) {
+    assert.throws(() => readParallel(raw), (error) => error.code === 'INVALID_INPUT', String(raw))
+  }
+})
+
+test('TC-15-59 批量：流域逐个入库、结果按输入顺序、summary 计数正确', async () => {
+  const { deps, calls } = makeDeps({
+    system: { cpuCount: 15, freeMemBytes: 48 * 1024 * 1024 * 1024 },
+    invokePython: async (call) => ({
+      data: { ...CALIBRATE_DATA, basinId: call.params.basinId },
+      warnings: [],
+    }),
+  })
+  const result = await handleCalibrate({ ...BASE, basinId: undefined, basins: ['b1', 'b2', 'b3'] }, deps)
+  assert.equal(result.mode, 'batch')
+  assert.equal(result.state, 'done')
+  assert.equal(result.workers, 3)
+  assert.deepEqual(result.items.map((item) => item.basinId), ['b1', 'b2', 'b3'])
+  assert.deepEqual(result.items.map((item) => item.ok), [true, true, true])
+  assert.deepEqual(result.summary, { requested: 3, succeeded: 3, failed: 0, workers: 3, wallSeconds: 0 })
+  assert.equal(calls.length, 3, '每个流域各起一次 Python')
+  assert.deepEqual(calls.map((call) => call.params.basinId), ['b1', 'b2', 'b3'])
+})
+
+test('TC-15-60 批量：单个流域失败不影响其它，state 变 partial 并如实报错', async () => {
+  const { deps } = makeDeps({
+    system: { cpuCount: 4, freeMemBytes: 48 * 1024 * 1024 * 1024 },
+    invokePython: async (call) => {
+      if (call.params.basinId === 'bad') {
+        const error = new Error('数据集目录还没就绪')
+        error.code = 'INVALID_INPUT'
+        throw error
+      }
+      return { data: { ...CALIBRATE_DATA, basinId: call.params.basinId }, warnings: [] }
+    },
+  })
+  const result = await handleCalibrate({ ...BASE, basinId: undefined, basins: ['ok1', 'bad', 'ok2'] }, deps)
+  assert.equal(result.state, 'partial')
+  assert.deepEqual(result.summary, { requested: 3, succeeded: 2, failed: 1, workers: 3, wallSeconds: 0 })
+  assert.deepEqual(result.items.map((item) => item.ok), [true, false, true])
+  assert.equal(result.items[1].error.code, 'INVALID_INPUT')
+  assert.equal(result.items[1].error.message, '数据集目录还没就绪')
+  assert.equal(result.items[0].artifactId.includes('ok1'), true)
+  assert.equal(result.warnings.length, 1)
+})
+
+test('TC-15-61 批量 parallel:"off" 串行执行（同一时刻只有一个在跑）', async () => {
+  let inFlight = 0
+  let peak = 0
+  const { deps } = makeDeps({
+    system: { cpuCount: 15, freeMemBytes: 48 * 1024 * 1024 * 1024 },
+    invokePython: async (call) => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      inFlight -= 1
+      return { data: { ...CALIBRATE_DATA, basinId: call.params.basinId }, warnings: [] }
+    },
+  })
+  const result = await handleCalibrate(
+    { ...BASE, basinId: undefined, basins: ['a', 'b', 'c'], parallel: 'off' },
+    deps,
+  )
+  assert.equal(result.workers, 1)
+  assert.equal(peak, 1, '串行回退：任意时刻只应有一个率定在跑')
+})
+
+test('TC-15-62 批量 auto 真的并行（并发度受 workers 限制）', async () => {
+  let inFlight = 0
+  let peak = 0
+  const { deps } = makeDeps({
+    system: { cpuCount: 5, freeMemBytes: 48 * 1024 * 1024 * 1024 }, // 5 核 → 4 并发
+    invokePython: async (call) => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      inFlight -= 1
+      return { data: { ...CALIBRATE_DATA, basinId: call.params.basinId }, warnings: [] }
+    },
+  })
+  const result = await handleCalibrate(
+    { ...BASE, basinId: undefined, basins: ['a', 'b', 'c', 'd', 'e', 'f'] },
+    deps,
+  )
+  assert.equal(result.workers, 4)
+  assert.ok(peak > 1, `应当并行，实测峰值 ${peak}`)
+  assert.ok(peak <= 4, `并发度不得超过 workers=4，实测 ${peak}`)
+})
+
+test('TC-15-63 单流域路径保持原样（不返回 batch 结构）', async () => {
+  const { deps } = makeDeps({ system: { cpuCount: 15, freeMemBytes: 48 * 1024 * 1024 * 1024 } })
+  const result = await handleCalibrate({ ...BASE }, deps)
+  assert.equal(result.mode, undefined)
+  assert.equal(result.action, 'calibrate')
+  assert.equal(result.basinId, '01052500')
+  assert.ok(result.bestParams)
 })

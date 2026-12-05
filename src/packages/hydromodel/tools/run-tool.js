@@ -31,9 +31,12 @@ export function buildRunTool(input) {
         return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
       },
     },
-    // 三个动作都会写产物且耗时长；并发执行只会互相覆盖同一槽位。
-    isConcurrencySafe() {
-      return false
+    // 默认不并发：三个动作都写产物、吃满 CPU，同一轮里并发调用只会互相抢。
+    // `hydro_calibrate` 用 batch（basins[]）在**一次调用内部**并行；如果确实想
+    // 让 agent 在一轮里同时发起多次率定，它显式传 allowConcurrentCalls:true 才放行
+    // （默认 false，保证有安全的串行回退）。
+    isConcurrencySafe(args) {
+      return input.concurrency === undefined ? false : input.concurrency(args) === true
     },
     async execute(args) {
       return input.handler(args)

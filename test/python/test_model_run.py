@@ -179,13 +179,103 @@ class RequestValidationTest(unittest.TestCase):
         self.expect_error({"schemaVersion": 1})
 
 
-@unittest.skipUnless(has_scientific_stack(), "系统 python 缺少 numpy/pandas/hydromodel（venv 才有）")
+
+    def test_bound_hint_flags_parameter_at_limit(self):
+        """最优参数贴边 → 提示「调蓄能力超出模型范围」。"""
+        config = {'gr4j': {'param_range': {'x1': [100.0, 1200.0], 'x2': [-5.0, 3.0]}}}
+        hits = self.module._bound_hint('gr4j', {'x1': 1160.0, 'x2': 0.0}, config)
+        self.assertEqual(len(hits), 1)
+        self.assertIn('x1 到了上限', hits[0])
+        self.assertEqual(self.module._bound_hint('gr4j', {'x1': 600.0, 'x2': 0.0}, config), [])
+
+class SentinelMaskTest(unittest.TestCase):
+    """模型路径必须用数据层的同一套缺测规则。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.module = load_module()
+
+    def test_mask_delegates_to_data_layer(self):
+        """模型路径必须用数据层的同一套缺测规则（-999 换算后的 -28.2885）。"""
+        if not has_scientific_stack():
+            self.skipTest('缺少科学计算栈')
+        import numpy as np
+
+        values = np.array([1.0, -28.288483, 2.0, -28.288483] * 10)
+        masked, notes = self.module._mask({}, 'streamflow', values)
+        self.assertEqual(int(np.isnan(masked).sum()), 20)
+        self.assertTrue(notes)
+
+
+class UpstreamErrorMappingTest(unittest.TestCase):
+    """上游异常必须翻译成可执行的错误（GA 缺 deap 是最典型的一例）。"""
+
+    def test_missing_deap_becomes_env_not_ready_with_uv_command(self):
+        error = load_module()._upstream_error(
+            ImportError('DEAP is required for genetic algorithm. Install with: pip install deap')
+        )
+        self.assertEqual(error.code, 'ENV_NOT_READY')
+        self.assertIn('deap', error.message)
+        self.assertIn('SCE_UA', error.message)  # 告诉用户还有别的算法可用
+        self.assertIn('uv pip install', error.message)  # 命令要能直接抄走
+        command = (error.details or {}).get('installCommand') or ''
+        self.assertTrue(command.startswith('uv pip install --python '), command)
+        self.assertIn('deap', command)
+
+    def test_other_upstream_error_stays_upstream_error(self):
+        error = load_module()._upstream_error(ValueError('boom'))
+        self.assertEqual(error.code, 'UPSTREAM_ERROR')
+        self.assertIn('boom', error.message)
+
+
+class BasinAreaPlumbingTest(unittest.TestCase):
+    """面积在 load_inputs 里已经读过，simulate 折算 m^3/s 时不能再要一次。"""
+
+    def test_falls_back_to_inputs_area(self):
+        self.assertEqual(load_module()._basin_area_from({}, {'basinArea': 1293.69}), 1293.69)
+
+    def test_explicit_param_wins(self):
+        self.assertEqual(
+            load_module()._basin_area_from({'basinArea': 10.0}, {'basinArea': 1293.69}), 10.0)
+
+    def test_missing_returns_none(self):
+        self.assertIsNone(load_module()._basin_area_from({}, {}))
+
+
 class ScientificTest(unittest.TestCase):
     """真正跑模型的那部分：只在 venv 解释器下执行。"""
 
     @classmethod
     def setUpClass(cls):
         cls.module = load_module()
+
+    def test_regime_shift_warning(self):
+        """_regime_warning 只在与训练期差 >30% 时开口。"""
+        cal = {'trainObsMean': 5.0}
+        self.assertEqual(self.module._regime_warning({}, cal, 4.5), [])
+        shifted = self.module._regime_warning({}, cal, 2.46)
+        self.assertEqual(len(shifted), 1)
+        self.assertIn('气候态', shifted[0])
+        self.assertIn('49%', shifted[0])
+
+    def test_regime_warning_tolerates_missing_values(self):
+        self.assertEqual(self.module._regime_warning({}, {}, 2.0), [])
+        self.assertEqual(self.module._regime_warning({}, {'trainObsMean': 0}, 2.0), [])
+        self.assertEqual(self.module._regime_warning({}, {'trainObsMean': 3}, None), [])
+
+    def test_low_nse_gets_model_family_hint(self):
+        """NSE 很低时必须有"模型族没有积雪模块"的线索，否则用户只看到一个差数字。"""
+        hints = self.module._low_score_hint({'NSE': 0.047})
+        self.assertEqual(len(hints), 1)
+        self.assertIn('积雪', hints[0])
+        self.assertIn('0.047', hints[0])
+
+    def test_good_nse_has_no_hint(self):
+        self.assertEqual(self.module._low_score_hint({'NSE': 0.538}), [])
+
+    def test_missing_metrics_has_no_hint(self):
+        self.assertEqual(self.module._low_score_hint(None), [])
+        self.assertEqual(self.module._low_score_hint({}), [])
 
     def test_evaluate_recovers_period_from_calibration(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -195,6 +285,60 @@ class ScientificTest(unittest.TestCase):
             # 只验"能从率定产物里恢复时段"这件事，不碰真实 reader
             period = self.module._period_from_calibration({"fromCalibration": calibration}, "period")
             self.assertEqual(period, ["2005-01-01", "2005-02-01"])
+
+    def test_repeated_fill_value_becomes_missing(self):
+        """CAMELS 02235200 的 780 个 -28.2885 是填充值，不是真实流量。"""
+        import numpy as np
+
+        flow = np.array([5.0, 6.0, -28.2885, 7.0, -28.2885] * 40, dtype=float)
+        cleaned, warnings = self.module._prepare_observed_flow(flow, {})
+        self.assertTrue(np.isnan(cleaned[2]))
+        self.assertEqual(int(np.isnan(cleaned).sum()), 80)
+        # 认出来还不够，还要说清它是什么：-999 cfs 经 cfs→m³/s 换算正好是 -28.2885。
+        message = ' '.join(warnings)
+        self.assertIn('缺测标记', message)
+        self.assertIn('-999', message)
+        self.assertIn('不是真实负流量', message)
+
+    def test_generic_repeated_negative_constant_is_fill(self):
+        import numpy as np
+
+        flow = np.array([5.0, 6.0, -50.0, 7.0, -50.0] * 40, dtype=float)
+        cleaned, warnings = self.module._prepare_observed_flow(flow, {})
+        self.assertEqual(int(np.isnan(cleaned).sum()), 80)
+        self.assertTrue(any('填充值' in item for item in warnings), warnings)
+
+    def test_negative_mean_rejected_with_allow_hint(self):
+        import numpy as np
+
+        flow = np.array([1.0] * 90 + [-9.0] * 10, dtype=float)
+        with self.assertRaises(self.module.HydroError) as boundary:
+            self.module._prepare_observed_flow(flow, {})
+        self.assertEqual(boundary.exception.code, 'INVALID_INPUT')
+        self.assertIn('allowNegativeFlow', str(boundary.exception.details or boundary.exception))
+
+    def test_allow_negative_flow_clips_to_zero(self):
+        import numpy as np
+
+        flow = np.array([1.0] * 90 + [-9.0] * 10, dtype=float)
+        cleaned, warnings = self.module._prepare_observed_flow(flow, {'allowNegativeFlow': True})
+        self.assertEqual(float(np.nanmin(cleaned)), 0.0)
+        self.assertTrue(any('按 0 处理' in item for item in warnings))
+
+    def test_small_negative_share_only_warns(self):
+        import numpy as np
+
+        flow = np.array([5.0] * 95 + [-0.2] * 5, dtype=float)
+        cleaned, warnings = self.module._prepare_observed_flow(flow, {})
+        self.assertFalse(np.isnan(cleaned).any())
+        self.assertTrue(any('负值' in item for item in warnings))
+
+    def test_clean_flow_no_warning(self):
+        import numpy as np
+
+        cleaned, warnings = self.module._prepare_observed_flow(np.array([1.0, 2.0, 3.0]), {})
+        self.assertEqual(warnings, [])
+        self.assertFalse(np.isnan(cleaned).any())
 
     def test_unknown_model_rejected_before_touching_data(self):
         """模型名校验必须发生在读数据之前——否则用户会看到"读不到数据"而不是"模型名错了"。"""
@@ -212,6 +356,152 @@ class ScientificTest(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.code, "INVALID_INPUT")
         self.assertIn("不能率定模型", str(ctx.exception))
+
+
+class StdoutGuardTest(unittest.TestCase):
+    """信封 JSON 必须独占 stdout —— 第三方按 fd 1 直接写会把它冲掉。"""
+
+    def setUp(self):
+        self.module = load_module()
+
+    def test_fd_level_write_is_redirected_to_stderr(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            saved_out = os.dup(1)
+            saved_err = os.dup(2)
+            try:
+                os.dup2(out.fileno(), 1)
+                os.dup2(err.fileno(), 2)
+                with self.module._stdout_to_stderr():
+                    os.write(1, b'noise-from-saved-stdout\n')
+                    print('noise-from-print')
+                os.write(1, b'{"ok": true}\n')
+            finally:
+                os.dup2(saved_out, 1)
+                os.dup2(saved_err, 2)
+                os.close(saved_out)
+                os.close(saved_err)
+            out.seek(0)
+            err.seek(0)
+            stdout_text = out.read().decode('utf-8')
+            stderr_text = err.read().decode('utf-8')
+        self.assertEqual(stdout_text, '{"ok": true}\n')
+        self.assertIn('noise-from-saved-stdout', stderr_text)
+        self.assertIn('noise-from-print', stderr_text)
+
+
+
+
+class JsonSafetyTest(unittest.TestCase):
+    """信封必须是合法 JSON：NaN/Inf 只能变成 null。"""
+
+    def setUp(self):
+        self.module = load_module()
+
+    def test_nan_and_inf_become_null(self):
+        cleaned = self.module._json_safe({"a": float("nan"), "b": [float("inf"), 1.5], "c": {"d": float("-inf")}})
+        self.assertEqual(cleaned, {"a": None, "b": [None, 1.5], "c": {"d": None}})
+
+    def test_envelope_with_nan_is_parseable(self):
+        import io
+        import json as json_module
+        import sys as sys_module
+
+        buffer = io.StringIO()
+        saved = sys_module.stdout
+        sys_module.stdout = buffer
+        try:
+            self.module._emit({"bestParams": {"x1": float("nan")}, "objectiveValue": float("inf")})
+        finally:
+            sys_module.stdout = saved
+        parsed = json_module.loads(buffer.getvalue())
+        self.assertIsNone(parsed["data"]["bestParams"]["x1"])
+        self.assertIsNone(parsed["data"]["objectiveValue"])
+
+
+class ParamRangeMergeTest(unittest.TestCase):
+    """自定义参数范围：部分覆盖要合并成上游要求的完整文件。
+
+    上游 ``read_model_param_dict(file, strict=True)`` 要求 ``param_name`` 与
+    ``param_range`` 完全对齐（少一个就抛 ParamRangeConfigError），所以「只改 x1」
+    这种片段必须先与默认范围合并。这个类守住合并本身，并验证上游读合并后的文件
+    确实拿到我们改过的范围——只测自己写的字典等于没测。
+    """
+
+    def setUp(self):
+        if not has_scientific_stack():
+            self.skipTest("no scientific stack")
+        self.module = load_module()
+        self.tmp = tempfile.mkdtemp(prefix="param-range-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _read_merged(self, path):
+        import yaml
+
+        with open(path, "r", encoding="utf-8") as handle:
+            return yaml.safe_load(handle)
+
+    def test_partial_override_keeps_other_defaults(self):
+        from hydromodel.models.model_config import MODEL_PARAM_DICT
+
+        path = self.module._merge_param_range("gr4j", None, {"x1": [200, 800]}, self.tmp)
+        merged = self._read_merged(path)
+        defaults = MODEL_PARAM_DICT["gr4j"]["param_range"]
+        self.assertEqual(merged["gr4j"]["param_range"]["x1"], [200.0, 800.0])
+        for name in ("x2", "x3", "x4"):
+            self.assertEqual(merged["gr4j"]["param_range"][name], list(defaults[name]))
+        self.assertEqual(merged["gr4j"]["param_name"], list(MODEL_PARAM_DICT["gr4j"]["param_name"]))
+
+    def test_upstream_accepts_merged_file_and_uses_new_bounds(self):
+        from hydromodel.models.model_config import resolve_model_param_config
+
+        path = self.module._merge_param_range("gr4j", None, {"x1": [200, 800]}, self.tmp)
+        resolved = resolve_model_param_config("gr4j", param_range_file=path, strict=True)
+        inner = resolved["model_param_config"]
+        self.assertEqual(inner["param_range"]["x1"], [200.0, 800.0])
+        self.assertEqual(resolved["source"], "explicit")
+
+    def test_unknown_parameter_name_lists_available(self):
+        with self.assertRaises(self.module.HydroError) as caught:
+            self.module._merge_param_range("gr4j", None, {"nope": [1, 2]}, self.tmp)
+        error = caught.exception
+        self.assertEqual(error.code, "INVALID_INPUT")
+        self.assertIn("nope", error.message)
+        self.assertIn("x1", error.message)
+
+    def test_bad_bounds_rejected(self):
+        for bad in ([5, 5], [9, 1], [1], "x", [1, "a"]):
+            with self.assertRaises(self.module.HydroError) as caught:
+                self.module._merge_param_range("gr4j", None, {"x1": bad}, self.tmp)
+            self.assertEqual(caught.exception.code, "INVALID_INPUT", repr(bad))
+
+    def test_without_overrides_defaults_are_used(self):
+        from hydromodel.models.model_config import MODEL_PARAM_DICT
+
+        path = self.module._merge_param_range("gr4j", None, None, self.tmp)
+        merged = self._read_merged(path)
+        self.assertEqual(
+            merged["gr4j"]["param_range"]["x1"],
+            list(MODEL_PARAM_DICT["gr4j"]["param_range"]["x1"]),
+        )
+
+    def test_calibration_config_carries_param_range_file(self):
+        """config 里必须带 param_range_file，否则上游静默用默认范围。"""
+        config = self.module._calibration_config(
+            {"model": "gr4j", "trainPeriod": ["2000-01-01", "2001-12-31"]},
+            {"basin": "b1"},
+            0,
+            self.tmp,
+            "run",
+            "/tmp/merged/param_range.yaml",
+        )
+        self.assertEqual(
+            config["training_cfgs"]["param_range_file"], "/tmp/merged/param_range.yaml"
+        )
 
 
 if __name__ == "__main__":

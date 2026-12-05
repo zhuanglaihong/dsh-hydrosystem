@@ -2,10 +2,10 @@
 
 **Hydrology toolkit for DeepSeek Harness** — data inspection, simulation diagnostics, hydro-meteorological plots, unit conversion, and a reusable artifact library.
 
-面向 DeepSeek Harness 的水文工具集：数据体检、模拟效果诊断、水文图绘制、单位换算，外加数据集管理与时序读取，共 9 个工具；产物按「数据集 / 流域 / 类型」组织，可跨对话、跨工作区复用。
+面向 DeepSeek Harness 的水文工具集：数据体检、数据质检、模拟效果诊断、水文图绘制、单位换算，外加数据集管理、时序读取、目录查询，以及模型率定/模拟/评估，共 13 个工具；产物按「数据集 / 流域 / 类型」组织，可跨对话、跨工作区复用。
 
 - 版本：`0.1.0`
-- 状态：**hydroutils + hydrodataset + hydrodatasource 三个包已接入，9 个工具全部可用**（见文末「当前状态」）
+- 状态：**hydroutils + hydrodataset + hydrodatasource + hydromodel 四个包已接入，13 个工具全部可用**（见文末「当前状态」）
 - 要求：DSH `>=0.2.2-rc.1 <0.3.0`，Node.js `>=22`
 - 许可证：MIT
 
@@ -145,19 +145,20 @@ $DSH_HOME/hydrosystem/artifacts/
 
 ## 当前状态
 
-**9 个工具全部可用，P8（数据层）与 P9-a（质检）已完成。**
+**13 个工具全部可用；P8（数据层）、P9-a（质检）、P9-b（模型率定）已完成。**
 
 - A 域（核验可视化）：`hydro_workspace` / `hydro_inspect` / `hydro_diagnose` / `hydro_plot` / `hydro_convert`。
 - B 域（数据管理）：`hydro_dataset` / `hydro_catalog` / `hydro_series`。
-- 依赖全部按 `packaging/requirements.lock.txt` 锁定（105 包 / 约 426 MB），`node scripts/sync-lock.mjs` 生成运行期清单。
+- 依赖全部按 `packaging/requirements.lock.txt` 锁定（105 个基础包 / 约 486 MB；加上率定模块的 numba+llvmlite+spotpy 后约 585 MB），`node scripts/sync-lock.mjs` 生成运行期清单。
 - 上游包的已知缺陷在 `docs/UPSTREAM-API.md` 里逐条记录（例如 `MultiDatasetReader.read_data` 在 0.3.0 恒返回 `{}`），插件都绕开或自实现了。
 
-数据清洗已有 `hydro_qc`（检查 7 类问题、4 档修复）。尚未做的：洪水事件识别（`hydro_events`）、模型率定（`hydromodel`）、深度学习（`torchhydro`）。
+数据清洗已有 `hydro_qc`（检查 7 类问题、4 档修复）；模型率定已有 `hydro_model` / `hydro_calibrate` / `hydro_simulate` / `hydro_evaluate`（14 个注册模型，10 个可率定；多个流域用 `basins` 数组一次跑完，按本机核数自动并行）。尚未做的：洪水事件识别（`hydro_events`）、深度学习（`torchhydro`）。
 
 开发相关：
 
 - `PLAN.md` —— 完整设计：架构、产物库、环境管理、工具规格、阶段计划、风险
 - `docs/ARCHITECTURE.md` —— 架构速览
+- `docs/REUSE.md` —— **产物复用规则**：什么算「同样的输入」、七类产物的复用键与保留策略、怎么强制重算与清理
 - 源码是纯 JavaScript + JSDoc + `// @ts-check`，无构建步骤；`npm run check` 只做语法检查，`npm run pack:check` 核对发布清单
 
 ## 许可证

@@ -28,9 +28,11 @@ datasource 没有 ``read_area`` 时**只打一行 warning 就原样返回**（�
 语法兼容 **Python 3.9**：不用 ``X | Y`` 注解、不用 ``match``；第三方包全部惰性 import。
 """
 
+import contextlib
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 
@@ -87,6 +89,22 @@ def _diag(message):
     sys.stderr.write('%s\n' % message)
 
 
+def _json_safe(value):
+    """把 NaN/Inf 换成 null。
+
+    Python 的 json.dumps 默认会写出 `NaN`/`Infinity`——那不是合法 JSON，
+    宿主的 JSON.parse 直接报「无法解析 Python 输出为信封 JSON」。KGE 在退化
+    输入上算出的就是 NaN（真机踩过：02235200 + loss=KGE）。
+    """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
 def _emit(data, warnings=None, artifacts=None):
     payload = {
         'schemaVersion': ENVELOPE_SCHEMA_VERSION,
@@ -95,7 +113,7 @@ def _emit(data, warnings=None, artifacts=None):
         'artifacts': artifacts or [],
         'warnings': warnings or [],
     }
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + '\n')
+    sys.stdout.write(json.dumps(_json_safe(payload), ensure_ascii=False, allow_nan=False) + '\n')
 
 
 def _emit_failure(error):
@@ -109,7 +127,45 @@ def _emit_failure(error):
             'details': error.details,
         },
     }
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + '\n')
+    sys.stdout.write(json.dumps(_json_safe(payload), ensure_ascii=False, allow_nan=False) + '\n')
+
+
+@contextlib.contextmanager
+def _stdout_to_stderr():
+    """把 fd 1 临时指到 fd 2，拦住所有写 stdout 的第三方输出。
+
+    只换 `sys.stdout` 不够：上游（hydromodel/spotpy/rich）在 import 期就把
+    `sys.stdout` 存进了 Console 之类的对象，之后按 fd 1 直接写，把信封 JSON
+    冲掉——真机表现为「无法解析 Python 输出为信封 JSON（exitCode=0）」，
+    前面还夹着 "All calibrations completed successfully!"。
+    """
+    try:
+        saved = os.dup(1)
+    except OSError:
+        # 没有真实 fd 1（某些测试环境）：退回纯 Python 层重定向。
+        original = sys.stdout
+        sys.stdout = sys.stderr
+        try:
+            yield
+        finally:
+            sys.stdout = original
+        return
+    try:
+        sys.stdout.flush()
+        os.dup2(2, 1)
+        original = sys.stdout
+        sys.stdout = sys.stderr
+        try:
+            yield
+        finally:
+            sys.stdout = original
+            try:
+                sys.stdout.flush()
+            except ValueError:
+                pass
+            os.dup2(saved, 1)
+    finally:
+        os.close(saved)
 
 
 def _require(params, key):
@@ -245,6 +301,227 @@ def _basin_area(obj, params, basin):
     return None
 
 
+def _fill_forcing(values, name):
+    """把强迫序列里的 NaN 补成可用值，返回 (filled, notes)。
+
+    真机上 CAMELS daymet 的 PET 在记录开头有连续 639 天是 NaN（上游用 vp 计算 PET，
+    缺测时直接得到 NaN）。xaj 这类模型会把 NaN 一路传下去，整条模拟变成 NaN，
+    率定的目标函数于是恒为惩罚值 —— 表现为"这个模型完全不能用"。
+    处理方式按变量的物理含义区分：
+    - 降水缺测按 0 处理（没有记录就不假设下雨），并明确告知；
+    - 其余（PET 等）按时间线性插值，首尾用最近的有效值。
+    """
+    import numpy as np
+
+    array = np.asarray(values, dtype=float)
+    missing = ~np.isfinite(array)
+    count = int(missing.sum())
+    if count == 0:
+        return array, []
+    if count == array.size:
+        raise HydroError(
+            'INVALID_INPUT',
+            '%s 整条序列都是缺测，无法率定。' % name,
+            {'hint': '换一个时段或数据集；先用 hydro_qc check 看数据。'},
+        )
+    filled = array.copy()
+    if name == 'precipitation':
+        filled[missing] = 0.0
+        note = '%s 有 %d 天缺测，已按 0 降水处理（没有记录就不假设下雨）。' % (name, count)
+    else:
+        index = np.arange(array.size)
+        valid = np.isfinite(array)
+        filled = np.interp(index, index[valid], array[valid])
+        note = '%s 有 %d 天缺测，已按时间线性插值补齐（首尾取最近的有效值）。' % (name, count)
+    return filled, [note]
+
+
+def _mask(_params, _name, values):
+    """用数据层的统一缺测规则清洗一条序列（返回 (values, notes)）。"""
+    try:
+        ops = _dataset_ops()
+        module = getattr(ops, 'mask_sentinels', None)
+        if module is None:
+            return values, []
+        return module(values)
+    except Exception:
+        return values, []
+
+
+def _fill_value_of(values):
+    """找出"看起来是缺测填充值"的那个常数。
+
+    依据：真实观测里同一个负值**精确重复**很多次是不可能的；CAMELS 的
+    02235200 有 780 个一模一样的 -28.2885（正是该数据集的填充值），
+    01013500 也出现过同样的值。判据取「出现次数 ≥ max(5, 0.5%)」**且
+    值 ≤ -10**：真实负流量的量级通常很小（潮汐/回水造成的 -0.2 之类，
+    实测有站点的负值中位数就在 -0.2 附近），而填充值往往是个离谱的常数。
+    只看重复次数会把"连续 5 天 -0.2"误判成填充，所以必须再看量级。
+    """
+    import numpy as np
+
+    finite = values[np.isfinite(values)]
+    if not finite.size:
+        return None, 0
+    negatives = finite[finite < 0]
+    if not negatives.size:
+        return None, 0
+    unique, counts = np.unique(negatives, return_counts=True)
+    index = int(np.argmax(counts))
+    count = int(counts[index])
+    threshold = max(5, int(round(finite.size * 0.005)))
+    candidate = float(unique[index])
+    if count < threshold or candidate > -10.0:
+        return None, 0
+    return candidate, count
+
+
+# 常见缺测标记经过 cfs → m³/s 换算后的样子（0.028316846592 = 1 cfs）。
+# CAMELS 的原始 usgs_streamflow_qc.txt 用 -999 表示缺测；hydrodataset 读入时
+# 只换单位、不屏蔽标记，于是插件拿到的是 -28.2885 —— 用户会误以为"数据里有
+# 负流量"。把这条换算写在提示里，比"看起来像填充值"有用得多。
+_FILL_ORIGINS = (
+    (-999.0 * 0.028316846592, '这是原始数据里的 -999 缺测标记按 cfs→m³/s 换算后的结果（原始值 -999，不是真实负流量），'),
+    (-9999.0 * 0.028316846592, '这是原始数据里的 -9999 缺测标记按 cfs→m³/s 换算后的结果（原始值 -9999，不是真实负流量），'),
+)
+
+
+def _fill_origin(fill):
+    for value, text in _FILL_ORIGINS:
+        if abs(float(fill) - value) <= max(0.01, abs(value) * 1e-4):
+            return text
+    return None
+
+
+def _prepare_observed_flow(flow, params):
+    """清洗观测流量里的"填充值"，并决定要不要拒绝率定。
+
+    返回 (清洗后的序列, 提示清单)。三条规则：
+    1. 精确重复的负常数 → 当缺测（NaN），并说明发现的是什么值、多少个；
+    2. 清洗后仍有负值 → 只提示（含个数、占比、最小值），不拦；
+    3. 清洗后均值 ≤0 或负值占比 >20% → 拒绝，除非用户显式 allowNegativeFlow
+       （那时按 0 截断并提示）。
+    """
+    import numpy as np
+
+    warnings = []
+    values = np.asarray(flow, dtype=float).copy()
+    fill, count = _fill_value_of(values)
+    if fill is not None:
+        values[values == fill] = np.nan
+        origin = _fill_origin(fill)
+        warnings.append(
+            '观测流量里有 %d 个完全相同的负值 %.4f，%s已按缺测处理。'
+            % (count, fill, origin or '看起来是缺测填充值（不是真实流量），')
+        )
+
+    finite = values[np.isfinite(values)]
+    if not finite.size:
+        raise HydroError(
+            'INVALID_INPUT',
+            '去掉填充值后观测流量没有可用数据了，无法率定。',
+            {'hint': '先用 hydro_qc {action:"check"} 看这份数据；或换一段时期/换一个流域。'},
+        )
+
+    negative = int((finite < 0).sum())
+    share = float(negative) / float(finite.size)
+    allow = params.get('allowNegativeFlow') is True
+    if negative:
+        detail = '观测流量里有 %d 个负值（%.2f%%，最小值 %.4f）。' % (
+            negative, share * 100.0, float(finite.min()))
+        if float(finite.mean()) <= 0.0 or share > 0.2:
+            if not allow:
+                raise HydroError(
+                    'INVALID_INPUT',
+                    detail + '负值占比或均值已经超过率定的合理范围，直接拟合会把参数带偏。',
+                    {
+                        'hint': '两条路：①先用 hydro_qc {action:"check"} 与 hydro_inspect 看这段'
+                                '时期的缺测/异常值分布，确认是填充值、单位问题还是真实负流量'
+                                '（潮汐河段/回水）；②确认数据没问题、只是要硬跑，就传 '
+                                'allowNegativeFlow:true，负值按 0 处理后再率定。',
+                        'negativeCount': negative,
+                        'negativeShare': round(share, 4),
+                        'meanFlow': round(float(finite.mean()), 4),
+                    },
+                )
+            values = np.where(np.isfinite(values) & (values < 0), 0.0, values)
+            warnings.append(detail + '已按你的要求继续，负值按 0 处理。')
+        else:
+            warnings.append(detail + '负流量通常是站点基准或面积换算问题，会让目标函数失真。')
+    return values, warnings
+
+
+def _snow_warning(params):
+    """积雪比例提示。插件里的模型都没有积雪模块，雪主导流域的 NSE 会天然很低。"""
+    snow = _basin_attribute(params, 'frac_snow')
+    if snow is None or snow <= 0.05:
+        return []
+    return [
+        '该流域积雪比例 frac_snow = %.2f。插件里的模型都没有积雪模块，'
+        '雪主导流域的 NSE 会明显偏低——这是模型族的能力边界，不是率定出错。' % snow
+    ]
+
+
+# 最佳参数与上下限的距离在量程的 5% 以内就算「贴边」。
+_BOUND_TOLERANCE = 0.05
+
+
+def _bound_hint(model, physical, param_config):
+    """最佳参数贴在上下限上时给一条提示。
+
+    真机证据：喀斯特泉流域 02235200 上 gr4j 的最优 x1 总是贴着上限 1200 mm
+    （随机扫 1500 组的全局最好 NSE 也只有 −3.83），说明该流域需要的地下蓄水
+    远超 GR4J 能表达的范围 —— 放宽范围通常也没用，这属于模型结构边界。
+    """
+    try:
+        config = (param_config or {}).get(model) or {}
+        ranges = config.get('param_range') or {}
+        hits = []
+        for name, value in (physical or {}).items():
+            bounds = ranges.get(name)
+            if not bounds:
+                continue
+            low, high = float(bounds[0]), float(bounds[1])
+            span = abs(high - low) or 1.0
+            if abs(float(value) - low) <= _BOUND_TOLERANCE * span:
+                hits.append('%s 到了下限 %g' % (name, low))
+            elif abs(float(value) - high) <= _BOUND_TOLERANCE * span:
+                hits.append('%s 到了上限 %g' % (name, high))
+        if not hits:
+            return []
+        return [
+            '最佳参数贴在边界上：%s。这通常说明该流域需要的调蓄能力超出模型可表达的范围'
+            '（例如喀斯特、强地下蓄水流域），单纯放宽范围多半也没用。' % '、'.join(hits)
+        ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _low_score_hint(metrics):
+    """NSE 明显偏低时给一条"可能是流域不适配"的提示（不是失败）。
+
+    为什么需要它：`_snow_warning` 依赖数据集把 frac_snow 登记成标准静态变量，
+    而 CAMELS 的 reader 没登记（23 个标准名里没有它）。实测 01052500（frac_snow
+    0.35）率定 NSE 只有 0.047，用户看到的只是一个"很差"的数字，没有任何线索。
+    """
+    try:
+        nse = None if metrics is None else metrics.get('NSE')
+        if nse is None or float(nse) >= 0.3:
+            return []
+        return [
+            'NSE = %.3f 偏低。常见原因是流域机制超出了模型结构，而不是率定出错：'
+            '①有稳定积雪期的流域——插件里的模型都没有积雪模块，融雪径流会被当成即时'
+            '降雨径流；②喀斯特、大裂隙或强地下蓄水的流域（退水极慢、基流占比高）——'
+            'GR4J/xaj 这类几个到十几个参数的桶模型表达不了巨大的地下水库。'
+            '判据：拿一份已知效果不错的模拟序列（例如数据集自带的模型输出）用 '
+            'hydro_diagnose 算一遍；如果那份能到 0.6 以上而这里上不去，就说明是模型'
+            '结构问题。可以换少雪/雨养流域对比，或先用 hydro_catalog '
+            '{action:"attributes", variables:["frac_snow"]} 看能否取到积雪比例。' % float(nse)
+        ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def load_inputs(params):
     """读 prcp / pet / flow 三条序列，统一成 mm/步长（specs/15 §1.4）。"""
     import numpy as np
@@ -338,6 +615,25 @@ def load_inputs(params):
         warnings.append('蒸散发的单位无法识别，按与降水同单位处理（毫米/步长）。')
         pet_scale = prcp_scale
 
+    # 填充值必须按"原始单位"识别：同一个 -28.2885 m³/s 折算成径流深后是 -8.21，
+    # 只看折算后量级的判据会漏掉它（真机踩过：02235200 的 809 个填充值）。
+    # 缺测标记先按统一规则摘掉（-999 家族，含被单位换算成 -28.2885 的那种），
+    # 再做"负值比例"这道兜底判断。否则 -999 cfs 会以 -28.2885 m³/s 的身份穿过所有检查。
+    prcp, prcp_notes = _mask(params, 'precipitation', prcp)
+    pet, pet_notes = _mask(params, 'potential_evapotranspiration', pet)
+    flow, flow_notes = _mask(params, 'streamflow', flow)
+    for note in prcp_notes + pet_notes + flow_notes:
+        if note not in warnings:
+            warnings.append(note)
+    prcp, prcp_fill = _fill_forcing(prcp, 'precipitation')
+    pet, pet_fill = _fill_forcing(pet, 'potential_evapotranspiration')
+    for note in prcp_fill + pet_fill:
+        if note not in warnings:
+            warnings.append(note)
+
+    flow, flow_warnings = _prepare_observed_flow(flow, params)
+    warnings.extend(flow_warnings)
+
     if flow_unit.lower() in _VOLUME_UNITS or flow_unit == '' and float(np.nanmax(flow)) > 50.0:
         area = _basin_area(obj, params, basin)
         if not area:
@@ -369,12 +665,15 @@ def load_inputs(params):
             {'hint': '先用 hydro_qc check 看这个时段的数据质量。'},
         )
 
+    warnings.extend(_snow_warning(params))
+
     return {
         'basin': str(basin),
         'times': times,
         'prcp': prcp,
         'pet': pet,
         'flow': flow,
+        'basinArea': _basin_area(obj, params, basin),
         'timeUnit': time_unit or params.get('timeUnit'),
         'stepHours': step_hours,
         'warnings': warnings,
@@ -420,6 +719,102 @@ def _metrics(observed, simulated, names):
             number = None
         out[name] = number if number is not None and math.isfinite(number) else None
     return out
+
+
+def _bounds_pair(value, name):
+    """校验一组范围是「两个有限数、下限小于上限」。"""
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise HydroError(
+            'INVALID_INPUT',
+            'paramRanges.%s 必须是 [下限, 上限] 两个数。' % name,
+            {'hint': '例如 {"x1": [100, 800]}；没列出的参数保持默认范围。'},
+        )
+    try:
+        low = float(value[0])
+        high = float(value[1])
+    except (TypeError, ValueError):
+        raise HydroError(
+            'INVALID_INPUT',
+            'paramRanges.%s 的下限和上限都必须是数字，收到 %r。' % (name, list(value)),
+        )
+    if not math.isfinite(low) or not math.isfinite(high):
+        raise HydroError('INVALID_INPUT', 'paramRanges.%s 的下限和上限都必须是有限数字。' % name)
+    if not low < high:
+        raise HydroError(
+            'INVALID_INPUT',
+            'paramRanges.%s 的下限必须小于上限（收到 %s 与 %s）。' % (name, low, high),
+            {'hint': '下限等于上限会让该参数被钉死，上游会直接拒绝这份范围。'},
+        )
+    return [low, high]
+
+
+def _merge_param_range(model, param_range_file, overrides, workdir):
+    """把「只改几个参数」的覆盖合并成上游要求的那份**完整**范围文件。
+
+    上游 ``read_model_param_dict(file, strict=True)`` 要求文件里该模型的
+    ``param_name`` 与 ``param_range`` 完全对齐（少一个就抛
+    ``ParamRangeConfigError``），所以「只改 x1、x3」的片段不能直接丢给它：
+    必须先与 ``MODEL_PARAM_DICT`` 的默认范围合并，写出一份完整文件再传。
+
+    参数名写错时给出可用参数名——这是这里而不是 JS 侧做校验的原因：只有装了
+    hydromodel 的一侧才有权威的 ``MODEL_PARAM_DICT``。
+    """
+    from hydromodel.models.model_config import MODEL_PARAM_DICT, read_model_param_dict
+
+    try:
+        base = read_model_param_dict(param_range_file) if param_range_file else MODEL_PARAM_DICT
+    except Exception as error:  # noqa: BLE001 - 上游对坏文件抛多种异常
+        raise HydroError(
+            'INVALID_INPUT',
+            '参数范围文件不可用：%s' % error,
+            {'hint': 'paramRangeFile 要指向一份包含该模型全部参数上下限的 YAML/JSON；只想改几个参数请用 paramRanges。'},
+        )
+
+    entry = base.get(model) if isinstance(base, dict) else None
+    if not isinstance(entry, dict):
+        raise HydroError(
+            'INVALID_INPUT',
+            '参数范围里没有模型 %r 的定义。' % model,
+            {'hint': 'paramRangeFile 是完整范围文件时，必须包含被率定的那个模型。'},
+        )
+    names = [str(item) for item in (entry.get('param_name') or [])]
+    ranges = entry.get('param_range') or {}
+    if not names or not isinstance(ranges, dict):
+        raise HydroError('UPSTREAM_ERROR', '读不到模型 %s 的参数名与范围。' % model, {'retryable': False})
+
+    if overrides:
+        if not isinstance(overrides, dict):
+            raise HydroError('INVALID_INPUT', 'paramRanges 必须是对象，形如 {"x1": [100, 800]}。')
+        unknown = [str(key) for key in overrides if str(key) not in names]
+        if unknown:
+            raise HydroError(
+                'INVALID_INPUT',
+                '模型 %s 没有这些参数：%s（可用：%s）。' % (model, '、'.join(unknown), ' / '.join(names)),
+                {'hint': '用 hydro_model {action:"describe", model:"%s"} 看参数名与默认范围。' % model},
+            )
+
+    merged_ranges = {}
+    for name in names:
+        if overrides and name in overrides:
+            merged_ranges[name] = _bounds_pair(overrides[name], name)
+        else:
+            bounds = ranges.get(name)
+            if not isinstance(bounds, (list, tuple)) or len(bounds) != 2:
+                raise HydroError('UPSTREAM_ERROR', '模型 %s 的参数 %s 没有可用的默认范围。' % (model, name), {'retryable': False})
+            merged_ranges[name] = [float(bounds[0]), float(bounds[1])]
+
+    merged = {model: {'param_name': names, 'param_range': merged_ranges}}
+    os.makedirs(workdir, exist_ok=True)
+    path = os.path.join(workdir, 'param_range.yaml')
+    try:
+        import yaml
+
+        with open(path, 'w', encoding='utf-8') as handle:
+            yaml.safe_dump(merged, handle, allow_unicode=True, sort_keys=False)
+    except Exception:  # noqa: BLE001 - 没有 pyyaml 时用 JSON（YAML 是 JSON 的超集）
+        with open(path, 'w', encoding='utf-8') as handle:
+            json.dump(merged, handle, ensure_ascii=False, indent=2)
+    return path
 
 
 def _model_param_config(model, param_range_file):
@@ -643,7 +1038,37 @@ class _StaticLoader(object):
         return {basin: {'basin_area': area} for basin in self.basin_ids}
 
 
-def _calibration_config(params, inputs, warmup_steps, output_dir, experiment):
+def _masked_loss(name):
+    """包一层"忽略缺测"的目标函数。
+
+    上游直接把观测数组喂给 spotpy 的目标函数；观测里有 NaN 时（缺测在真机数据里很常见，
+    例如 02235200 有 26% 的 -999），NSE 这类统计量会被 NaN 污染或者被隐式当成 0，
+    优化器就会去拟合"并不存在的枯水段"，最后 Bias 高达 +0.78、NSE 变成 -4.2。
+    这里只保留两侧都有限的配对，样本不足时给一个大惩罚值把优化器推开。
+    """
+    import numpy as np
+
+    from hydromodel.models.model_dict import LOSS_DICT, resolve_loss_config
+
+    resolved = resolve_loss_config({'type': 'time_series', 'obj_func': name})['resolved_obj_func']
+    func = LOSS_DICT[resolved]
+
+    def objective(observation, simulation):
+        obs = np.asarray(observation, dtype=float).ravel()
+        sim = np.asarray(simulation, dtype=float).ravel()
+        if obs.shape != sim.shape:
+            return 1e6
+        valid = np.isfinite(obs) & np.isfinite(sim)
+        if int(valid.sum()) < 30:
+            return 1e6
+        value = float(func(obs[valid], sim[valid]))
+        return value if np.isfinite(value) else 1e6
+
+    objective.__name__ = 'masked_%s' % str(name)
+    return objective
+
+
+def _calibration_config(params, inputs, warmup_steps, output_dir, experiment, param_range_file=None):
     model = _require(params, 'model')
     algorithm = str(params.get('algorithm') or 'SCE_UA')
     algorithm_params = dict(params.get('algorithmParams') or {})
@@ -657,14 +1082,63 @@ def _calibration_config(params, inputs, warmup_steps, output_dir, experiment):
         'training_cfgs': {
             'algorithm': algorithm,
             'loss': str(params.get('loss') or DEFAULT_LOSS),
+            # 上游把 loss 字符串再包成 {'type':'time_series','obj_func': ...}；
+            # 这里显式给一个 callable，让目标函数自己跳过缺测配对的步骤。
+            'loss_config': {
+                'type': 'time_series',
+                'obj_func': _masked_loss(str(params.get('loss') or DEFAULT_LOSS)),
+            },
             'output_dir': output_dir,
             'experiment_name': experiment,
-            'save_config': True,
+            # 上游 UnifiedCalibrator.__init__ 用 training_cfgs['param_range_file'] 设置
+            # 参数范围（`_setup_model_params(param_file)`），不给就用默认范围——
+            # 这条路径不接上，用户自定义的范围就是一张废纸。
+            'param_range_file': param_range_file,
+            # callable 没法写进 YAML，关掉上游的配置文件写出，改由我们自己写
+            'save_config': False,
         },
     }
     key = {'SCE_UA': 'SCE_UA', 'GA': 'GA', 'scipy': 'scipy'}.get(algorithm, algorithm)
     config['training_cfgs'][key] = algorithm_params
     return config
+
+
+def _write_run_configs(run_dir, config, param_config):
+    """把本次率定用到的配置与参数范围落成文件。
+
+    上游在 `save_config=False` 时不写；它的 YAML 写出也无法序列化我们传进去的
+    callable 目标函数。这里自己写：优先用 pyyaml，缺了就把 JSON 写进 .yaml
+    （YAML 是 JSON 的超集，机器和人都能读）。
+    """
+    os.makedirs(run_dir, exist_ok=True)
+    config_path = os.path.join(run_dir, 'calibration_config.yaml')
+    range_path = os.path.join(run_dir, 'param_range.yaml')
+    payload = {
+        'data_cfgs': config['data_cfgs'],
+        'model_cfgs': config['model_cfgs'],
+        'training_cfgs': {
+            key: value
+            for key, value in config['training_cfgs'].items()
+            if key != 'loss_config'
+        },
+    }
+    # 落盘时把绝对路径换成同目录的相对名：staging 目录提交后会被移动，留一个
+    # 指向 staging 的绝对路径，复现时必然 404。
+    training = payload['training_cfgs']
+    if training.get('param_range_file'):
+        training['param_range_file'] = 'param_range.yaml'
+    try:
+        import yaml
+
+        with open(config_path, 'w', encoding='utf-8') as handle:
+            yaml.safe_dump(payload, handle, allow_unicode=True, sort_keys=False)
+        with open(range_path, 'w', encoding='utf-8') as handle:
+            yaml.safe_dump(param_config, handle, allow_unicode=True, sort_keys=False)
+    except Exception:  # noqa: BLE001 - 没有 pyyaml 时退化成 JSON
+        with open(config_path, 'w', encoding='utf-8') as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2, default=str)
+        with open(range_path, 'w', encoding='utf-8') as handle:
+            json.dump(param_config, handle, ensure_ascii=False, indent=2, default=str)
 
 
 def _unwrap_model(value):
@@ -723,11 +1197,49 @@ def _assert_model(model):
     return model
 
 
+OPTIONAL_ALGORITHM_PACKAGES = {'deap': 'GA 算法'}
+
+
+def _upstream_error(error):
+    """把上游异常翻译成带**可执行动作**的错误。
+
+    实测：选 GA 但环境没装 deap 时，上游只抛
+    ``DEAP is required for genetic algorithm. Install with: pip install deap``。
+    这句话在这里是有害的——插件的 venv 里没有 pip（瘦身时删掉了），照抄必然失败。
+    所以缺可选依赖要报成 ENV_NOT_READY 并给出 uv 命令。
+    """
+    text = str(error).lower()
+    for package, label in OPTIONAL_ALGORITHM_PACKAGES.items():
+        if package in text:
+            return HydroError(
+                'ENV_NOT_READY',
+                '%s需要 %s，当前环境没装（可选依赖：不装也能用 SCE_UA / scipy）。'
+                '安装命令：%s' % (label, package, _install_command(package)),
+                {'package': package,
+                 'optional': True,
+                 'installCommand': _install_command(package),
+                 'hint': '装上之后重新调用即可；或者换 algorithm 为 SCE_UA / scipy。'},
+            )
+    return HydroError(
+        'UPSTREAM_ERROR',
+        '率定失败：%s' % text,
+        {'retryable': False,
+         'hint': '先跑 hydro_model check 确认依赖齐全；SCE-UA 需要 (2×参数数+1)×ngs ≤ rep。'},
+    )
+
+
+def _install_command(package):
+    return 'uv pip install --python %s %s' % (sys.executable, package)
+
+
 def op_calibrate(params):
     model = _assert_model(_require(params, 'model'))
     train_period = _period(params, 'trainPeriod')
     test_period = _period(params, 'testPeriod')
     warmup_requested = int(params.get('warmupLength') or DEFAULT_WARMUP)
+    # numpy 放在参数校验之后 import：没有科学栈时用户应当看到 ENV_NOT_READY/参数错误，
+    # 而不是 INTERNAL「No module named 'numpy'」。
+    import numpy as np
 
     extended_start = _date_offset(train_period[0], warmup_requested)
     load_period = [extended_start, train_period[1]]
@@ -766,6 +1278,16 @@ def op_calibrate(params):
 
     output_dir = _staging_dir(params)
     experiment = 'run'
+    # 参数范围必须在**调上游之前**就绪：上游的 UnifiedCalibrator 从
+    # training_cfgs['param_range_file'] 取它，取不到就用 MODEL_PARAM_DICT 默认值
+    # （我们曾经传了 paramRangeFile 却没进 config，等于用户改的范围被静默忽略）。
+    run_dir = os.path.join(output_dir, experiment)
+    param_range_path = _merge_param_range(
+        model,
+        params.get('paramRangeFile'),
+        params.get('paramRanges'),
+        run_dir,
+    )
     _StaticLoader.payload = {
         'basinIds': [inputs['basin']],
         'basinArea': _basin_area_from(params, inputs),
@@ -774,22 +1296,17 @@ def op_calibrate(params):
     }
     import hydromodel.trainers.unified_calibrate as calibrate_module
 
+    config = _calibration_config(params, inputs, effective_warmup, output_dir, experiment, param_range_path)
     original_loader = calibrate_module.UnifiedDataLoader
     calibrate_module.UnifiedDataLoader = _StaticLoader
     try:
         from hydromodel import calibrate as upstream_calibrate
 
-        config = _calibration_config(params, inputs, effective_warmup, output_dir, experiment)
         upstream_calibrate(config)
     except HydroError:
         raise
     except Exception as error:  # noqa: BLE001 - 上游率定异常类型不可控
-        raise HydroError(
-            'UPSTREAM_ERROR',
-            '率定失败：%s' % error,
-            {'retryable': False,
-             'hint': '先跑 hydro_model check 确认依赖齐全；SCE-UA 需要 (2×参数数+1)×ngs ≤ rep。'},
-        )
+        raise _upstream_error(error)
     finally:
         calibrate_module.UnifiedDataLoader = original_loader
         _StaticLoader.payload = None
@@ -813,7 +1330,11 @@ def op_calibrate(params):
     raw_params = _unwrap_model(entry.get('best_params'))
     objective = entry.get('objective_value')
 
-    param_config = _model_param_config(model, params.get('paramRangeFile'))
+    param_config = _model_param_config(model, param_range_path)
+    # 配置文件放在参数范围就绪之后写（上游 save_config 关掉了：我们的目标函数是 callable，
+    # YAML 序列化不了）。产物里仍然要有 calibration_config.yaml / param_range.yaml，
+    # 用户复现时靠它们。
+    _write_run_configs(os.path.join(output_dir, experiment), config, param_config)
     simulated = _simulate_model(
         model,
         inputs,
@@ -825,6 +1346,8 @@ def op_calibrate(params):
     simulated_train = simulated[warmup_steps:train_end]
     metric_names = ['NSE', 'KGE', 'RMSE', 'Bias', 'ubRMSE', 'Corr', 'R2', 'FHV', 'FLV']
     metrics = _metrics(observed_train, simulated_train, metric_names)
+    warnings.extend(_low_score_hint(metrics))
+    warnings.extend(_bound_hint(model, physical, param_config))
 
     series = _write_series(
         os.path.join(output_dir, 'simulated_series.csv'),
@@ -834,7 +1357,8 @@ def op_calibrate(params):
         'mm/step',
     )
 
-    sampler_removed = _drop_sampler_databases(os.path.join(output_dir, experiment))
+    run_dir = os.path.join(output_dir, experiment)
+    sampler_removed = _drop_sampler_databases(run_dir)
     if sampler_removed:
         warnings.append('已删除 %d 个采样中间库（%s）。' % (len(sampler_removed), '、'.join(sampler_removed[:3])))
 
@@ -843,6 +1367,55 @@ def op_calibrate(params):
     except (TypeError, ValueError):
         objective_value = None
     diverged = objective_value is None or not math.isfinite(objective_value)
+
+    contract = {
+        'schemaVersion': 1,
+        'model': model,
+        'algorithm': str(params.get('algorithm') or 'SCE_UA'),
+        'basinId': inputs['basin'],
+        'dataset': params.get('dataset'),
+        'trainPeriod': [train_period[0], train_period[1]],
+        'testPeriod': [test_period[0], test_period[1]],
+        'warmupWindow': {
+            'requested': warmup_requested,
+            'effective': effective_warmup,
+            'shortened': bool(shortened),
+        },
+        'bestParams': physical,
+        'bestParamsNormalized': normalized,
+        'objectiveValue': objective_value,
+        'metrics': metrics,
+        'nValid': int(np.isfinite(observed_train).sum()),
+        # 训练期观测均值：evaluate 时用它判断"验证期是不是另一个气候态"。
+        # 02202600 实测训练期均值 5.02 m³/s、验证期 2.46 m³/s，模型按训练期
+        # 标定后系统性高估，NSE 从 0.539 掉到 0.115 —— 不记这个数就无法解释。
+        'trainObsMean': float(np.nanmean(observed_train)),
+        'timeUnit': inputs['timeUnit'],
+        'stepHours': inputs['stepHours'],
+        'parameterNames': _parameter_names(model, param_config),
+    }
+    payload_files = _flatten_artifacts(params, [
+        os.path.join(output_dir, 'calibration.json') if os.path.exists(os.path.join(output_dir, 'calibration.json')) else None,
+        series,
+        results_path,
+        os.path.join(output_dir, experiment, 'calibration_config.yaml'),
+        os.path.join(output_dir, experiment, 'param_range.yaml'),
+    ])
+
+    contract_path = os.path.join(output_dir, 'calibration.json')
+    with open(contract_path + '.partial', 'w', encoding='utf-8') as handle:
+        json.dump(contract, handle, ensure_ascii=False, indent=2, default=str)
+    os.replace(contract_path + '.partial', contract_path)
+
+    payload_files = _flatten_artifacts(params, [
+        contract_path,
+        series,
+        results_path,
+        os.path.join(output_dir, experiment, 'calibration_config.yaml'),
+        os.path.join(output_dir, experiment, 'param_range.yaml'),
+    ])
+    # 上游把中间结果写进 <artifactDir>/run/；副本已经搬到根目录，删掉子目录让产物扁平。
+    shutil.rmtree(run_dir, ignore_errors=True)
 
     return {
         'data': {
@@ -864,20 +1437,85 @@ def op_calibrate(params):
             'evalWindow': {'start': train_period[0], 'end': train_period[1]},
             'testPeriod': test_period,
             'nValid': int(np.isfinite(observed_train).sum()),
+        # 训练期观测均值：evaluate 时用它判断"验证期是不是另一个气候态"。
+        # 02202600 实测训练期均值 5.02 m³/s、验证期 2.46 m³/s，模型按训练期
+        # 标定后系统性高估，NSE 从 0.539 掉到 0.115 —— 不记这个数就无法解释。
+        'trainObsMean': float(np.nanmean(observed_train)),
             'timeUnit': inputs['timeUnit'],
             'stepHours': inputs['stepHours'],
             'parameterNames': _parameter_names(model, param_config),
-            'files': [series, {'path': results_path, 'kind': 'calibrationResults'}],
+            'files': payload_files,
         },
         'warnings': warnings,
     }
 
 
+def _basin_attribute(params, name):
+    """读一个流域属性（如 frac_snow）。只用于提示，任何失败都返回 None。"""
+    try:
+        ops = _dataset_ops()
+        result = ops.catalog_attributes({
+            'reader': params.get('reader'),
+            'uri': params.get('uri'),
+            'variables': [name],
+            'gageIds': [params.get('basinId')],
+        })
+        rows = (result.get('data') or {}).get('rows') or []
+        if not rows:
+            return None
+        value = (rows[0].get('attrs') or {}).get(name)
+        return None if value is None else float(value)
+    except Exception:  # noqa: BLE001 - 提示信息，绝不因为读不到属性就失败
+        return None
+
+
+def _flatten_artifacts(params, entries):
+    """把产物文件复制到 artifactDir 根目录，返回 `[{'path': ..., ...}]`。
+
+    为什么必须搬：产物库按**根目录下的文件名**声明载荷（顶层 readdir + 名字核对），
+    而上游 `calibrate()` 会把结果写进 `<artifactDir>/run/` 子目录，直接报原路径会让
+    提交阶段报"声明的载荷不在 staging 目录"。
+
+    入参既接受路径字符串，也接受 `_write_series()` 那种带元数据的字典（要保留
+    `rows` / `unit` / `kind`，否则前端拿不到行数）。返回一律是字典——JS 侧按
+    `file.path` 取名，纯字符串会被过滤掉（真机踩过：报"率定没有产出任何文件"）。
+    """
+    staging = _staging_dir(params)
+    flattened = []
+    seen = set()
+    for entry in entries:
+        if isinstance(entry, dict):
+            meta = dict(entry)
+            candidate = meta.get('path')
+        else:
+            meta = {}
+            candidate = entry
+        if not candidate or not os.path.exists(str(candidate)):
+            continue
+        target = os.path.join(staging, os.path.basename(str(candidate)))
+        if os.path.abspath(str(candidate)) != os.path.abspath(target):
+            shutil.copyfile(str(candidate), target)
+        if target in seen:
+            continue
+        seen.add(target)
+        meta['path'] = target
+        flattened.append(meta)
+    return flattened
+
+
 def _basin_area_from(params, inputs):
+    """流域面积：显式参数优先，其次用 load_inputs 已经从数据集读到的那个。
+
+    实测事故：simulate 传 unit='m^3/s' 但没给 basinArea 时直接报「需要流域面积」，
+    而同一份数据率定时明明已经读到了 1294 km²——面积在 load_inputs 里就算过，
+    只是没有传下来。
+    """
     area = params.get('basinArea')
-    if area is not None:
-        return float(area)
-    return None
+    if area is None:
+        area = (inputs or {}).get('basinArea')
+    if area is None:
+        return None
+    return float(area)
 
 
 # ----------------------------------------------------------------------
@@ -945,8 +1583,14 @@ def op_simulate(params):
     simulated_window = simulated[begin:end]
     observed_window = inputs['flow'][begin:end]
     unit = str(params.get('unit') or 'mm/d')
-    area = params.get('basinArea')
+    area = _basin_area_from(params, inputs)
     if unit in ('m^3/s', 'm3/s'):
+        if not area:
+            raise HydroError(
+                'INVALID_INPUT',
+                '要输出 m^3/s 需要流域面积：数据集属性里读不到，也没有给 basinArea。',
+                {'hint': '传 basinArea（km²）；自制数据集请确认 attributes.csv 有 area 列。'},
+            )
         values = _to_volume_rate(simulated_window, area, inputs['stepHours'])
         observed_values = [None if not math.isfinite(float(item)) else
                            float(item) * float(area) * 1e6 / 1000.0 / (inputs['stepHours'] * 3600.0)
@@ -960,6 +1604,7 @@ def op_simulate(params):
                            observed_values, values, unit)
     metric_names = params.get('metrics') or ['NSE', 'KGE', 'RMSE']
     metrics = _metrics(observed_values, values, [str(item) for item in metric_names])
+    warnings.extend(_low_score_hint(metrics))
     echo = None
     if len(values) <= 200:
         echo = [{'time': str(times[index])[:10], 'simulated': values[index]}
@@ -979,6 +1624,8 @@ def op_simulate(params):
             'parameters': physical,
             'metrics': metrics,
             'qsim': echo,
+            # 只给 evaluate 用（JS 不读、也不在输出 schema 里）：判断验证期是否换了气候态。
+            'obsMean': _mean_of(observed_values),
             'files': [series],
         },
         'warnings': warnings,
@@ -1003,6 +1650,33 @@ def _period_from_calibration(params, key):
             '率定结果里没有测试期，请用 period 参数给出时段。',
         )
     return [str(test[0]), str(test[1])]
+
+
+def _mean_of(values):
+    """有限值的均值；没有有限值返回 None。"""
+    finite = [float(item) for item in values
+              if item is not None and math.isfinite(float(item))]
+    return (sum(finite) / len(finite)) if finite else None
+
+
+def _regime_warning(params, calibration, obs_mean):
+    """验证期观测均值与训练期差太多时提示「这不是同一个气候态」。"""
+    try:
+        train_mean = calibration.get('trainObsMean')
+        test_mean = obs_mean
+        if test_mean is None or train_mean is None or float(train_mean) <= 0:
+            return []
+        ratio = test_mean / float(train_mean)
+        if 0.7 <= ratio <= 1.3:
+            return []
+        return [
+            '验证期观测均值是训练期的 %.0f%%（%.3f vs %.3f mm/步长）。两个时期不是同一个'
+            '气候态，按训练期标定的参数在验证期会系统性%s——指标偏低反映的是数据本身的'
+            '非平稳性，换一组同时期切分的训练/验证可能才是公平比较。'
+            % (ratio * 100.0, test_mean, float(train_mean), '高估' if ratio < 1 else '低估')
+        ]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def op_evaluate(params):
@@ -1040,7 +1714,9 @@ def op_evaluate(params):
     data['op'] = 'evaluate'
     data['calibration'] = str(calibration)
     data['requestedMetrics'] = metrics_requested
-    return {'data': data, 'warnings': result.get('warnings') or []}
+    warnings = list(result.get('warnings') or [])
+    warnings.extend(_regime_warning(params, payload, data.get('obsMean')))
+    return {'data': data, 'warnings': warnings}
 
 
 # ----------------------------------------------------------------------
@@ -1086,23 +1762,17 @@ def _execute(params):
 
 def main(argv=None):
     argv = list(sys.argv if argv is None else argv)
-    original = sys.stdout
-    sys.stdout = sys.stderr
     try:
-        try:
+        with _stdout_to_stderr():
             params = _read_request(argv)
             result = _execute(params)
-        finally:
-            sys.stdout = original
         _emit(result.get('data'), result.get('warnings'))
         return 0
     except HydroError as error:
-        sys.stdout = original
         _diag('失败（%s）：%s' % (error.code, error.message))
         _emit_failure(error)
         return error.exit_code
     except Exception as error:  # noqa: BLE001 - 兜底：绝不让栈打到 stdout
-        sys.stdout = original
         import traceback
 
         traceback.print_exc(file=sys.stderr)
