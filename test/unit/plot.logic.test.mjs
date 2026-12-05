@@ -12,6 +12,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
@@ -558,7 +559,7 @@ test('TC-08-21b workspaceRoot 为空时回退 workingDirectory 服务，并把�
 
   assert.equal(calls.invoke[0].params.series[0].input.path, resolve('/ws-from-service', 'data', '001.csv'))
   assert.equal(calls.invoke[0].params.workspaceRoot, '/ws-from-service')
-  assert.deepEqual(calls.mirrorOptions[0], { workspaceRoot: '/ws-from-service' })
+  expectPaths(calls.mirrorOptions[0], { workspaceRoot: '/ws-from-service' })
 })
 
 test('TC-08-21c 纯 inline 且没有任何工作区 → 不报错，只是不镜像', async () => {
@@ -648,7 +649,7 @@ test('TC-08-36 复用命中也要镜像：workspacePath 填回 images[]（specs/
   const result = await handlePlot({ kind: 'timeseries', series: [series({ basinId: '001' })] }, deps)
 
   assert.equal(calls.mirror.length, 1, '命中路径必须调用 mirror（第二会话才能在工作区看到图）')
-  assert.deepEqual(calls.mirrorOptions[0], { workspaceRoot: '/ws' }, '镜像目标必须是本次会话工作区')
+  expectPaths(calls.mirrorOptions[0], { workspaceRoot: '/ws' }, '镜像目标必须是本次会话工作区')
   assert.equal(result.images[0].workspacePath, `/ws/.dsh-hydrosystem/${HIT_META.artifactId}.png`)
 })
 

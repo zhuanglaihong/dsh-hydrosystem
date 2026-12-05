@@ -6,6 +6,7 @@
  * 落产物」整条链路跑一遍，不需要真 venv、不需要真数据集。
  */
 import test from 'node:test'
+import { expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
@@ -413,7 +414,7 @@ test('TC-15-37 simulate：fromCalibration 越界（不在插件产物库）→ I
     () => handleSimulate({ ...SIM_INPUT, parameters: undefined, fromCalibration: '/etc/passwd' }, deps),
     (error) => {
       assert.equal(error.code, 'INVALID_INPUT')
-      assert.deepEqual(error.details.readableRoots, ['/cache', '/artifacts', '/data'])
+      expectPaths(error.details.readableRoots, ['/cache', '/artifacts', '/data'])
       return true
     },
   )

@@ -8,6 +8,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { expectPaths } from '../support/paths.mjs'
 import { describe, it } from 'node:test'
 
 import { HydroToolError } from '../../src/bridge/errors.js'
@@ -43,7 +44,7 @@ function camelsIo(root = CAMELS_DIRS) {
 
 describe('rootCandidates：祖先最多两级', () => {
   it('依次给出自身与两级祖先', () => {
-    assert.deepEqual(rootCandidates('/a/b/c'), [
+    expectPaths(rootCandidates('/a/b/c'), [
       { path: '/a/b/c', how: 'as-given' },
       { path: '/a/b', how: 'ascend-1' },
       { path: '/a', how: 'ascend-2' },
@@ -153,7 +154,7 @@ describe('probeSelfMadeRoot：找 attributes/attributes.csv', () => {
       (error) => {
         assert.ok(error instanceof HydroToolError)
         assert.equal(error.code, 'INVALID_INPUT')
-        assert.deepEqual(error.details?.candidates, ['/data/a', '/data/b'])
+        expectPaths(error.details?.candidates, ['/data/a', '/data/b'])
         return true
       },
     )

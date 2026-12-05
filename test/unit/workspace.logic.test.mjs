@@ -13,6 +13,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -206,7 +207,7 @@ test('TC-05-02 status：环境就绪时透传 own / plotKinds，并汇总产物�
   assert.equal(result.ready, true)
   assert.equal(result.env.own, true)
   assert.equal(result.env.version, '3.12.14')
-  assert.deepEqual(result.env.base, { python: '/usr/bin/python3', version: '3.12.14', source: 'system' })
+  expectPaths(result.env.base, { python: '/usr/bin/python3', version: '3.12.14', source: 'system' })
   assert.deepEqual(result.hydroutils, { version: '0.2.0' })
   assert.ok(result.capabilities.plotKinds.length > 0)
   assert.equal(result.capabilities.chineseFont, true)

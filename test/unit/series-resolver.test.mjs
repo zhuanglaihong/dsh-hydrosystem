@@ -9,6 +9,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { expectPaths } from '../support/paths.mjs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
@@ -115,7 +116,7 @@ describe('isDatasetSpec / prepareDataSpec：非第三形态原样透传', () => 
       [{ path: 'a.csv' }, { dataset: 'd', basinId: 'b', variable: 'v' }],
       { resolveDataset: async (spec) => ({ path: '/tmp/x.csv', from: spec.dataset }) },
     )
-    assert.deepEqual(prepared, [{ path: 'a.csv' }, { path: '/tmp/x.csv', from: 'd' }])
+    expectPaths(prepared, [{ path: 'a.csv' }, { path: '/tmp/x.csv', from: 'd' }])
   })
 
   it('是第三形态但没接线 → INTERNAL（装配问题，不是用户输入问题）', async () => {

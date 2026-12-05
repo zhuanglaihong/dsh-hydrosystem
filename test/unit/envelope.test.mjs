@@ -9,6 +9,7 @@
  */
 
 import { describe, test } from 'node:test'
+import { expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 
 import {
@@ -67,7 +68,7 @@ describe('buildEnvelope（spec §3.1）', () => {
       { path: '/data/a.csv', reuse: true, force: true, signal: { aborted: false }, dryRun: true },
       '/tmp/x',
     )
-    assert.deepEqual(envelope.params, { path: '/data/a.csv' })
+    expectPaths(envelope.params, { path: '/data/a.csv' })
     for (const key of ['reuse', 'force', 'signal', 'dryRun']) {
       assert.equal(key in envelope.params, false, `params 不应含控制字段 ${key}`)
     }
@@ -85,8 +86,8 @@ describe('buildEnvelope（spec §3.1）', () => {
   })
 
   test('params 为 null/undefined 时按 {} 处理', () => {
-    assert.deepEqual(buildEnvelope('plot', null, '/tmp/x').params, {})
-    assert.deepEqual(buildEnvelope('plot', undefined, '/tmp/x').params, {})
+    expectPaths(buildEnvelope('plot', null, '/tmp/x').params, {})
+    expectPaths(buildEnvelope('plot', undefined, '/tmp/x').params, {})
   })
 
   test('R2 artifactDir 必须是绝对路径：相对路径/空白/非字符串都拒绝', () => {

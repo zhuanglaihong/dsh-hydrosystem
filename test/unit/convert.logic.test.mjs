@@ -9,6 +9,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve, join } from 'node:path'
 
@@ -419,7 +420,7 @@ test('TC-09-08 area 非法（0 / 负数 / NaN / 字符串 / 长度不匹配）�
 test('TC-09-08b area 为 DataSpec：路径按会话工作目录解析后下发', async () => {
   const { deps, calls } = makeDeps()
   await handleConvert(validArgs({ area: { path: 'area.csv', column: 'area' } }), deps)
-  assert.deepEqual(calls.invoke[0].params.area, { path: resolve('/ws', 'area.csv'), column: 'area' })
+  expectPaths(calls.invoke[0].params.area, { path: resolve('/ws', 'area.csv'), column: 'area' })
   assert.equal(calls.invoke[0].params.areaUnit, 'km^2')
 })
 

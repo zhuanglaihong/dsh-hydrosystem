@@ -13,6 +13,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 
@@ -172,7 +173,7 @@ test('TC-06-01 正常调用：结果严格是 spec §2.2 的六个键，参数�
   assert.deepEqual(sent.params.valueColumns, ['q'])
   assert.equal(sent.params.delimiter, ';')
   assert.equal(sent.params.unit, 'mm/d')
-  assert.deepEqual(sent.params.input, { path: '/ws/data/q.csv' })
+  expectPaths(sent.params.input, { path: '/ws/data/q.csv' })
   assert.equal(sent.params.workspaceRoot, '/ws')
   assert.equal(sent.params.allowDataOutsideWorkspace, false)
   assert.equal(sent.params.maxInputBytes, 268435456)

@@ -7,6 +7,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 
 import { mirrorArtifact } from '../../src/artifacts/mirror.js'
@@ -193,7 +194,7 @@ test('TC-03-19 plot 类复制到工作区 .dsh-hydrosystem 并写自忽略 .giti
 
   assert.equal(result.mirrored, true)
   assert.equal(posix(result.workspacePath), '/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png')
-  assert.deepEqual(result.paths.map(posix), ['/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png'])
+  expectPaths(result.paths.map(posix), ['/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png'])
   assert.deepEqual(result.warnings, [])
   assert.equal(await io.fs.readFile(posix(result.workspacePath)), 'AAAAA')
   const gitignore = await io.fs.readFile('/ws/.dsh-hydrosystem/.gitignore')

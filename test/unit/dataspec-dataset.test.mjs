@@ -11,6 +11,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { expectPaths } from '../support/paths.mjs'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -188,7 +189,7 @@ test('TC-12-34 前缀相同但不同目录不算在内（/ws-evil 不在 /ws 下
 })
 
 test('TC-12-40 materializedRoots 返回要下发给 Python 的白名单（真机事故：只豁免 JS 侧不够）', () => {
-  assert.deepEqual(materializedRoots({ cacheRoot: '/cache/hydrosystem' }), ['/cache/hydrosystem/series'])
+  expectPaths(materializedRoots({ cacheRoot: '/cache/hydrosystem' }), ['/cache/hydrosystem/series'])
   assert.deepEqual(materializedRoots({}), [])
   assert.deepEqual(materializedRoots({ cacheRoot: 'relative/path' }), [])
 })
@@ -225,8 +226,8 @@ test('TC-12-43 产物库根目录也算可信来源（series 产物要能读回�
   assert.equal(artifactsRootOf({}), null)
   assert.equal(artifactsRootOf({ artifactsDir: 'relative/artifacts' }), null)
 
-  assert.deepEqual(readableRoots(config), ['/cache/hydrosystem/series', '/store/artifacts'])
-  assert.deepEqual(readableRoots({ cacheRoot: '/c' }), ['/c/series'])
+  expectPaths(readableRoots(config), ['/cache/hydrosystem/series', '/store/artifacts'])
+  expectPaths(readableRoots({ cacheRoot: '/c' }), ['/c/series'])
   assert.deepEqual(readableRoots({}), [])
   // 两者相同时不重复下发
   assert.deepEqual(

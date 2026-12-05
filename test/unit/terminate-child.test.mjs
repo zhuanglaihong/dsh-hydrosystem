@@ -8,6 +8,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 
 import { terminateChild } from '../../src/bridge/node-io.js'
@@ -40,7 +41,7 @@ test('win32：先 taskkill 整棵树，再兜底 kill（两者都不应抛错）
 
   assert.equal(spawned.length, 1)
   assert.equal(spawned[0].command, 'taskkill')
-  assert.deepEqual(spawned[0].args, ['/pid', '4242', '/T', '/F'])
+  expectPaths(spawned[0].args, ['/pid', '4242', '/T', '/F'])
   assert.equal(spawned[0].options.windowsHide, true)
   // 兜底 kill 仍然执行（taskkill 可能因权限失败）
   assert.deepEqual(child.killSignals, ['SIGKILL'])

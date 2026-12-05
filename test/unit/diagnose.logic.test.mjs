@@ -17,6 +17,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 
@@ -576,7 +577,7 @@ test('TC-07-12f 合法文件路径：扩展名大小写不敏感，params 只保
     basinId: '001',
     unit: 'mm/d',
   })
-  assert.deepEqual(calls.invoke[0].params.simulated, { path: '/ws/data/sim.npz', column: 'q' })
+  expectPaths(calls.invoke[0].params.simulated, { path: '/ws/data/sim.npz', column: 'q' })
   assert.equal(calls.invoke[0].params.workspaceRoot, '/ws', 'Python 侧要拿同一个 root 做 realpath 复核')
 })
 

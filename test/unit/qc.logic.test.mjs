@@ -14,6 +14,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPaths, posixPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 
@@ -304,7 +305,7 @@ test('TC-13-10 path 越界拒绝，并给可读根', async () => {
     () => handleQcAction({ action: 'check', input: { path: '/etc/passwd' } }, deps),
     'INVALID_INPUT',
   )
-  assert.deepEqual(error.details?.readableRoots, ['/cache/series', '/artifacts'])
+  expectPaths(error.details?.readableRoots, ['/cache/series', '/artifacts'])
   const allowed = await handleQcAction({ action: 'check', input: { path: 'q.csv' } }, deps)
   assert.equal(allowed.rows, 182)
 })
@@ -421,7 +422,7 @@ test('TC-13-16 check 请求组装与结果整形', async () => {
   assert.equal(request.params.workspaceRoot, '/ws')
   assert.equal(request.params.maxInputBytes, 268435456)
 
-  assert.deepEqual(result.input, { form: 'path', path: '/ws/data/q.csv' })
+  expectPaths(result.input, { form: 'path', path: '/ws/data/q.csv' })
   assert.equal(result.rows, 182)
   assert.equal(result.verdict, 'dirty')
   assert.equal(result.checks.length, 2)
@@ -474,7 +475,7 @@ test('TC-13-17 clean 落产物：staging → commit(qc/clean) → artifactId', a
   assert.deepEqual(result.volume, { observed: 444.7866, interpolated: 457.367, output: 444.9524 })
   assert.equal(result.reused, false)
   assert.equal(result.artifacts.length, 2)
-  assert.ok(result.artifacts[0].path.startsWith('/artifacts/'))
+  assert.ok(posixPath(result.artifacts[0].path).startsWith('/artifacts/'))
   assert.equal(result.artifacts[0].class, 'qc')
 })
 
