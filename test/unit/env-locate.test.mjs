@@ -565,8 +565,16 @@ function standaloneIo({
   })
 }
 
+/**
+ * 这两个用例断言的是 **POSIX 扫描位**（brew 的 /opt/homebrew/bin、pyenv/uv 的 ~/.local/share），
+ * Windows 上没有这些位置，生产端也不会去扫；内存 fs 的路径桩用的是 POSIX 绝对路径，
+ * 盘符语义下无法自洽。因此只在非 Windows 上跑，Windows 由其它用例覆盖（不崩溃、不写文件）。
+ */
+const SKIP_POSIX_SCAN =
+  process.platform === 'win32' ? 'Windows 没有 brew/pyenv/uv 的 POSIX 扫描位' : false
+
 describe('specs/04 §3.1.1 独立解释器扫描（discoverStandaloneInterpreters）', () => {
-  test('扫描 uv 多版本 / pyenv / conda / brew，逐个带 kind，且不写任何文件', async () => {
+  test('扫描 uv 多版本 / pyenv / conda / brew，逐个带 kind，且不写任何文件', { skip: SKIP_POSIX_SCAN }, async () => {
     const io = standaloneIo()
 
     const found = await discoverStandaloneInterpreters({ config: makeConfig(), io })
@@ -589,7 +597,7 @@ describe('specs/04 §3.1.1 独立解释器扫描（discoverStandaloneInterpreter
     assert.deepEqual(found, [])
   })
 
-  test('无 HOME / 无 DSH_HOME 环境变量 → 不崩溃，只扫 brew 绝对路径', async () => {
+  test('无 HOME / 无 DSH_HOME 环境变量 → 不崩溃，只扫 brew 绝对路径', { skip: SKIP_POSIX_SCAN }, async () => {
     const io = createFakeIo({ dirs: { [BREW_BIN]: ['python3.12'] } })
     const found = await discoverStandaloneInterpreters({ config: makeConfig(), io })
     assert.deepEqual(found.map((item) => item.python), [path.join(BREW_BIN, 'python3.12')])

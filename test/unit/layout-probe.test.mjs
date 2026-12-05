@@ -20,7 +20,7 @@ import {
 } from '../../src/data/layout-probe.js'
 import { canVerifyLayout, rootDirsFor, suffixesFor } from '../../src/data/layouts.js'
 import { createFakeIo } from '../support/fake-io.mjs'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
 const CAMELS_DIRS = resolve('/Users/u/Projects/data')
 
@@ -31,16 +31,12 @@ const CAMELS_DIRS = resolve('/Users/u/Projects/data')
  * @returns {any}
  */
 function camelsIo(root = CAMELS_DIRS) {
-  const usgs = `${root}/CAMELS_US/basin_timeseries_v1p2_metForcing_obsFlow/basin_dataset_public_v1p2/usgs_streamflow`
-  return createFakeIo({
-    dirs: [
-      root,
-      `${root}/CAMELS_US`,
-      `${root}/CAMELS_US/basin_timeseries_v1p2_metForcing_obsFlow`,
-      `${root}/CAMELS_US/basin_timeseries_v1p2_metForcing_obsFlow/basin_dataset_public_v1p2`,
-      usgs,
-    ],
-  })
+  const pkg = join(root, 'CAMELS_US')
+  const ts = join(pkg, 'basin_timeseries_v1p2_metForcing_obsFlow')
+  const pub = join(ts, 'basin_dataset_public_v1p2')
+  // 用 join 而不是模板字符串 `\${root}/x`：Windows 上 root 是 `D:\...`，
+  // 拼出 `D:\.../x` 这种混合分隔符会让生产端的 dirname/上溯算错。
+  return createFakeIo({ dirs: [root, pkg, ts, pub, join(pub, 'usgs_streamflow')] })
 }
 
 describe('rootCandidates：祖先最多两级', () => {
@@ -75,7 +71,7 @@ describe('probePublicRoot：把路径换算成 reader 要的数据根', () => {
     const io = camelsIo()
     const result = await probePublicRoot({
       io,
-      startPath: `${CAMELS_DIRS}/CAMELS_US`,
+      startPath: join(CAMELS_DIRS, 'CAMELS_US'),
       reader: 'camels_us',
     })
     assert.equal(result.uri, CAMELS_DIRS)
@@ -97,7 +93,7 @@ describe('probePublicRoot：把路径换算成 reader 要的数据根', () => {
 
   it('指到了更深处（basin_dataset_public_v1p2）→ 锚点搜索反推出数据根', async () => {
     const io = camelsIo()
-    const deep = `${CAMELS_DIRS}/CAMELS_US/basin_timeseries_v1p2_metForcing_obsFlow/basin_dataset_public_v1p2`
+    const deep = join(CAMELS_DIRS, 'CAMELS_US', 'basin_timeseries_v1p2_metForcing_obsFlow', 'basin_dataset_public_v1p2')
     const result = await probePublicRoot({ io, startPath: deep, reader: 'camels_us' })
     assert.equal(result.uri, CAMELS_DIRS)
     // basin_dataset_public_v1p2 → basin_timeseries_… → CAMELS_US → data：三层
