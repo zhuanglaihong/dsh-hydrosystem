@@ -49,9 +49,13 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             # 同时把失败用例抛成 annotation：公开仓库的 check-run annotations 免登录可读。
-            grep -n "not ok" test-output.txt | head -n 15 | while IFS=: read -r ln _rest; do
-              msg=$(sed -n "${ln},$((ln + 12))p" test-output.txt | tr '\n' ' ' | cut -c1-900)
-              echo "::error title=失败用例::${msg}"
+            # 注意 Windows 的 TAP 输出是 CRLF，行号里带 \r 会让 sed 直接报错。
+            tr -d '\r' < test-output.txt > test-output-lf.txt || cp test-output.txt test-output-lf.txt
+            grep -n "not ok" test-output-lf.txt | head -n 15 | while IFS=: read -r ln _rest; do
+              block=$(sed -n "${ln},$((ln + 14))p" test-output-lf.txt)
+              where=$(printf '%s\n' "$block" | grep -o "TestContext.<anonymous> ([^)]*" | head -n 1)
+              msg=$(printf '%s\n' "$block" | tr '\n' ' ' | cut -c1-600)
+              echo "::error title=失败用例::${msg} ${where}"
             done
             exit 1
           }

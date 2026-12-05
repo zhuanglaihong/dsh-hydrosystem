@@ -7,7 +7,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 import { pruneArtifacts } from '../../src/artifacts/prune.js'
 import { resolveArtifactDir } from '../../src/artifacts/layout.js'
@@ -24,7 +24,9 @@ function createMemoryIo() {
   const state = { nowMs: Date.parse('2026-06-01T00:00:00.000Z') }
   /** @param {string} value */
   const norm = (value) => {
-    let path = String(value).replace(/\/{2,}/g, '/')
+    // 这是**POSIX 语义**的内存文件系统：先把平台分隔符统一成 '/'，否则 Windows 上
+    // join() 产生的反斜杠会让 readdir/parentOf 全部失效。
+    let path = String(value).split(sep).join('/').replace(/\/{2,}/g, '/')
     if (path.length > 1) path = path.replace(/\/$/, '')
     return path === '' ? '/' : path
   }
