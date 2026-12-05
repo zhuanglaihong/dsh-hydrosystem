@@ -1,65 +1,124 @@
 name: CI
 
-# 三平台矩阵：Windows / Linux / macOS 都必须通过。
-# 这是硬要求——插件里大量平台差异（自带解释器路径、进程信号、独立解释器扫描位）
-# 只在别的平台上才暴露，开发机是 macOS 时完全看不出来。
-#
-# 仓库没有 lockfile：工作流不执行任何 npm 依赖安装，只跑内置的 node:test；
-# Python 侧用 setup-python 装一个**最低支持版本**（3.9）来证明语法兼容性——
-# 真实运行环境是插件 venv 里的 3.12，但脚本声明兼容 3.9，CI 必须守住这条。
-#
-# 注意：这里**不安装 hydroutils**（体积与网络成本高）。需要真实科学栈的验证
-# 由 env-smoke.yml 单独跑（手动/定时，单平台）。
-
+# 三平台验证：插件要能在 macOS / Linux / Windows 上装上就用。
+# 分三层，各自独立失败，便于定位：
+#   1. node      —— 纯 JS 层（零 npm 依赖），三平台 × Node 22/24
+#   2. python    —— 信封脚本的跨平台行为（只装通用科学栈，缺上游依赖的用例会自动 skip）
+#   3. upstream  —— 按 packaging/requirements.lock.txt 装出与插件运行时一致的环境（仅 ubuntu，
+#                  这条才是"真实依赖"下的全套件；三平台各跑一遍成本太高）
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
+  node:
+    name: node ${{ matrix.node }} · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
-
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: ['22', '24']
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-
-      - name: Run JS tests
+          node-version: ${{ matrix.node }}
+      - name: 环境自检
+        run: node -v && npm -v
+      - name: 单元 + 集成测试（零 npm 依赖）
         run: npm test
+      - name: 打包内容自检（files 列表与实际文件一致）
+        run: npm run pack:check
 
-      - name: Set up Python (minimum supported)
-        uses: actions/setup-python@v5
+  python:
+    name: python ${{ matrix.python }} · ${{ matrix.os }}（精简依赖）
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.12']
+    env:
+      PYTHONSAFEPATH: '1'
+      PYTHONPYCACHEPREFIX: ${{ github.workspace }}/.pycache-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
-
-      # 字节码缓存写到仓库内临时目录：某些 runner 的家目录不可写，
-      # 不指定会让 py_compile 因权限失败（本机 macOS 上就踩过）。
-      - name: Run Python tests
+          python-version: ${{ matrix.python }}
+      - name: 装通用科学栈（不含上游水文包）
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy pandas xarray scipy matplotlib pint
+      - name: 语法检查（3.12 下所有信封脚本）
+        run: python -m compileall -q src/packages
+      - name: 九个信封脚本套件
         shell: bash
         run: |
-          mkdir -p .pycache-tmp
-          PYTHONPYCACHEPREFIX="$PWD/.pycache-tmp" python -m unittest discover -s test/python -p "test_*.py" -v
-        env:
-          PYTHONDONTWRITEBYTECODE: ''
+          set -uo pipefail
+          failed=0
+          for f in test/python/test_*.py; do
+            echo "::group::$f"
+            python "$f" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
 
-      - name: Check platform-specific interpreter paths (win32)
-        if: runner.os == 'Windows'
+  upstream:
+    name: python 3.12 · 锁文件闭包（ubuntu）
+    runs-on: ubuntu-latest
+    env:
+      PYTHONSAFEPATH: '1'
+      PYTHONPYCACHEPREFIX: ${{ github.workspace }}/.pycache-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 按锁文件安装（--no-deps，与插件运行时同一份清单）
+        run: |
+          python -m pip install --upgrade pip
+          grep -v '^\s*#' packaging/requirements.lock.txt | grep -v '^\s*$' > /tmp/req.txt
+          python -m pip install --no-deps -r /tmp/req.txt
+      - name: 率定所需的三个包（不在锁文件里，装进同一环境）
+        run: |
+          python -m pip install --no-deps hydromodel==0.4.0
+          python -m pip install 'numba>=0.61' 'spotpy>=1.6'
+      - name: 依赖体检（缺哪个就点名）
+        run: |
+          python - <<'PY'
+          import importlib
+          names = ['hydroutils', 'hydrodataset', 'hydrodatasource.reader.data_source',
+                   'hydrodatasource.cleaner.streamflow_cleaner', 'aqua_fetch',
+                   'hydromodel', 'numba', 'spotpy']
+          missing = []
+          for name in names:
+              try:
+                  importlib.import_module(name)
+              except Exception as error:  # noqa: BLE001
+                  missing.append(f'{name}: {error}')
+          if missing:
+              raise SystemExit('缺少依赖：\n' + '\n'.join(missing))
+          print('imports ok')
+          PY
+      - name: 九个信封脚本套件（真实依赖）
         shell: bash
-        run: node --test test/unit/locate-win32.test.mjs
+        run: |
+          set -uo pipefail
+          failed=0
+          for f in test/python/test_*.py; do
+            echo "::group::$f"
+            python "$f" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed

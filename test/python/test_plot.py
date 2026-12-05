@@ -623,6 +623,20 @@ def _have_render_stack():
     return True
 
 
+def _have_plot_stack():
+    """真正画图需要上游 hydroutils（渲染走它的 plot_ts）。
+
+    08-45 系列只测内部辅助函数，numpy 够；08-46 要跑完整渲染，缺 hydroutils
+    时必须跳过，否则 CI 的「精简依赖」任务会红在一个与代码无关的缺包上。
+    """
+    for name in ('numpy', 'matplotlib', 'PIL', 'hydroutils'):
+        try:
+            __import__(name)
+        except Exception:  # noqa: BLE001 - 缺包即跳过
+            return False
+    return True
+
+
 class TimeAxisReadabilityTest(PlotTestBase):
     """日期字符串 x 值必须走日期轴，不能退化成"每点一个刻度"的分类轴。
 
@@ -648,7 +662,7 @@ class TimeAxisReadabilityTest(PlotTestBase):
         first = plot._datetime_axis(['2020-01-01', '2020-01-02'])
         self.assertIsNone(plot._datetime_axis(first))
 
-    @unittest.skipUnless(_have_render_stack(), '需要 matplotlib + numpy + PIL（venv 环境）')
+    @unittest.skipUnless(_have_plot_stack(), '需要 hydroutils + matplotlib + numpy + PIL（venv 环境）')
     def test_tc_08_46_daily_series_keeps_few_x_ticks(self):
         rows = []
         for index in range(730):

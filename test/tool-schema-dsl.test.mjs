@@ -22,6 +22,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
@@ -38,7 +39,7 @@ await import('./shims/register-dsh-tools.mjs')
  * 用 `readdirSync` 动态发现 `src/packages/<pkg>/tools/`，避免每加一个能力域都要
  * 记得来这里补一行。
  */
-const PACKAGES_DIR = new URL('../src/packages/', import.meta.url).pathname
+const PACKAGES_DIR = fileURLToPath(new URL('../src/packages/', import.meta.url))
 const TOOLS_DIRS = readdirSync(PACKAGES_DIR, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => join(PACKAGES_DIR, entry.name, 'tools'))

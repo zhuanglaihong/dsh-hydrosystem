@@ -11,11 +11,12 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 
 import { LOCK_PACKAGES, KEY_PINS } from '../../src/env/lock.js'
 
-const LOCK_TXT = new URL('../../packaging/requirements.lock.txt', import.meta.url).pathname
+const LOCK_TXT = fileURLToPath(new URL('../../packaging/requirements.lock.txt', import.meta.url))
 
 /** 解析 `requirements.lock.txt`（与 scripts/sync-lock.mjs 同一算法）。 */
 function parseLockText(text) {
