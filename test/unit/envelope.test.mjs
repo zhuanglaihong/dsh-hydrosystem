@@ -9,7 +9,7 @@
  */
 
 import { describe, test } from 'node:test'
-import { expectPaths } from '../support/paths.mjs'
+import { expectPaths, expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 
 import {
@@ -46,7 +46,7 @@ describe('buildEnvelope（spec §3.1）', () => {
     assert.equal(envelope.schemaVersion, 1)
     assert.equal(envelope.operation, 'plot')
     assert.deepEqual(envelope.params, { a: 1 })
-    assert.equal(envelope.artifactDir, '/tmp/x')
+    expectPath(envelope.artifactDir, '/tmp/x')
   })
 
   test('TC-01-02 artifactDir 为空串 → 抛 INVALID_INPUT', () => {

@@ -6,6 +6,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 
 import { invokePython } from '../../src/bridge/invoke.js'
@@ -83,7 +84,7 @@ test('TC-01b-03 写入请求时剔除控制字段', async () => {
   const written = JSON.parse(f.calls.writeFile[0].text)
   assert.deepEqual(written.params, { a: 1 })
   assert.equal(written.operation, 'diagnose')
-  assert.equal(written.artifactDir, '/tmp/art')
+  expectPath(written.artifactDir, '/tmp/art')
 })
 
 test('TC-01b-04 脚本返回失败信封时抛 HydroToolError 并透传 code', async () => {

@@ -9,7 +9,7 @@
  */
 
 import { test } from 'node:test'
-import { expectPaths } from '../support/paths.mjs'
+import { expectPaths, expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve, join } from 'node:path'
 
@@ -503,7 +503,7 @@ test('TC-09-11 结果整形：converted 字段齐全、factor/单位回显、小
   assert.equal(item.max, 3.46)
   assert.equal(item.mean, 2.16)
   assert.deepEqual(item.inline, [0.86, 1.73, 2.59, 3.46])
-  assert.equal(item.path, H('/artifacts/demo/001/convert/series-abc12345/series.csv'))
+  expectPath(item.path, '/artifacts/demo/001/convert/series-abc12345/series.csv')
   assert.equal(item.artifactId, 'demo/001/convert/series-abc12345')
 })
 
@@ -588,8 +588,8 @@ test('TC-09-13 相对路径解析成绝对路径并下发 workspaceRoot', async 
   const { deps, calls } = makeDeps()
   await handleConvert({ input: { path: 'data/q.csv', column: 'q', unit: 'm^3/s' }, targetUnit: 'mm/d', area: 1000 }, deps)
   const params = calls.invoke[0].params
-  assert.equal(params.input.path, resolve('/ws', 'data', 'q.csv'))
-  assert.equal(params.workspaceRoot, resolve('/ws'))
+  expectPath(params.input.path, resolve('/ws', 'data', 'q.csv'))
+  expectPath(params.workspaceRoot, resolve('/ws'))
   assert.equal(params.allowDataOutsideWorkspace, false)
   assert.equal(params.maxInputBytes, 268435456)
   assert.equal(calls.workspace.length, 1)
@@ -613,7 +613,7 @@ test('TC-09-13c allowDataOutsideWorkspace=true：工作区外路径放行', asyn
     config: { maxInlineSamples: 4096, allowDataOutsideWorkspace: true, maxInputBytes: 2048 },
   })
   await handleConvert({ input: { path: '/data/outside/q.csv', unit: 'm^3/s' }, targetUnit: 'mm/d', area: 1 }, deps)
-  assert.equal(calls.invoke[0].params.input.path, resolve('/data', 'outside', 'q.csv'))
+  expectPath(calls.invoke[0].params.input.path, resolve('/data', 'outside', 'q.csv'))
   assert.equal(calls.invoke[0].params.allowDataOutsideWorkspace, true)
   assert.equal(calls.invoke[0].params.maxInputBytes, 2048)
 })
@@ -629,8 +629,8 @@ test('TC-09-14 产物编排：staging → invoke(带 artifactDir) → commit →
   assert.deepEqual(calls.order, ['find', 'newStaging', 'invoke', 'commit', 'mirror'])
 
   const invoke = calls.invoke[0]
-  assert.equal(invoke.params.outputDir, '/cache/tmp/staging-1', 'Python 必须把 series.csv 写进 staging')
-  assert.equal(invoke.artifactDir, '/cache/tmp/staging-1')
+  expectPath(invoke.params.outputDir, '/cache/tmp/staging-1', 'Python 必须把 series.csv 写进 staging')
+  expectPath(invoke.artifactDir, '/cache/tmp/staging-1')
 
   const find = calls.artifacts.find((entry) => entry.name === 'find')
   assert.ok(find, 'reuse 默认 true：必须先查一次是否命中')
@@ -640,7 +640,7 @@ test('TC-09-14 产物编排：staging → invoke(带 artifactDir) → commit →
   const commit = calls.artifacts.find((entry) => entry.name === 'commit')
   assert.ok(commit, '必须调用 commit')
   const commitInput = commit.args[0]
-  assert.equal(commitInput.stagingDir, '/cache/tmp/staging-1')
+  expectPath(commitInput.stagingDir, '/cache/tmp/staging-1')
   assert.equal(commitInput.class, 'convert')
   assert.equal(commitInput.kind, 'series')
   assert.equal(commitInput.dataset, 'demo')
@@ -652,7 +652,7 @@ test('TC-09-14 产物编排：staging → invoke(带 artifactDir) → commit →
   // 指纹必须含"读哪一列/用哪个时间列"：只放 path 会让"同文件换列"命中旧产物，
   // 从而把旧列的数据当成新结果返回（审阅阻塞项）。
   // 本夹具只给了 path/column/unit（源单位 m^3/s）；有 timeColumn/basinId 时也会进指纹。
-  assert.deepEqual(commitInput.inputs, [
+  expectPaths(commitInput.inputs, [
     { path: '/ws/q.csv', column: 'q', unit: 'm^3/s' },
   ])
   assert.deepEqual(commitInput.payloads, [{ name: 'series.csv', bytes: 128 }])
@@ -662,7 +662,7 @@ test('TC-09-14 产物编排：staging → invoke(带 artifactDir) → commit →
   assert.ok(mirror, '必须调用 mirror（convert 类不镜像，但契约要求调用）')
   assert.equal(mirror.args[0].artifactId, 'demo/001/convert/series-abc12345')
 
-  assert.equal(result.converted[0].path, H('/artifacts/demo/001/convert/series-abc12345/series.csv'))
+  expectPath(result.converted[0].path, '/artifacts/demo/001/convert/series-abc12345/series.csv')
 })
 
 test('TC-09-14b commit 返回的 meta 缺 dir/path：artifactId 保留，path 缺省并写 warning', async () => {
@@ -694,7 +694,7 @@ test('TC-09-14b2 兼容旧形状：commit 的 meta 不含 dir 时，用 find 返
     }),
   })
   const result = await handleConvert(validArgs({ dataset: 'demo' }), deps)
-  assert.equal(result.converted[0].path, H('/artifacts/demo/002/convert/series-cafebabe/series.csv'))
+  expectPath(result.converted[0].path, '/artifacts/demo/002/convert/series-cafebabe/series.csv')
   assert.equal(result.converted[0].artifactId, 'demo/002/convert/series-cafebabe')
   assert.equal(
     result.warnings.some((line) => line.includes('path')),
@@ -745,7 +745,7 @@ test('TC-09-15 reuse 命中：重算并覆盖同一槽位，path 必须与新统
   assert.ok(commitCall !== undefined, '命中路径也必须 commit（覆盖同一槽位）')
   assert.equal(commitCall.args[0].force, true, '覆盖同一槽位必须带 force')
   assert.equal(result.converted[0].artifactId, '_adhoc/001/convert/series-abc12345')
-  assert.equal(result.converted[0].path, H('/artifacts/demo/001/convert/series-abc12345/series.csv'))
+  expectPath(result.converted[0].path, '/artifacts/demo/001/convert/series-abc12345/series.csv')
   assert.deepEqual(result.converted[0].inline, [0.86, 1.73, 2.59, 3.46])
   const warning = result.warnings.find((line) => /输入指纹相同/.test(line))
   assert.ok(warning !== undefined, `命中 warning 必须点明“输入指纹相同”：${JSON.stringify(result.warnings)}`)
@@ -901,7 +901,7 @@ test('TC-09-14b3 force/reuse:false 时没有 find 的 location：commit 返回�
   const result = await handleConvert(validArgs({ force: true }), deps)
 
   assert.equal(calls.order.includes('find'), false, 'force:true 必须跳过 find（没有 location 可借）')
-  assert.equal(
+  expectPath(
     result.converted[0].path,
     '/artifacts/demo/003/convert/series-feedface/series.csv',
     '必须用 commit 返回的 dir + files[0].name 拼出 path',

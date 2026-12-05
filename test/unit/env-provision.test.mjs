@@ -9,6 +9,7 @@
  */
 
 import { test, describe } from 'node:test'
+import { expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -1004,7 +1005,7 @@ describe('TC-04-14 probeCapabilities 推导 plotKinds', () => {
     })
     await probeCapabilities({ python: '/venv/bin/python', io })
     assert.equal(io.runs.length, 1)
-    assert.equal(io.runs[0].argv[0], '/venv/bin/python')
+    expectPath(io.runs[0].argv[0], '/venv/bin/python')
     assert.ok(io.runs[0].argv[1].endsWith(path.join('python', 'probe.py')))
   })
 

@@ -14,7 +14,7 @@
  */
 
 import { test } from 'node:test'
-import { expectPaths, posixPath } from '../support/paths.mjs'
+import { expectPaths, posixPath, expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 
@@ -346,7 +346,7 @@ test('TC-13-12 dataset 形态：物化路径必须在插件自有根里', async 
   // 在 hydro_qc 里等于完全不能用。
   const request = calls.invoke[0]
   assert.equal(request.params.input.form, 'path')
-  assert.equal(request.params.input.path, '/cache/series/abc.csv')
+  expectPath(request.params.input.path, '/cache/series/abc.csv')
 
   const { deps: bad } = makeDeps({
     config: { allowDataOutsideWorkspace: false, cacheRoot: '/cache' },
@@ -418,8 +418,8 @@ test('TC-13-16 check 请求组装与结果整形', async () => {
   assert.equal(request.params.parameters.constantRun, 10)
   assert.deepEqual(request.params.timeRange, ['2014-01-01', '2014-06-30'])
   assert.equal(request.params.input.form, 'path')
-  assert.equal(request.params.input.path, resolve('/ws', 'data', 'q.csv'))
-  assert.equal(request.params.workspaceRoot, '/ws')
+  expectPath(request.params.input.path, resolve('/ws', 'data', 'q.csv'))
+  expectPath(request.params.workspaceRoot, '/ws')
   assert.equal(request.params.maxInputBytes, 268435456)
 
   expectPaths(result.input, { form: 'path', path: '/ws/data/q.csv' })
@@ -455,7 +455,7 @@ test('TC-13-17 clean 落产物：staging → commit(qc/clean) → artifactId', a
   const result = await handleQcAction({ action: 'clean', input: { path: 'q.csv' } }, deps)
   assert.equal(calls.invoke.length, 1)
   assert.equal(calls.invoke[0].operation, 'qc-clean')
-  assert.equal(calls.invoke[0].params.artifactDir, '/tmp/staging-qc')
+  expectPath(calls.invoke[0].params.artifactDir, '/tmp/staging-qc')
   assert.equal(calls.invoke[0].params.fix, 'mask')
 
   const findCall = calls.artifacts.find((item) => item.name === 'find')

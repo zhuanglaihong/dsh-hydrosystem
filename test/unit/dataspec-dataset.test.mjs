@@ -11,7 +11,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { expectPaths } from '../support/paths.mjs'
+import { expectPaths, expectPath } from '../support/paths.mjs'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -107,7 +107,7 @@ test('TC-12-29 hydro_inspect：dataset 形态被物化成 path 再下发', async
   })
   assert.equal(calls.invoke.length, 1)
   const sent = calls.invoke[0].params.input
-  assert.equal(sent.path, '/cache/hydrosystem/series/abcdef0123456789.csv')
+  expectPath(sent.path, '/cache/hydrosystem/series/abcdef0123456789.csv')
   // 列名必须跟着换成物化后的列，否则 Python 找不到 flow 列
   assert.equal(sent.column, 'value')
   assert.equal(sent.timeColumn, 'time')
@@ -125,7 +125,7 @@ test('TC-12-30 hydro_inspect：path 形态完全不触发物化', async () => {
 
   await handleInspect({ input: { path: 'data/q.csv' } }, deps)
   assert.equal(calls.resolve.length, 0)
-  assert.equal(calls.invoke[0].params.input.path, resolve('/ws', 'data', 'q.csv'))
+  expectPath(calls.invoke[0].params.input.path, resolve('/ws', 'data', 'q.csv'))
 })
 
 /* ------------------------------------------------------------------ *
@@ -169,23 +169,23 @@ test('TC-12-33 物化缓存在工作区外，但必须被允许（否则 dataset
   const config = { cacheRoot: '/cache/hydrosystem' }
   const context = { workspaceRoot: '/ws', allowOutside: false, config }
 
-  assert.equal(materializedRoot(config), '/cache/hydrosystem/series')
-  assert.equal(isSpecPathAllowed('/cache/hydrosystem/series/abc.csv', context), true)
-  assert.equal(isSpecPathAllowed('/ws/data/q.csv', context), true)
+  expectPath(materializedRoot(config), '/cache/hydrosystem/series')
+  expectPath(isSpecPathAllowed('/cache/hydrosystem/series/abc.csv', context), true)
+  expectPath(isSpecPathAllowed('/ws/data/q.csv', context), true)
   // 只豁免 series 子目录，不放宽整个 cacheRoot
-  assert.equal(isSpecPathAllowed('/cache/hydrosystem/matplotlib/font.json', context), false)
+  expectPath(isSpecPathAllowed('/cache/hydrosystem/matplotlib/font.json', context), false)
   // 工作区外、缓存外 → 拒绝
-  assert.equal(isSpecPathAllowed('/etc/passwd', context), false)
+  expectPath(isSpecPathAllowed('/etc/passwd', context), false)
   // 用户显式允许越界时一切放行
-  assert.equal(isSpecPathAllowed('/etc/passwd', { ...context, allowOutside: true }), true)
+  expectPath(isSpecPathAllowed('/etc/passwd', { ...context, allowOutside: true }), true)
   // 没有 cacheRoot（老配置）时不影响原有行为
-  assert.equal(isSpecPathAllowed('/cache/hydrosystem/series/abc.csv', { workspaceRoot: '/ws', allowOutside: false }), false)
+  expectPath(isSpecPathAllowed('/cache/hydrosystem/series/abc.csv', { workspaceRoot: '/ws', allowOutside: false }), false)
 })
 
 test('TC-12-34 前缀相同但不同目录不算在内（/ws-evil 不在 /ws 下）', () => {
   const context = { workspaceRoot: '/ws', allowOutside: false, config: { cacheRoot: '/cache/hydrosystem' } }
-  assert.equal(isSpecPathAllowed('/ws-evil/q.csv', context), false)
-  assert.equal(isSpecPathAllowed('/cache/hydrosystem/series-evil/q.csv', context), false)
+  expectPath(isSpecPathAllowed('/ws-evil/q.csv', context), false)
+  expectPath(isSpecPathAllowed('/cache/hydrosystem/series-evil/q.csv', context), false)
 })
 
 test('TC-12-40 materializedRoots 返回要下发给 Python 的白名单（真机事故：只豁免 JS 侧不够）', () => {
@@ -222,7 +222,7 @@ test('TC-12-42 四个工具的 logic 都必须把 allowedRoots 真正放进 Pyth
 test('TC-12-43 产物库根目录也算可信来源（series 产物要能读回来喂 diagnose/plot）', () => {
   const config = { cacheRoot: '/cache/hydrosystem', artifactsDir: '/store/artifacts' }
 
-  assert.equal(artifactsRootOf(config), '/store/artifacts')
+  expectPath(artifactsRootOf(config), '/store/artifacts')
   assert.equal(artifactsRootOf({}), null)
   assert.equal(artifactsRootOf({ artifactsDir: 'relative/artifacts' }), null)
 
@@ -230,18 +230,18 @@ test('TC-12-43 产物库根目录也算可信来源（series 产物要能读回�
   expectPaths(readableRoots({ cacheRoot: '/c' }), ['/c/series'])
   assert.deepEqual(readableRoots({}), [])
   // 两者相同时不重复下发
-  assert.deepEqual(
+  expectPaths(
     readableRoots({ cacheRoot: '/x', artifactsDir: '/x/artifacts' }),
     ['/x/series', '/x/artifacts'],
   )
 
   const context = { workspaceRoot: '/ws', allowOutside: false, config }
-  assert.equal(
+  expectPath(
     isSpecPathAllowed('/store/artifacts/live-basin/_multi/series/read-ts-3a2a89e7/data.csv', context),
     true,
     'hydro_series 的产物在产物库里，必须能读回来',
   )
   // 只豁免到 artifactsDir 这一层，不是整个 $DSH_HOME
-  assert.equal(isSpecPathAllowed('/store/venv/bin/python', context), false)
-  assert.equal(isSpecPathAllowed('/store/artifacts-evil/q.csv', context), false)
+  expectPath(isSpecPathAllowed('/store/venv/bin/python', context), false)
+  expectPath(isSpecPathAllowed('/store/artifacts-evil/q.csv', context), false)
 })

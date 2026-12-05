@@ -6,7 +6,7 @@
  * 落产物」整条链路跑一遍，不需要真 venv、不需要真数据集。
  */
 import test from 'node:test'
-import { expectPaths } from '../support/paths.mjs'
+import { expectPaths, expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
@@ -226,12 +226,12 @@ test('TC-15-28 calibrate 请求体：op/model/periods/reader/uri + 九项指标'
   assert.equal(call.params.model, 'gr4j')
   assert.equal(call.params.loss, 'KGE')
   assert.equal(call.params.reader, 'camels_us')
-  assert.equal(call.params.uri, '/data')
+  expectPath(call.params.uri, '/data')
   assert.deepEqual(call.params.timeUnits, ['1D'])
   assert.equal(call.params.warmupLength, 200)
   assert.equal(call.params.metrics.length, 9)
   assert.equal(call.options.timeoutMs, 1000)
-  assert.equal(call.options.artifactDir, '/staging/abc')
+  expectPath(call.options.artifactDir, '/staging/abc')
 })
 
 test('TC-15-29 calibrate 结果整形：物理参数 + 九项指标 + 产物', async () => {
@@ -267,7 +267,7 @@ test('TC-15-29 calibrate 结果整形：物理参数 + 九项指标 + 产物', a
   }
 
   assert.equal(result.artifacts.length, 2)
-  assert.equal(result.artifacts[0].path, H('/artifacts/demo/01052500/calibration/run-deadbeef/simulated_series.csv'))
+  expectPath(result.artifacts[0].path, '/artifacts/demo/01052500/calibration/run-deadbeef/simulated_series.csv')
   const commit = committed[0]
   assert.equal(commit.class, 'calibration')
   assert.equal(commit.kind, 'gr4j-SCE_UA')
@@ -726,7 +726,7 @@ test('TC-15-55 paramRangeFile 的内容哈希进复用键（换文件不能命�
   }
   await handleCalibrate({ ...BASE, paramRangeFile: '/data/range.yaml' }, deps)
   assert.match(String(seen[0].paramRangeFileSha256), /^sha256:[0-9a-f]{64}$/)
-  assert.equal(calls[0].params.paramRangeFile, '/data/range.yaml')
+  expectPath(calls[0].params.paramRangeFile, '/data/range.yaml')
 
   // 同一路径但内容不同 → 哈希不同（这正是「换文件却命中旧产物」的根源）
   const other = makeDeps({ io: { fs: { readFileBytes: async () => new TextEncoder().encode('different') } } })

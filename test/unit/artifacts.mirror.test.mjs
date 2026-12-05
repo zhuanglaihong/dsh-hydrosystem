@@ -7,7 +7,7 @@
  */
 
 import { test } from 'node:test'
-import { expectPaths } from '../support/paths.mjs'
+import { expectPaths, expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 
 import { mirrorArtifact } from '../../src/artifacts/mirror.js'
@@ -193,7 +193,7 @@ test('TC-03-19 plot 类复制到工作区 .dsh-hydrosystem 并写自忽略 .giti
   })
 
   assert.equal(result.mirrored, true)
-  assert.equal(posix(result.workspacePath), '/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png')
+  expectPath(posix(result.workspacePath), '/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png')
   expectPaths(result.paths.map(posix), ['/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png'])
   assert.deepEqual(result.warnings, [])
   assert.equal(await io.fs.readFile(posix(result.workspacePath)), 'AAAAA')
@@ -219,7 +219,7 @@ test('TC-03-19b 幂等：目标已存在且大小相同则跳过（不重写）'
   })
   assert.equal(second.mirrored, true)
   assert.equal(io.state.copyCalls, before, '同尺寸应跳过复制')
-  assert.equal(await io.fs.readFile('/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png'), 'AAAAA')
+  expectPath(await io.fs.readFile('/ws/.dsh-hydrosystem/plot/demo/001/timeseries-a1b2c3d4.png'), 'AAAAA')
 })
 
 test('TC-03-19c 非镜像类 / workspaceRoot 为 null / enabled:false 都跳过且不报错', async () => {
@@ -256,7 +256,7 @@ test('TC-03-19c 非镜像类 / workspaceRoot 为 null / enabled:false 都跳过�
     enabled: false,
   })
   assert.equal(disabled.mirrored, false)
-  assert.equal(await io.fs.exists('/ws/.dsh-hydrosystem'), false, '未启用时不应创建镜像目录')
+  expectPath(await io.fs.exists('/ws/.dsh-hydrosystem'), false, '未启用时不应创建镜像目录')
 })
 
 test('TC-03-19d 复制失败只写 warnings，绝不抛错', async () => {
@@ -299,6 +299,6 @@ test('TC-03-19e 多图产物：paths 全给，workspacePath 取首图；_adhoc d
     workspaceRoot: '/ws',
   })
   assert.equal(result.paths.length, 2)
-  assert.equal(posix(result.workspacePath), '/ws/.dsh-hydrosystem/plot/_adhoc-9f8e7d6c/001/timeseries-a1b2c3d4.png')
+  expectPath(posix(result.workspacePath), '/ws/.dsh-hydrosystem/plot/_adhoc-9f8e7d6c/001/timeseries-a1b2c3d4.png')
   assert.ok(result.paths.map(posix).includes('/ws/.dsh-hydrosystem/plot/_adhoc-9f8e7d6c/001/timeseries-a1b2c3d4.svg'))
 })

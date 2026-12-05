@@ -6,6 +6,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 
 import { computeContentKey, fingerprintFile, normalizeParams } from '../../src/artifacts/keys.js'
@@ -234,7 +235,7 @@ test('TC-03-06b 空 inputs（纯参数产物）也能算 key', () => {
 test('TC-03-07 mtime-size 策略只含 bytes + mtime', async () => {
   const io = fakeIo()
   const fingerprint = await fingerprintFile('/a.csv', 'mtime-size', io)
-  assert.equal(fingerprint.path, '/a.csv')
+  expectPath(fingerprint.path, '/a.csv')
   assert.equal(fingerprint.bytes, 20)
   assert.equal(fingerprint.mtime, '2026-01-01T00:00:00.000Z')
   assert.equal(fingerprint.sha256, undefined)

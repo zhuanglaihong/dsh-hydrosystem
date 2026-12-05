@@ -6,6 +6,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
@@ -81,8 +82,8 @@ test('TC-03-10 单流域槽位：目录形状与 artifactId', () => {
     contentKey: KEY,
     scope: 'single-basin',
   })
-  assert.equal(artifactRoot(CONFIG), join('/data', 'artifacts'))
-  assert.equal(location.dir, join('/data', 'artifacts', 'demo', '001', 'plot', `timeseries-${KEY8}`))
+  expectPath(artifactRoot(CONFIG), join('/data', 'artifacts'))
+  expectPath(location.dir, join('/data', 'artifacts', 'demo', '001', 'plot', `timeseries-${KEY8}`))
   assert.equal(location.artifactId, `demo/001/plot/timeseries-${KEY8}`)
   assert.equal(location.key8, KEY8)
   assert.equal(location.scope, undefined, 'scope 不是返回值的一部分')
@@ -108,7 +109,7 @@ test('TC-03-11 跨流域用 _multi；scope 与 basin 不一致 → INVALID_INPUT
     contentKey: KEY,
     scope: 'multi-basin',
   })
-  assert.equal(multi.dir, join('/data', 'artifacts', 'demo', '_multi', 'plot', `ecdf-${KEY8}`))
+  expectPath(multi.dir, join('/data', 'artifacts', 'demo', '_multi', 'plot', `ecdf-${KEY8}`))
 
   assert.throws(
     () =>
@@ -223,17 +224,17 @@ test('TC-03-12c _adhoc 形态的 dataset 段透传到 artifactId', () => {
 
 test('TC-03-21 配置了 artifactsDir 时优先使用它', () => {
   const config = { dataRoot: '/data', hydrosystemRoot: '/repo', artifactsDir: '/repo/artifacts' }
-  assert.equal(artifactRoot(config), '/repo/artifacts')
+  expectPath(artifactRoot(config), '/repo/artifacts')
 })
 
 test('TC-03-21b 未配置 artifactsDir 时回退 dataRoot/artifacts（向后兼容旧布局与旧测试）', () => {
-  assert.equal(artifactRoot({ dataRoot: '/data' }), join('/data', 'artifacts'))
-  assert.equal(artifactRoot({ dataRoot: '/data', artifactsDir: '' }), join('/data', 'artifacts'))
-  assert.equal(artifactRoot({ dataRoot: '/data', artifactsDir: '   ' }), join('/data', 'artifacts'))
+  expectPath(artifactRoot({ dataRoot: '/data' }), join('/data', 'artifacts'))
+  expectPath(artifactRoot({ dataRoot: '/data', artifactsDir: '' }), join('/data', 'artifacts'))
+  expectPath(artifactRoot({ dataRoot: '/data', artifactsDir: '   ' }), join('/data', 'artifacts'))
 })
 
 test('TC-03-21c artifactsDir 为数字/对象等非字符串时不得静默变成路径', () => {
-  assert.equal(artifactRoot(/** @type {any} */ ({ dataRoot: '/data', artifactsDir: 42 })), join('/data', 'artifacts'))
+  expectPath(artifactRoot(/** @type {any} */ ({ dataRoot: '/data', artifactsDir: 42 })), join('/data', 'artifacts'))
 })
 
 test('TC-03-22 既无 artifactsDir 又无 dataRoot → INTERNAL', () => {
@@ -248,5 +249,5 @@ test('TC-03-22 既无 artifactsDir 又无 dataRoot → INTERNAL', () => {
 })
 
 test('TC-03-22b artifactsDir 存在时即使没有 dataRoot 也能定位产物根', () => {
-  assert.equal(artifactRoot({ artifactsDir: '/repo/artifacts' }), '/repo/artifacts')
+  expectPath(artifactRoot({ artifactsDir: '/repo/artifacts' }), '/repo/artifacts')
 })

@@ -6,6 +6,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { join, sep } from 'node:path'
 
@@ -230,8 +231,8 @@ test('TC-03-20c 只删布局内的槽位：根下杂项目录不动', async () =
 
   const result = await pruneArtifacts({ config: CONFIG, io })
   assert.deepEqual(result.deleted, [])
-  assert.equal(await io.fs.exists('/data/artifacts/junk/x/file.txt'), true)
-  assert.equal(await io.fs.exists('/data/artifacts/README.txt'), true)
+  expectPath(await io.fs.exists('/data/artifacts/junk/x/file.txt'), true)
+  expectPath(await io.fs.exists('/data/artifacts/README.txt'), true)
 })
 
 test('TC-03-20d keepPerKey 同 key 只留最新 N 份（reason=keepPerKey）', async () => {

@@ -17,7 +17,7 @@
  */
 
 import { test } from 'node:test'
-import { expectPaths } from '../support/paths.mjs'
+import { expectPaths, expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 
@@ -169,8 +169,8 @@ test('TC-07-01 正常内联两组：metrics 只含请求的三项，nValid/nMiss
   // 请求体：operation + 归一后的 params + 接线层给的解释器/脚本路径
   const sent = calls.invoke[0]
   assert.equal(sent.operation, 'diagnose')
-  assert.equal(sent.python, '/tmp/venv/bin/python')
-  assert.equal(sent.script, '/pkg/python/diagnose.py')
+  expectPath(sent.python, '/tmp/venv/bin/python')
+  expectPath(sent.script, '/pkg/python/diagnose.py')
   assert.deepEqual(sent.params.metrics, DEFAULT_METRICS)
   assert.equal(sent.params.missingPolicy, 'error')
   assert.deepEqual(sent.params.observed, { inline: [1, 2, 3, 4] })
@@ -570,7 +570,7 @@ test('TC-07-12f 合法文件路径：扩展名大小写不敏感，params 只保
     simulated: { path: 'data/sim.npz', column: 'q' },
   }), deps)
   // R15：相对路径先解析成「会话工作目录 + 相对路径」的绝对路径再下发
-  assert.deepEqual(calls.invoke[0].params.observed, {
+  expectPaths(calls.invoke[0].params.observed, {
     path: '/ws/data/OBS.CSV',
     column: 'q',
     timeColumn: 'date',
@@ -578,7 +578,7 @@ test('TC-07-12f 合法文件路径：扩展名大小写不敏感，params 只保
     unit: 'mm/d',
   })
   expectPaths(calls.invoke[0].params.simulated, { path: '/ws/data/sim.npz', column: 'q' })
-  assert.equal(calls.invoke[0].params.workspaceRoot, '/ws', 'Python 侧要拿同一个 root 做 realpath 复核')
+  expectPath(calls.invoke[0].params.workspaceRoot, '/ws', 'Python 侧要拿同一个 root 做 realpath 复核')
 })
 
 test('TC-07-12g 接线缺失（invokePython / paths）：INTERNAL 而不是炸穿宿主', async () => {
@@ -633,9 +633,9 @@ test('TC-07-13a 相对路径按会话工作目录解析成绝对路径再下发'
   }), deps)
 
   const params = calls.invoke[0].params
-  assert.equal(params.observed.path, resolve('/ws', 'data', 'obs.csv'), '相对路径必须以会话工作目录为基准')
-  assert.equal(params.simulated.path, resolve('/ws', 'data', 'sim.csv'))
-  assert.equal(params.workspaceRoot, '/ws', 'Python 侧需要用同一个 root 复核 realpath 边界')
+  expectPath(params.observed.path, resolve('/ws', 'data', 'obs.csv'), '相对路径必须以会话工作目录为基准')
+  expectPath(params.simulated.path, resolve('/ws', 'data', 'sim.csv'))
+  expectPath(params.workspaceRoot, '/ws', 'Python 侧需要用同一个 root 复核 realpath 边界')
   assert.equal(params.allowDataOutsideWorkspace, false)
   assert.equal(params.maxInputBytes, 268435456, '默认 256 MiB 必须显式下发给 Python')
   assert.equal(calls.workspace.length, 1, '解析路径前必须向 workingDirectory 服务取一次目录')
@@ -648,7 +648,7 @@ test('TC-07-13b 绝对路径落在工作区内：放行', async () => {
     observed: { path: '/ws/data/obs.csv', column: 'q' },
     simulated: { inline: [1, 2, 3, 4] },
   }), deps)
-  assert.equal(calls.invoke[0].params.observed.path, resolve('/ws', 'data', 'obs.csv'))
+  expectPath(calls.invoke[0].params.observed.path, resolve('/ws', 'data', 'obs.csv'))
 })
 
 test('TC-07-13c 相对路径越界 / 绝对路径在工作区外：INVALID_INPUT，不起 Python', async () => {
@@ -661,7 +661,7 @@ test('TC-07-13c 相对路径越界 / 绝对路径在工作区外：INVALID_INPUT
     'INVALID_INPUT',
   )
   assert.match(escape.message, /越界/)
-  assert.equal(escape.details.workspaceRoot, '/ws')
+  expectPath(escape.details.workspaceRoot, '/ws')
   assert.equal(calls.invoke.length, 0)
 
   const absolute = await expectHydroError(
@@ -683,7 +683,7 @@ test('TC-07-13d config.allowDataOutsideWorkspace=true：工作区外绝对路径
     observed: { path: '/data/outside/obs.csv', column: 'q' },
     simulated: { inline: [1, 2, 3, 4] },
   }), deps)
-  assert.equal(calls.invoke[0].params.observed.path, '/data/outside/obs.csv')
+  expectPath(calls.invoke[0].params.observed.path, '/data/outside/obs.csv')
   assert.equal(calls.invoke[0].params.allowDataOutsideWorkspace, true)
   assert.equal(calls.invoke[0].params.maxInputBytes, 1024, '配置的 maxInputBytes 必须透传')
 })

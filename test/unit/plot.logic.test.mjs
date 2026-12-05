@@ -12,7 +12,7 @@
  */
 
 import { test } from 'node:test'
-import { expectPaths } from '../support/paths.mjs'
+import { expectPaths, expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
@@ -443,7 +443,7 @@ test('TC-08-17 未命中 → newStaging → invokePython(artifactDir) → commit
 
   assert.equal(calls.staging, 1)
   assert.equal(calls.invoke.length, 1)
-  assert.equal(calls.invoke[0].artifactDir, '/cache/tmp/s1', 'Python 必须写进本次 staging 目录')
+  expectPath(calls.invoke[0].artifactDir, '/cache/tmp/s1', 'Python 必须写进本次 staging 目录')
   assert.equal(calls.invoke[0].operation, 'plot')
   assert.equal(calls.commit.length, 1)
   assert.deepEqual(
@@ -557,8 +557,8 @@ test('TC-08-21b workspaceRoot 为空时回退 workingDirectory 服务，并把�
   deps.workingDirectory = { ensure: async () => '/ws-from-service' }
   await handlePlot({ kind: 'timeseries', series: [{ path: 'data/001.csv', column: 'q' }] }, deps)
 
-  assert.equal(calls.invoke[0].params.series[0].input.path, resolve('/ws-from-service', 'data', '001.csv'))
-  assert.equal(calls.invoke[0].params.workspaceRoot, '/ws-from-service')
+  expectPath(calls.invoke[0].params.series[0].input.path, resolve('/ws-from-service', 'data', '001.csv'))
+  expectPath(calls.invoke[0].params.workspaceRoot, '/ws-from-service')
   expectPaths(calls.mirrorOptions[0], { workspaceRoot: '/ws-from-service' })
 })
 

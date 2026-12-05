@@ -605,7 +605,7 @@ test('TC-05-13b datasets：非空时透传字段并统计 total', async () => {
   const result = await handleWorkspaceAction({ action: 'datasets' }, deps)
 
   assert.equal(result.total, 1)
-  assert.deepEqual(result.items[0], {
+  expectPaths(result.items[0], {
     id: 'demo',
     kind: 'selfmade',
     reader: 'selfmade',

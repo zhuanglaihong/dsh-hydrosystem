@@ -13,7 +13,7 @@
  */
 
 import { test } from 'node:test'
-import { expectPaths } from '../support/paths.mjs'
+import { expectPaths, expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 
@@ -166,15 +166,15 @@ test('TC-06-01 正常调用：结果严格是 spec §2.2 的六个键，参数�
 
   const sent = calls.invoke[0]
   assert.equal(sent.operation, 'inspect')
-  assert.equal(sent.python, '/tmp/venv/bin/python')
-  assert.equal(sent.script, '/pkg/python/inspect_data.py')
+  expectPath(sent.python, '/tmp/venv/bin/python')
+  expectPath(sent.script, '/pkg/python/inspect_data.py')
   assert.equal(sent.params.format, 'csv')
   assert.equal(sent.params.timeColumn, 'date')
   assert.deepEqual(sent.params.valueColumns, ['q'])
   assert.equal(sent.params.delimiter, ';')
   assert.equal(sent.params.unit, 'mm/d')
   expectPaths(sent.params.input, { path: '/ws/data/q.csv' })
-  assert.equal(sent.params.workspaceRoot, '/ws')
+  expectPath(sent.params.workspaceRoot, '/ws')
   assert.equal(sent.params.allowDataOutsideWorkspace, false)
   assert.equal(sent.params.maxInputBytes, 268435456)
   assert.equal(sent.params.maxColumns, 500, 'D4：列数上限必须随请求下发（默认 500）')
@@ -197,7 +197,7 @@ test('TC-06-01c valueColumns 去重、保持请求顺序；input 内的兼容字
     valueColumns: ['q', 'q', 'sim'],
   }), deps)
   assert.deepEqual(calls.invoke[0].params.valueColumns, ['q', 'sim'])
-  assert.deepEqual(calls.invoke[0].params.input, {
+  expectPaths(calls.invoke[0].params.input, {
     path: '/ws/q.csv', column: 'q', basinId: '001',
   })
 })
@@ -428,8 +428,8 @@ test('TC-06-08c env.status 抛错 / 未接线：归为 ENV_NOT_READY 而不是 I
 test('TC-06-09 相对路径按会话工作目录解析成绝对路径再下发', async () => {
   const { deps, calls } = makeDeps()
   await handleInspect({ input: { path: 'data/q.csv' } }, deps)
-  assert.equal(calls.invoke[0].params.input.path, resolve('/ws', 'data', 'q.csv'))
-  assert.equal(calls.invoke[0].params.workspaceRoot, '/ws')
+  expectPath(calls.invoke[0].params.input.path, resolve('/ws', 'data', 'q.csv'))
+  expectPath(calls.invoke[0].params.workspaceRoot, '/ws')
   assert.equal(calls.workspace.length, 1, '解析路径前必须向 workingDirectory 取一次目录')
   assert.equal(calls.workspace[0].agent, deps.agent)
 })
@@ -437,14 +437,14 @@ test('TC-06-09 相对路径按会话工作目录解析成绝对路径再下发',
 test('TC-06-09b 绝对路径落在工作区内放行；越界 INVALID_INPUT 且不起 Python', async () => {
   const { deps, calls } = makeDeps()
   await handleInspect({ input: { path: '/ws/data/q.csv' } }, deps)
-  assert.equal(calls.invoke[0].params.input.path, resolve('/ws', 'data', 'q.csv'))
+  expectPath(calls.invoke[0].params.input.path, resolve('/ws', 'data', 'q.csv'))
 
   const escape = await expectHydroError(
     () => handleInspect({ input: { path: '../outside/secret.csv' } }, deps),
     'INVALID_INPUT',
   )
   assert.match(escape.message, /越界/)
-  assert.equal(escape.details.workspaceRoot, '/ws')
+  expectPath(escape.details.workspaceRoot, '/ws')
   assert.equal(calls.invoke.length, 1)
 
   const absolute = await expectHydroError(
@@ -459,7 +459,7 @@ test('TC-06-09c allowDataOutsideWorkspace=true：工作区外绝对路径放行'
     config: { maxInlineSamples: 4096, allowDataOutsideWorkspace: true, maxInputBytes: 1024 },
   })
   await handleInspect({ input: { path: '/data/outside/q.csv' } }, deps)
-  assert.equal(calls.invoke[0].params.input.path, '/data/outside/q.csv')
+  expectPath(calls.invoke[0].params.input.path, '/data/outside/q.csv')
   assert.equal(calls.invoke[0].params.allowDataOutsideWorkspace, true)
   assert.equal(calls.invoke[0].params.maxInputBytes, 1024)
 })

@@ -8,6 +8,7 @@
  */
 
 import { test, describe } from 'node:test'
+import { expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 
@@ -173,7 +174,7 @@ describe('TC-04-01 显式 pythonPath 失败即报错，不降级', () => {
     assert.deepEqual(io.readdirs, [], '显式配置失败后不得扫描 dsh-runtimes')
     assert.equal(error.details.attempted.length, 1)
     assert.equal(error.details.attempted[0].source, 'config')
-    assert.equal(error.details.attempted[0].python, '/nope/python3')
+    expectPath(error.details.attempted[0].python, '/nope/python3')
   })
 
   test('TC-04-01 pythonPath 存在但版本 < 3.10 → 抛 ENV_NOT_READY，不降级', async () => {
@@ -209,7 +210,7 @@ describe('TC-04-01 显式 pythonPath 失败即报错，不降级', () => {
     io.fs.exists = async (p) => p === '/opt/py/bin/python3'
 
     const result = await locateBasePython({ config: makeConfig({ pythonPath: '/opt/py/bin/python3' }), io })
-    assert.equal(result.python, '/opt/py/bin/python3')
+    expectPath(result.python, '/opt/py/bin/python3')
     assert.equal(result.version, '3.11.9')
     assert.equal(result.source, 'config')
     assert.deepEqual(io.readdirs, [])

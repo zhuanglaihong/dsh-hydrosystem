@@ -33,6 +33,7 @@
  */
 
 import { test, before, after } from 'node:test'
+import { expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdir, open, rm, writeFile } from 'node:fs/promises'
@@ -985,8 +986,8 @@ test('TC-R18d JS 层：目录/不存在文件不做存在性检查，但相对�
     simulated: { path: 'no/such/dir/sim.csv', column: 'q' },
   }, deps)
   assert.equal(calls.length, 1, '扩展名合法、边界内即放行，存在性由 Python 判定')
-  assert.equal(calls[0].params.observed.path, resolve('/ws', 'no', 'such', 'dir', 'obs.csv'), 'R15：下发的必须是绝对路径')
-  assert.equal(calls[0].params.workspaceRoot, '/ws')
+  expectPath(calls[0].params.observed.path, resolve('/ws', 'no', 'such', 'dir', 'obs.csv'), 'R15：下发的必须是绝对路径')
+  expectPath(calls[0].params.workspaceRoot, '/ws')
 })
 
 test('TC-R18e JS 层：无扩展名路径的文案必须说明"（无扩展名）"，不得报成 "s"', async () => {

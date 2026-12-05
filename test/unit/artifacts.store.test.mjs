@@ -7,6 +7,7 @@
  */
 
 import { test } from 'node:test'
+import { expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { join, sep } from 'node:path'
 
@@ -440,8 +441,8 @@ test('TC-03-15 commitArtifact 把载荷与 meta.json 一起落到槽位，files[
   assert.deepEqual(meta.files, [{ name: 'figure.png', bytes: 7 }])
   assert.equal(await io.fs.readFile(join(location.dir, 'figure.png')), 'PAYLOAD')
   assert.ok(await io.fs.exists(join(location.dir, 'meta.json')))
-  assert.equal(await io.fs.exists('/cache/tmp/abc'), false, 'staging 应被 rename 掉')
-  assert.equal(await io.fs.exists('/cache/tmp'), true)
+  expectPath(await io.fs.exists('/cache/tmp/abc'), false, 'staging 应被 rename 掉')
+  expectPath(await io.fs.exists('/cache/tmp'), true)
 })
 
 test('TC-03-16 目标已存在时保留先到者并丢弃暂存（并发语义）', async () => {
@@ -480,7 +481,7 @@ test('TC-03-16 目标已存在时保留先到者并丢弃暂存（并发语义�
 
   assert.equal(second.createdAt, first.createdAt, '返回先到者的 meta')
   assert.equal(await io.fs.readFile(join(location.dir, 'figure.png')), 'FIRST')
-  assert.equal(await io.fs.exists('/cache/tmp/second'), false, '后到者的 staging 必须清掉')
+  expectPath(await io.fs.exists('/cache/tmp/second'), false, '后到者的 staging 必须清掉')
 })
 
 test('TC-03-16b rename 跨设备失败（EXDEV）时回退为复制 + 删 staging', async () => {
@@ -508,7 +509,7 @@ test('TC-03-16b rename 跨设备失败（EXDEV）时回退为复制 + 删 stagin
   assert.deepEqual(meta.files, [{ name: 'figure.png', bytes: 7 }])
   assert.equal(await io.fs.readFile(join(location.dir, 'figure.png')), 'PAYLOAD')
   assert.ok(await io.fs.exists(join(location.dir, 'meta.json')))
-  assert.equal(await io.fs.exists('/cache/tmp/abc'), false)
+  expectPath(await io.fs.exists('/cache/tmp/abc'), false)
 })
 
 test('TC-03-16c force:true 替换已存在的槽位', async () => {
@@ -569,7 +570,7 @@ test('TC-03-16d key8 撞车（contentKey 不同、目录相同）：不得静默
   assert.equal(await io.fs.readFile(join(location.dir, 'figure.png')), 'BBBBB', '槽位必须换成新载荷')
   const stored = await readMeta(location.dir, io)
   assert.equal(stored?.contentKey, keyB, '磁盘 meta 必须是新的 contentKey')
-  assert.equal(await io.fs.exists('/cache/tmp/b'), false, '不得残留 staging')
+  expectPath(await io.fs.exists('/cache/tmp/b'), false, '不得残留 staging')
 })
 
 test('TC-03-16e 半成品槽位（只有 meta.json.tmp、无载荷）：自愈重建，不永久 INTERNAL', async () => {
@@ -608,13 +609,13 @@ test('TC-03-16e 半成品槽位（只有 meta.json.tmp、无载荷）：自愈�
 test('TC-03-17 readMeta 对缺失/坏 JSON/未来 schemaVersion 返回 null', async () => {
   const io = createMemoryIo()
   await io.fs.mkdir('/slot')
-  assert.equal(await readMeta('/slot', io), null, '无 meta.json')
+  expectPath(await readMeta('/slot', io), null, '无 meta.json')
 
   await io.fs.writeFile('/slot/meta.json', '{not json')
-  assert.equal(await readMeta('/slot', io), null, '坏 JSON')
+  expectPath(await readMeta('/slot', io), null, '坏 JSON')
 
   await io.fs.writeFile('/slot/meta.json', JSON.stringify({ schemaVersion: 99 }))
-  assert.equal(await readMeta('/slot', io), null, '未来 schemaVersion')
+  expectPath(await readMeta('/slot', io), null, '未来 schemaVersion')
 })
 
 test('TC-03-17b writeMeta 原子写入（tmp + rename）且补齐 schemaVersion', async () => {
@@ -624,7 +625,7 @@ test('TC-03-17b writeMeta 原子写入（tmp + rename）且补齐 schemaVersion'
   const raw = await io.fs.readFile('/slot/meta.json')
   const parsed = JSON.parse(raw)
   assert.equal(parsed.schemaVersion, 1)
-  assert.equal(await io.fs.exists('/slot/meta.json.tmp'), false, '不得留下 tmp 文件')
+  expectPath(await io.fs.exists('/slot/meta.json.tmp'), false, '不得留下 tmp 文件')
 })
 
 /* ------------------------------------------------------------------ *

@@ -12,6 +12,7 @@
  */
 
 import { describe, test } from 'node:test'
+import { expectPath, expectPaths } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -87,7 +88,7 @@ describe('resolveDshHome（R3）', () => {
   })
 
   test('TC-02-02 env.DSH_HOME 非空 → 原样采用', () => {
-    assert.equal(resolveDshHome(ENV_CUSTOM_HOME), join('/opt', 'dsh'))
+    expectPath(resolveDshHome(ENV_CUSTOM_HOME), join('/opt', 'dsh'))
   })
 
   test("TC-02-03 env.DSH_HOME='   ' → 回退 ~/.dsh，不得返回空白串或 cwd", () => {
@@ -100,7 +101,7 @@ describe('resolveDshHome（R3）', () => {
   })
 
   test('R3 DSH_HOME 前后空白会被去掉后采用', () => {
-    assert.equal(resolveDshHome({ DSH_HOME: '  /opt/dsh  ' }), '/opt/dsh')
+    expectPath(resolveDshHome({ DSH_HOME: '  /opt/dsh  ' }), '/opt/dsh')
   })
 })
 
@@ -112,7 +113,7 @@ describe('defaultRoots（spec §2 默认列）', () => {
   test('TC-02-04 三个根分别是 data/state/cache 下的 hydrosystem', () => {
     assert.deepEqual(defaultRoots(ENV_NO_DSH_HOME), EXPECTED_ROOTS)
     // DSH_HOME 生效时同样按 data/state/cache 分类
-    assert.deepEqual(defaultRoots(ENV_CUSTOM_HOME), {
+    expectPaths(defaultRoots(ENV_CUSTOM_HOME), {
       dataRoot: join('/opt', 'dsh', 'data', 'hydrosystem'),
       stateRoot: join('/opt', 'dsh', 'state', 'hydrosystem'),
       cacheRoot: join('/opt', 'dsh', 'cache', 'hydrosystem'),
@@ -129,7 +130,7 @@ describe('defaultRoots（spec §2 默认列）', () => {
   })
 
   test('owner 可替换（默认 hydrosystem）', () => {
-    assert.deepEqual(defaultRoots(ENV_CUSTOM_HOME, 'other'), {
+    expectPaths(defaultRoots(ENV_CUSTOM_HOME, 'other'), {
       dataRoot: join('/opt', 'dsh', 'data', 'other'),
       stateRoot: join('/opt', 'dsh', 'state', 'other'),
       cacheRoot: join('/opt', 'dsh', 'cache', 'other'),
@@ -186,7 +187,7 @@ describe('normalizeConfig 路径字段（R2 / R4）', () => {
 
   test("TC-02-07 raw={dataRoot:'/custom'} → patch 优先", () => {
     const config = normalizeConfig({ dataRoot: '/custom' }, ENV_NO_DSH_HOME)
-    assert.equal(config.dataRoot, '/custom')
+    expectPath(config.dataRoot, '/custom')
   })
 
   test('R2 非字符串路径一律回退默认（不抛错）', () => {
@@ -212,9 +213,9 @@ describe('normalizeConfig 路径字段（R2 / R4）', () => {
       { pythonPath: '/usr/bin/python3', pipIndexUrl: 'https://mirror/simple', mirrorDir: '/m' },
       ENV_NO_DSH_HOME,
     )
-    assert.equal(filled.pythonPath, '/usr/bin/python3')
+    expectPath(filled.pythonPath, '/usr/bin/python3')
     assert.equal(filled.pipIndexUrl, 'https://mirror/simple')
-    assert.equal(filled.mirrorDir, '/m')
+    expectPath(filled.mirrorDir, '/m')
   })
 })
 
@@ -482,8 +483,8 @@ describe('双空间根：hydrosystemRoot 与派生目录（TC-02-21…26）', ()
 
   test('TC-02-21b defaultRoots 的 owner 同时作用于静态仓库根', () => {
     const roots = defaultRoots(ENV_CUSTOM_HOME, 'other')
-    assert.equal(roots.hydrosystemRoot, join('/opt', 'dsh', 'other'))
-    assert.equal(roots.datasetsDir, join('/opt', 'dsh', 'other', 'dataset'))
+    expectPath(roots.hydrosystemRoot, join('/opt', 'dsh', 'other'))
+    expectPath(roots.datasetsDir, join('/opt', 'dsh', 'other', 'dataset'))
   })
 
   test('TC-02-22 默认 artifactsDir 不在插件空间（不含 data 段）', () => {
@@ -498,11 +499,11 @@ describe('双空间根：hydrosystemRoot 与派生目录（TC-02-21…26）', ()
 
   test('TC-02-23 设定 hydrosystemRoot 时 4 个派生目录按它现算（R2a）', () => {
     const config = normalizeConfig({ hydrosystemRoot: '/data/hydro' }, ENV_NO_DSH_HOME)
-    assert.equal(config.hydrosystemRoot, '/data/hydro')
-    assert.equal(config.datasetsDir, join('/data/hydro', 'dataset'))
-    assert.equal(config.registryDir, join('/data/hydro', 'registry'))
-    assert.equal(config.calibrateDir, join('/data/hydro', 'calibrate'))
-    assert.equal(config.artifactsDir, join('/data/hydro', 'artifacts'))
+    expectPath(config.hydrosystemRoot, '/data/hydro')
+    expectPath(config.datasetsDir, join('/data/hydro', 'dataset'))
+    expectPath(config.registryDir, join('/data/hydro', 'registry'))
+    expectPath(config.calibrateDir, join('/data/hydro', 'calibrate'))
+    expectPath(config.artifactsDir, join('/data/hydro', 'artifacts'))
     // 插件空间三根不受影响
     assert.equal(config.dataRoot, join(homedir(), '.dsh', 'data', 'hydrosystem'))
   })
@@ -512,10 +513,10 @@ describe('双空间根：hydrosystemRoot 与派生目录（TC-02-21…26）', ()
       { hydrosystemRoot: '/data/hydro', datasetsDir: '/mnt/big/ds' },
       ENV_NO_DSH_HOME,
     )
-    assert.equal(config.datasetsDir, '/mnt/big/ds')
-    assert.equal(config.artifactsDir, join('/data/hydro', 'artifacts'))
-    assert.equal(config.registryDir, join('/data/hydro', 'registry'))
-    assert.equal(config.calibrateDir, join('/data/hydro', 'calibrate'))
+    expectPath(config.datasetsDir, '/mnt/big/ds')
+    expectPath(config.artifactsDir, join('/data/hydro', 'artifacts'))
+    expectPath(config.registryDir, join('/data/hydro', 'registry'))
+    expectPath(config.calibrateDir, join('/data/hydro', 'calibrate'))
   })
 
   test('TC-02-24b 派生目录传空白串时回退到 hydrosystemRoot 现算值', () => {
@@ -523,7 +524,7 @@ describe('双空间根：hydrosystemRoot 与派生目录（TC-02-21…26）', ()
       { hydrosystemRoot: '/data/hydro', datasetsDir: '   ' },
       ENV_NO_DSH_HOME,
     )
-    assert.equal(config.datasetsDir, join('/data/hydro', 'dataset'))
+    expectPath(config.datasetsDir, join('/data/hydro', 'dataset'))
   })
 
   test('TC-02-25 maxSeriesCells 非负约束，0/负数回退 1e8', () => {

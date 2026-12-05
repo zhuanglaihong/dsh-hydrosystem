@@ -11,6 +11,7 @@
  */
 
 import { test, describe } from 'node:test'
+import { expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 
@@ -202,11 +203,11 @@ describe('hydro_setting.yml 生态桥（R5 / R6 / R14）', () => {
   })
 
   test('parseSettingsRoot 认块式与行内式、忽略注释与引号', () => {
-    assert.equal(parseSettingsRoot('storage:\n  local:\n    root: /a/b\n'), '/a/b')
-    assert.equal(parseSettingsRoot('storage:\n  local:\n    root: "/a/b c"\n'), '/a/b c')
-    assert.equal(parseSettingsRoot("storage:\n  local:\n    root: '/a/b'\n"), '/a/b')
-    assert.equal(parseSettingsRoot('# 注释\nstorage:\n  local:\n    root: /a  # 尾注释\n'), '/a')
-    assert.equal(parseSettingsRoot('storage: {local: {root: /flow/style}}'), '/flow/style')
+    expectPath(parseSettingsRoot('storage:\n  local:\n    root: /a/b\n'), '/a/b')
+    expectPath(parseSettingsRoot('storage:\n  local:\n    root: "/a/b c"\n'), '/a/b c')
+    expectPath(parseSettingsRoot("storage:\n  local:\n    root: '/a/b'\n"), '/a/b')
+    expectPath(parseSettingsRoot('# 注释\nstorage:\n  local:\n    root: /a  # 尾注释\n'), '/a')
+    expectPath(parseSettingsRoot('storage: {local: {root: /flow/style}}'), '/flow/style')
     assert.equal(parseSettingsRoot('other:\n  root: /not/ours\n'), null, '不得把别处的 root 当 ours')
     assert.equal(parseSettingsRoot(''), null)
     assert.equal(parseSettingsRoot('{{{'), null)

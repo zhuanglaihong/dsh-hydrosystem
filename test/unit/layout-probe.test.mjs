@@ -8,7 +8,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { expectPaths } from '../support/paths.mjs'
+import { expectPaths, expectPath } from '../support/paths.mjs'
 import { describe, it } from 'node:test'
 
 import { HydroToolError } from '../../src/bridge/errors.js'
@@ -107,7 +107,7 @@ describe('probePublicRoot：把路径换算成 reader 要的数据根', () => {
   it('TC-11-37 路径完全不对 → 保留原路径但 verified:false，并说清期望结构', async () => {
     const io = createFakeIo({ dirs: ['/tmp/empty'] })
     const result = await probePublicRoot({ io, startPath: '/tmp/empty', reader: 'camels_us' })
-    assert.equal(result.uri, '/tmp/empty')
+    expectPath(result.uri, '/tmp/empty')
     assert.equal(result.verified, false)
     assert.match(result.hints.join(' '), /usgs_streamflow/)
   })
@@ -116,7 +116,7 @@ describe('probePublicRoot：把路径换算成 reader 要的数据根', () => {
     const io = createFakeIo({ dirs: ['/data', '/data/Grdc'] })
     const result = await probePublicRoot({ io, startPath: '/data/Grdc', reader: 'grdc_caravan' })
     assert.equal(result.verified, false)
-    assert.equal(result.uri, '/data/Grdc')
+    expectPath(result.uri, '/data/Grdc')
   })
 })
 
@@ -135,7 +135,7 @@ describe('probeSelfMadeRoot：找 attributes/attributes.csv', () => {
   it('TC-11-34 给的是父目录 → 下沉一层', async () => {
     const io = selfmadeIo('/data/my-basins')
     const result = await probeSelfMadeRoot({ io, startPath: '/data' })
-    assert.equal(result.uri, '/data/my-basins')
+    expectPath(result.uri, '/data/my-basins')
     assert.equal(result.how, 'descend-1')
     assert.equal(result.verified, true)
     assert.match(result.hints[0], /attributes\.csv/)
@@ -171,7 +171,7 @@ describe('probeSelfMadeRoot：找 attributes/attributes.csv', () => {
   it('给的是数据集内部子目录 → 上溯一层', async () => {
     const io = selfmadeIo('/data/my-basins')
     const result = await probeSelfMadeRoot({ io, startPath: '/data/my-basins/timeseries' })
-    assert.equal(result.uri, '/data/my-basins')
+    expectPath(result.uri, '/data/my-basins')
     assert.equal(result.how, 'ascend-1')
     assert.equal(result.verified, true)
   })
@@ -189,7 +189,7 @@ describe('probeDatasetRoot：按 reader 分派', () => {
       reader: 'selfmade',
       publicAlias: false,
     })
-    assert.equal(result.uri, '/data/x')
+    expectPath(result.uri, '/data/x')
     assert.equal(result.verified, true)
   })
 
@@ -201,7 +201,7 @@ describe('probeDatasetRoot：按 reader 分派', () => {
       reader: 'station',
       publicAlias: false,
     })
-    assert.equal(result.uri, '/data/station')
+    expectPath(result.uri, '/data/station')
     assert.equal(result.verified, false)
     assert.match(result.hints.join(' '), /上游包决定/)
   })
