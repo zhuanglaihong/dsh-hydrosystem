@@ -51,7 +51,7 @@ const EXPECTED_ROOTS = {
 }
 
 /** 显式 DSH_HOME 的环境表（用于验证「patch/环境变量优先」）。 */
-const ENV_CUSTOM_HOME = { DSH_HOME: '/opt/dsh' }
+const ENV_CUSTOM_HOME = { DSH_HOME: join('/opt', 'dsh') }
 
 /** 只含空白 DSH_HOME 的环境表（用于验证「空白串按未设置处理」）。 */
 const ENV_BLANK_DSH_HOME = { DSH_HOME: '   ', HOME }
@@ -87,7 +87,7 @@ describe('resolveDshHome（R3）', () => {
   })
 
   test('TC-02-02 env.DSH_HOME 非空 → 原样采用', () => {
-    assert.equal(resolveDshHome(ENV_CUSTOM_HOME), '/opt/dsh')
+    assert.equal(resolveDshHome(ENV_CUSTOM_HOME), join('/opt', 'dsh'))
   })
 
   test("TC-02-03 env.DSH_HOME='   ' → 回退 ~/.dsh，不得返回空白串或 cwd", () => {
@@ -100,7 +100,7 @@ describe('resolveDshHome（R3）', () => {
   })
 
   test('R3 DSH_HOME 前后空白会被去掉后采用', () => {
-    assert.equal(resolveDshHome({ DSH_HOME: '  /opt/dsh  ' }), '/opt/dsh')
+    assert.equal(resolveDshHome({ DSH_HOME: '  /opt/dsh  ' }), join('/opt', 'dsh'))
   })
 })
 
@@ -113,14 +113,14 @@ describe('defaultRoots（spec §2 默认列）', () => {
     assert.deepEqual(defaultRoots(ENV_NO_DSH_HOME), EXPECTED_ROOTS)
     // DSH_HOME 生效时同样按 data/state/cache 分类
     assert.deepEqual(defaultRoots(ENV_CUSTOM_HOME), {
-      dataRoot: '/opt/dsh/data/hydrosystem',
-      stateRoot: '/opt/dsh/state/hydrosystem',
-      cacheRoot: '/opt/dsh/cache/hydrosystem',
-      hydrosystemRoot: '/opt/dsh/hydrosystem',
-      datasetsDir: '/opt/dsh/hydrosystem/dataset',
-      registryDir: '/opt/dsh/hydrosystem/registry',
-      calibrateDir: '/opt/dsh/hydrosystem/calibrate',
-      artifactsDir: '/opt/dsh/hydrosystem/artifacts',
+      dataRoot: join('/opt', 'dsh', 'data', 'hydrosystem'),
+      stateRoot: join('/opt', 'dsh', 'state', 'hydrosystem'),
+      cacheRoot: join('/opt', 'dsh', 'cache', 'hydrosystem'),
+      hydrosystemRoot: join('/opt', 'dsh', 'hydrosystem'),
+      datasetsDir: join('/opt', 'dsh', 'hydrosystem', 'dataset'),
+      registryDir: join('/opt', 'dsh', 'hydrosystem', 'registry'),
+      calibrateDir: join('/opt', 'dsh', 'hydrosystem', 'calibrate'),
+      artifactsDir: join('/opt', 'dsh', 'hydrosystem', 'artifacts'),
     })
   })
 
@@ -130,14 +130,14 @@ describe('defaultRoots（spec §2 默认列）', () => {
 
   test('owner 可替换（默认 hydrosystem）', () => {
     assert.deepEqual(defaultRoots(ENV_CUSTOM_HOME, 'other'), {
-      dataRoot: '/opt/dsh/data/other',
-      stateRoot: '/opt/dsh/state/other',
-      cacheRoot: '/opt/dsh/cache/other',
-      hydrosystemRoot: '/opt/dsh/other',
-      datasetsDir: '/opt/dsh/other/dataset',
-      registryDir: '/opt/dsh/other/registry',
-      calibrateDir: '/opt/dsh/other/calibrate',
-      artifactsDir: '/opt/dsh/other/artifacts',
+      dataRoot: join('/opt', 'dsh', 'data', 'other'),
+      stateRoot: join('/opt', 'dsh', 'state', 'other'),
+      cacheRoot: join('/opt', 'dsh', 'cache', 'other'),
+      hydrosystemRoot: join('/opt', 'dsh', 'other'),
+      datasetsDir: join('/opt', 'dsh', 'other', 'dataset'),
+      registryDir: join('/opt', 'dsh', 'other', 'registry'),
+      calibrateDir: join('/opt', 'dsh', 'other', 'calibrate'),
+      artifactsDir: join('/opt', 'dsh', 'other', 'artifacts'),
     })
   })
 })
@@ -482,8 +482,8 @@ describe('双空间根：hydrosystemRoot 与派生目录（TC-02-21…26）', ()
 
   test('TC-02-21b defaultRoots 的 owner 同时作用于静态仓库根', () => {
     const roots = defaultRoots(ENV_CUSTOM_HOME, 'other')
-    assert.equal(roots.hydrosystemRoot, '/opt/dsh/other')
-    assert.equal(roots.datasetsDir, '/opt/dsh/other/dataset')
+    assert.equal(roots.hydrosystemRoot, join('/opt', 'dsh', 'other'))
+    assert.equal(roots.datasetsDir, join('/opt', 'dsh', 'other', 'dataset'))
   })
 
   test('TC-02-22 默认 artifactsDir 不在插件空间（不含 data 段）', () => {

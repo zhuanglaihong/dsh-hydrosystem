@@ -27,6 +27,9 @@ function createMemoryIo() {
     // 这是**POSIX 语义**的内存文件系统：先把平台分隔符统一成 '/'，否则 Windows 上
     // join() 产生的反斜杠会让 readdir/parentOf 全部失效。
     let path = String(value).split(sep).join('/').replace(/\/{2,}/g, '/')
+    // 内存文件系统按 POSIX 语义存键：Windows 的盘符（D:）也剥掉，
+    // 否则测试里的 '/ws/...' 与 join 出来的 'D:\ws\...' 永远对不上。
+    if (/^[A-Za-z]:/.test(path)) path = path.slice(2)
     if (path.length > 1) path = path.replace(/\/$/, '')
     return path === '' ? '/' : path
   }
@@ -351,7 +354,7 @@ test('TC-03-20g 有载荷无 meta 的半成品：隔离到 tmp/quarantine，不�
   assert.equal(result.skipped, 1)
   assert.equal(await io.fs.exists(location.dir), false, '半成品必须从槽位挪走')
   assert.ok(
-    result.warnings.some((line) => /隔离/.test(line) && /tmp\/quarantine/.test(line)),
+    result.warnings.some((line) => /隔离/.test(line) && /tmp[\\/]quarantine/.test(line)),
     `warning 必须说明隔离去了哪里：${JSON.stringify(result.warnings)}`,
   )
   const quarantined = (await io.fs.readdir('/cache/tmp/quarantine'))

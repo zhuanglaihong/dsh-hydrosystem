@@ -29,6 +29,9 @@ function createMemoryIo({ copyFails = false } = {}) {
     // 这是**POSIX 语义**的内存文件系统：先把平台分隔符统一成 '/'，否则 Windows 上
     // join() 产生的反斜杠会让 readdir/parentOf 全部失效。
     let path = String(value).split(sep).join('/').replace(/\/{2,}/g, '/')
+    // 内存文件系统按 POSIX 语义存键：Windows 的盘符（D:）也剥掉，
+    // 否则测试里的 '/ws/...' 与 join 出来的 'D:\ws\...' 永远对不上。
+    if (/^[A-Za-z]:/.test(path)) path = path.slice(2)
     if (path.length > 1) path = path.replace(/\/$/, '')
     return path === '' ? '/' : path
   }

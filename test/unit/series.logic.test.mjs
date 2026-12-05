@@ -355,7 +355,7 @@ describe('hydro_series：落产物与复用（TC-12-12）', () => {
     assert.equal(result.artifacts.length, 1)
     assert.equal(result.artifacts[0].class, 'series')
     assert.equal(result.artifacts[0].kind, 'read-ts')
-    assert.match(result.artifacts[0].path, /series\/read-ts-[0-9a-f]{8}\/data\.csv$/)
+    assert.match(result.artifacts[0].path, /[\\/]series[\\/]read-ts-[0-9a-f]{8}[\\/]data\.csv$/)
     assert.equal(deps.requests.length, 1)
   })
 

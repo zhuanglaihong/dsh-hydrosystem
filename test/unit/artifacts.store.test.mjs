@@ -40,6 +40,9 @@ function createMemoryIo({ nowMs = Date.parse('2026-01-01T00:00:00.000Z'), rename
     // 这是**POSIX 语义**的内存文件系统：先把平台分隔符统一成 '/'，否则 Windows 上
     // join() 产生的反斜杠会让 readdir/parentOf 全部失效。
     let path = String(value).split(sep).join('/').replace(/\/{2,}/g, '/')
+    // 内存文件系统按 POSIX 语义存键：Windows 的盘符（D:）也剥掉，
+    // 否则测试里的 '/ws/...' 与 join 出来的 'D:\ws\...' 永远对不上。
+    if (/^[A-Za-z]:/.test(path)) path = path.slice(2)
     if (path.length > 1) path = path.replace(/\/$/, '')
     return path === '' ? '/' : path
   }
@@ -284,7 +287,11 @@ test('门面 mirror 支持静态 workspaceRoot 与按次 getWorkspaceRoot', asyn
   const viaStatic = createArtifactStore({ config, io, workspaceRoot: '/ws-static', envFingerprint: async () => ENV })
   const first = await viaStatic.mirror(meta)
   assert.equal(first.mirrored, true)
-  assert.match(String(first.workspacePath), /^\/ws-static\/\.dsh-hydrosystem\/plot\/demo\/001\/timeseries-/)
+  // 用 [\\/] 兼容 Windows 反斜杠（workspacePath 由 join 构造，必然是本机分隔符）
+  assert.match(
+    String(first.workspacePath),
+    /^(?:[A-Za-z]:)?[\\/]ws-static[\\/]\.dsh-hydrosystem[\\/]plot[\\/]demo[\\/]001[\\/]timeseries-/,
+  )
 
   const viaGetter = createArtifactStore({
     config,
