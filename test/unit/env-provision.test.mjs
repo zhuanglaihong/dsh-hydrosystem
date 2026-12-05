@@ -859,9 +859,15 @@ describe('specs/04 §4 超时', () => {
           return { code: 0, stdout: '', stderr: '' }
         }
         if (argv.includes('pip')) {
-          // 模拟 pip 卡住：一直等到被 abort（由 installTimeoutMs 定时器触发）
+          // 模拟 pip 卡住：一直等到被 abort（由 installTimeoutMs 定时器触发）。
+          // 这里刻意留一个 **ref'd** 定时器：插件的超时计时器是 unref 的（不该阻止进程退出），
+          // 而假 io 没有真实子进程替我们把事件循环撑住——Node 22 会据此判定
+          // "Promise resolution is still pending"，把整份文件后续用例一起取消。
           return new Promise((_resolve, reject) => {
-            opts.signal?.addEventListener('abort', () => {
+            const keepAlive = setTimeout(() => {}, 60_000)
+            assert.ok(opts.signal, 'run 必须收到取消信号（否则超时路径无法中断子进程）')
+            opts.signal.addEventListener('abort', () => {
+              clearTimeout(keepAlive)
               reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))
             })
           })

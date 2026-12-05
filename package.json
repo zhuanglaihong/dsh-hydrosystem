@@ -32,7 +32,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --import ./test/shims/register-dsh-tools.mjs --test test/",
+    "test": "node --import ./test/shims/register-dsh-tools.mjs --test \"test/**/*.test.mjs\"",
     "check": "node --check src/index.js && node --check src/config.js",
     "pack:check": "npm pack --dry-run"
   },
