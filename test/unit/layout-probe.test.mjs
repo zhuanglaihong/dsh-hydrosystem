@@ -122,16 +122,18 @@ describe('probeSelfMadeRoot：找 attributes/attributes.csv', () => {
    * @param {string} root
    * @returns {any}
    */
-  function selfmadeIo(root) {
+  function selfmadeIo(rootPosix) {
+    // join 而不是模板串：Windows 上生产端用 join 拼路径，夹具若用 '/' 会与它错位
+    const root = resolve(rootPosix)
     return createFakeIo({
-      dirs: [`${root}/attributes`, `${root}/timeseries/1D`],
-      files: { [`${root}/attributes/attributes.csv`]: 'basin_id,area\nb1,10\n' },
+      dirs: [join(root, 'attributes'), join(root, 'timeseries', '1D')],
+      files: { [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,10\n' },
     })
   }
 
   it('TC-11-34 给的是父目录 → 下沉一层', async () => {
     const io = selfmadeIo('/data/my-basins')
-    const result = await probeSelfMadeRoot({ io, startPath: '/data' })
+    const result = await probeSelfMadeRoot({ io, startPath: resolve('/data') })
     expectPath(result.uri, '/data/my-basins')
     assert.equal(result.how, 'descend-1')
     assert.equal(result.verified, true)
@@ -139,15 +141,16 @@ describe('probeSelfMadeRoot：找 attributes/attributes.csv', () => {
   })
 
   it('TC-11-35 两个候选 → INVALID_INPUT 并列出候选，不写任何东西', async () => {
+    const base = resolve('/data')
     const io = createFakeIo({
-      dirs: ['/data', '/data/a/attributes', '/data/b/attributes'],
+      dirs: [base, join(base, 'a', 'attributes'), join(base, 'b', 'attributes')],
       files: {
-        '/data/a/attributes/attributes.csv': 'basin_id,area\nb1,10\n',
-        '/data/b/attributes/attributes.csv': 'basin_id,area\nb1,10\n',
+        [join(base, 'a', 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,10\n',
+        [join(base, 'b', 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,10\n',
       },
     })
     await assert.rejects(
-      async () => probeSelfMadeRoot({ io, startPath: '/data' }),
+      async () => probeSelfMadeRoot({ io, startPath: base }),
       (error) => {
         assert.ok(error instanceof HydroToolError)
         assert.equal(error.code, 'INVALID_INPUT')
@@ -160,14 +163,14 @@ describe('probeSelfMadeRoot：找 attributes/attributes.csv', () => {
 
   it('给的是数据集目录本身 → as-given', async () => {
     const io = selfmadeIo('/data/my-basins')
-    const result = await probeSelfMadeRoot({ io, startPath: '/data/my-basins' })
+    const result = await probeSelfMadeRoot({ io, startPath: resolve('/data/my-basins') })
     assert.equal(result.how, 'as-given')
     assert.equal(result.verified, true)
   })
 
   it('给的是数据集内部子目录 → 上溯一层', async () => {
     const io = selfmadeIo('/data/my-basins')
-    const result = await probeSelfMadeRoot({ io, startPath: '/data/my-basins/timeseries' })
+    const result = await probeSelfMadeRoot({ io, startPath: resolve('/data/my-basins/timeseries') })
     expectPath(result.uri, '/data/my-basins')
     assert.equal(result.how, 'ascend-1')
     assert.equal(result.verified, true)
@@ -176,13 +179,14 @@ describe('probeSelfMadeRoot：找 attributes/attributes.csv', () => {
 
 describe('probeDatasetRoot：按 reader 分派', () => {
   it('自制 reader 走 attributes 探测', async () => {
+    const x = resolve('/data/x')
     const io = createFakeIo({
-      dirs: ['/data/x/attributes', '/data/x/timeseries/1D'],
-      files: { '/data/x/attributes/attributes.csv': 'basin_id,area\nb1,10\n' },
+      dirs: [join(x, 'attributes'), join(x, 'timeseries', '1D')],
+      files: { [join(x, 'attributes', 'attributes.csv')]: 'basin_id,area\nb1,10\n' },
     })
     const result = await probeDatasetRoot({
       io,
-      startPath: '/data/x',
+      startPath: x,
       reader: 'selfmade',
       publicAlias: false,
     })
@@ -191,10 +195,11 @@ describe('probeDatasetRoot：按 reader 分派', () => {
   })
 
   it('station 等 reader 不做猜测，原样使用并说明', async () => {
-    const io = createFakeIo({ dirs: ['/data/station'] })
+    const station = resolve('/data/station')
+    const io = createFakeIo({ dirs: [station] })
     const result = await probeDatasetRoot({
       io,
-      startPath: '/data/station',
+      startPath: station,
       reader: 'station',
       publicAlias: false,
     })

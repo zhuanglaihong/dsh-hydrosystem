@@ -430,7 +430,7 @@ test('TC-08-16 命中已有产物 → 不调用 Python，返回同 artifactId �
   assert.equal(calls.commit.length, 0)
   assert.equal(result.images.length, 1)
   assert.equal(result.images[0].artifactId, HIT_META.artifactId)
-  assert.equal(result.images[0].path, `/data/artifacts/${HIT_META.artifactId}/figure.png`)
+  expectPath(result.images[0].path, `/data/artifacts/${HIT_META.artifactId}/figure.png`)
   assert.equal(result.images[0].width, 1200)
   assert.equal(result.images[0].height, 600)
   assert.equal(result.images[0].bytes, 2048)

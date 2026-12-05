@@ -608,7 +608,8 @@ test('TC-15-49 近似提示不能把自己当近似产物，也不能报「数�
   deps.io = {
     fs: {
       readFile: async (path) =>
-        JSON.stringify({ params: String(path).includes('/old/') ? oldParams : base }),
+        // 用正则匹配分隔符：Windows 上 join 出来的路径是 `\\artifacts\\old\\meta.json`
+        JSON.stringify({ params: /[\\/]old[\\/]/.test(String(path)) ? oldParams : base }),
     },
   }
   const result = await handleCalibrate({ ...BASE }, deps)
