@@ -35,8 +35,21 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: 环境自检
         run: node -v && npm -v
+      # 失败时把 TAP 尾部写进 step summary：公开仓库的日志需要 token 才能取，
+      # summary 页面是公开的，这样三平台上的失败原因在浏览器里就能直接读到。
       - name: 单元 + 集成测试（零 npm 依赖）
-        run: npm test
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee test-output.txt || {
+            {
+              echo "## npm test 失败（${{ matrix.os }} / node ${{ matrix.node }}）"
+              echo '```'
+              tail -n 120 test-output.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
       - name: 打包内容自检（files 列表与实际文件一致）
         run: npm run pack:check
 
