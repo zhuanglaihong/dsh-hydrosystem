@@ -61,7 +61,6 @@ const REQUIRED_DIRS = [
   'src/packages/hydrodataset',
   'src/packages/hydrodataset/tools',
   'src/packages/hydrodataset/python',
-  'src/presets',
   'src/client',
 ]
 

@@ -58,6 +58,11 @@ dsh plugin --profile <profile> add dsh-hydrosystem
 | `hydro_dataset` | 数据集管理：`register_local` 登记本地数据目录（不复制）、`download` 下载（首版 caravan）、`create_template` 生成自制数据骨架、`list`/`status`/`remove`。 |
 | `hydro_catalog` | 元数据查询：`object_ids`、`attributes`、`area`、`mean_prcp`、`station_info`、`tg_info`、`crd_info`。七个动作全部只读，不落产物。 |
 | `hydro_series` | 时序读取：`read_ts`、`read_multi`、`read_forecast`、`read_station_ts`、`read_grdc`、`read_rsvr_inflow`，产物落「series」类，按参数复用。 |
+| `hydro_qc` | 数据质检与修复：`check` 只报告（缺测 / 恒定填充 / 恒定零 / 尖峰 / 哨兵值 / 越界 / 时间轴），`clean` 按 `fix`（`mask` / `interpolate` / `smooth`）修复并落「qc」类产物，可直接喂回 `hydro_inspect` / `hydro_diagnose`。 |
+| `hydro_model` | 模型目录：`list` 有哪些模型与目标函数、`describe` 看某模型的参数名与取值范围、`check` 体检率定依赖（numba / spotpy / scipy / deap）。只读。 |
+| `hydro_calibrate` | 率定：选模型、算法（SCE-UA / GA / scipy）、流域与训练/测试期，按 `preset`（`fast` 默认 / `precise` / `custom`）定预算，返回最优参数、九项指标与「评估次数 / 是否收敛」账本。支持 `basins` 多流域并行。 |
+| `hydro_simulate` | 用一组参数（或 `fromCalibration` 的率定结果）在指定时段跑模型，输出模拟序列与指标。 |
+| `hydro_evaluate` | 用率定结果在验证期评估：只给 `fromCalibration` 时自动从率定产物恢复模型 / 数据集 / 时段。 |
 
 数据有三种传法（**三选一**）：文件路径（CSV / JSON / NPZ）、小规模内联数组（默认上限 4096 点）、或直接指数据集
 `{dataset, basinId, variable, timeRange?, unit?, label?}` —— 第三种由插件物化成两列 CSV 再交给工具，不需要你手动导出
@@ -69,8 +74,6 @@ dsh plugin --profile <profile> add dsh-hydrosystem
 hydro_dataset register_local → hydro_catalog object_ids → hydro_series read_ts
   → hydro_diagnose / hydro_plot（也可以直接给 {dataset, basinId, variable}）
 ```
-
-## 产物库
 
 ## 目录
 
@@ -101,7 +104,9 @@ $DSH_HOME/hydrosystem/artifacts/
     │   ├── plot/timeseries-<key8>/{figure.png, meta.json}
     │   ├── diagnose/metrics-<key8>.json
     │   ├── series/read-ts-<key8>/data.csv
-    │   └── convert/<key8>.csv
+    │   ├── convert/<key8>.csv
+    │   ├── qc/clean-<key8>/{data.csv, report.json}
+    │   └── calibration/<model>-<algorithm>-<key8>/{calibration.json, simulated_series.csv, …}
     └── _multi/                    跨流域聚合产物
 ```
 
@@ -111,7 +116,9 @@ $DSH_HOME/hydrosystem/artifacts/
   `sha256(工具名 + 工具版本 + 归一化参数 + 输入指纹 + 环境指纹)`。
   同参数再调一次会直接命中已有产物并返回（不重画、不重算）；`force: true` 强制重建；输入文件或依赖版本变了会自动失效。
 - 镜像：图类产物会复制到当前工作区的 `.dsh-hydrosystem/plots/<dataset>/<basin>/<kind>-<key8>.png`，便于直接打开查看。镜像失败只记一条 warning，不影响主流程。
-- 保留期：图 30 天、指标 90 天、时序 30 天、换算 7 天；过期产物会被自动清理。
+- 保留期：图 30 天、指标 90 天、时序 30 天、换算 7 天、质检 90 天、模拟 30 天；
+  率定产物（`calibration`）**永不按时间过期**（一次率定可能几十分钟到几小时），只按 `keepPerKey` 保留最新的一份，
+  要清理请显式用 `hydro_workspace({action:'prune'})`。
 
 ## 配置项
 
