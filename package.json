@@ -1,6 +1,6 @@
 {
   "name": "dsh-hydrosystem",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Hydrology toolkit for DeepSeek Harness: data inspection, simulation diagnostics, hydro-meteorological plots, unit conversion, and a reusable artifact library organized by dataset and basin.",
   "type": "module",
   "license": "MIT",

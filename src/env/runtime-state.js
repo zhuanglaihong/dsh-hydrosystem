@@ -51,7 +51,7 @@ export const LOCK_DIGEST = createHash('sha256')
  * 与 package.json 的 version 保持一致（发布脚本负责同步）；调用方也可通过
  * `computeFingerprint({ pluginVersion })` 显式传入覆盖。
  */
-export const PLUGIN_VERSION = '0.1.0'
+export const PLUGIN_VERSION = '0.1.1'
 
 /** runtime.json 文件名。 */
 export const STATE_FILE = 'runtime.json'
