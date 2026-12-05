@@ -10,7 +10,7 @@
 
 import assert from 'node:assert/strict'
 import { expectPaths } from '../support/paths.mjs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 
 import { datasetRecordPath } from '../../src/data/registry.js'
@@ -27,9 +27,9 @@ import {
 } from '../../src/data/series-resolver.js'
 import { createFakeIo, writeCount } from '../support/fake-io.mjs'
 
-const REGISTRY_DIR = '/home/u/hydrosystem/registry'
-const CACHE_ROOT = '/home/u/dsh/cache/hydrosystem'
-const DATASETS_DIR = '/home/u/hydrosystem/dataset'
+const REGISTRY_DIR = resolve('/home/u/hydrosystem/registry')
+const CACHE_ROOT = resolve('/home/u/dsh/cache/hydrosystem')
+const DATASETS_DIR = resolve('/home/u/hydrosystem/dataset')
 
 /**
  * @param {Record<string, unknown>} [overrides]

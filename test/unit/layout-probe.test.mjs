@@ -20,8 +20,9 @@ import {
 } from '../../src/data/layout-probe.js'
 import { canVerifyLayout, rootDirsFor, suffixesFor } from '../../src/data/layouts.js'
 import { createFakeIo } from '../support/fake-io.mjs'
+import { resolve } from 'node:path'
 
-const CAMELS_DIRS = '/Users/u/Projects/data'
+const CAMELS_DIRS = resolve('/Users/u/Projects/data')
 
 /**
  * 造一个"官方 CAMELS 发布包"的目录形状（只造目录与一个标志文件）。
@@ -52,7 +53,7 @@ describe('rootCandidates：祖先最多两级', () => {
   })
 
   it('根目录不会再上溯', () => {
-    assert.deepEqual(rootCandidates('/'), [{ path: '/', how: 'as-given' }])
+    expectPaths(rootCandidates('/'), [{ path: '/', how: 'as-given' }])
   })
 })
 

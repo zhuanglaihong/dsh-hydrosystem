@@ -11,7 +11,7 @@ import { expectPaths, expectPath } from '../support/paths.mjs'
 import assert from 'node:assert/strict'
 
 import { mirrorArtifact } from '../../src/artifacts/mirror.js'
-import { sep } from 'node:path'
+import { resolve, sep } from 'node:path'
 
 /* ------------------------------------------------------------------ *
  * 内存假 io（与 artifacts.store.test.mjs 同契约的极简版）
@@ -150,7 +150,7 @@ const META = {
   files: [{ name: 'figure.png', bytes: 5 }],
 }
 
-const ARTIFACT_DIR = '/data/artifacts/demo/001/plot/timeseries-a1b2c3d4'
+const ARTIFACT_DIR = resolve('/data/artifacts/demo/001/plot/timeseries-a1b2c3d4')
 
 /**
  * 建一个已存在的产物槽位（含一张图）。

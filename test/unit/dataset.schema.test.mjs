@@ -14,7 +14,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 // workspace 一样：先垫 @deepseek-ai/dsh-tools 的解析，再动态导入注册层。
@@ -26,8 +26,8 @@ import { createFakeIo } from '../support/fake-io.mjs'
 
 const { createDatasetToolDefinition } = await import('../../src/packages/hydrodataset/tools/dataset.js')
 
-const DATASETS_DIR = '/home/u/hydrosystem/dataset'
-const REGISTRY_DIR = '/home/u/hydrosystem/registry'
+const DATASETS_DIR = resolve('/home/u/hydrosystem/dataset')
+const REGISTRY_DIR = resolve('/home/u/hydrosystem/registry')
 const config = { datasetsDir: DATASETS_DIR, registryDir: REGISTRY_DIR, installTimeoutMs: 60_000 }
 
 const definition = createDatasetToolDefinition({ config, io: createFakeIo() })

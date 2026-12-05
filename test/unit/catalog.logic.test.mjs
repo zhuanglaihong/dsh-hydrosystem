@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 
 import {
@@ -18,8 +18,8 @@ import {
 import { datasetRecordPath } from '../../src/data/registry.js'
 import { createFakeIo, writeCount } from '../support/fake-io.mjs'
 
-const DATASETS_DIR = '/home/u/hydrosystem/dataset'
-const REGISTRY_DIR = '/home/u/hydrosystem/registry'
+const DATASETS_DIR = resolve('/home/u/hydrosystem/dataset')
+const REGISTRY_DIR = resolve('/home/u/hydrosystem/registry')
 
 /** @returns {any} */
 function makeConfig() {

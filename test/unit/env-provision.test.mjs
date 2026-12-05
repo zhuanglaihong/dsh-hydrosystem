@@ -223,7 +223,9 @@ function createFakeIo(options = {}) {
        * @param {string} p
        */
       async realpath(p) {
-        const resolved = path.resolve(p)
+        // 用 normalize 而不是 resolve：resolve 在 Windows 上会补当前盘符（D:\Users\...），
+        // 而用例里的键是用 join 拼出来的（\Users\...），带盘符会让 isWithinRealRoot 判空。
+        const resolved = path.normalize(p)
         if (links.has(resolved)) return io.fs.realpath(/** @type {string} */ (links.get(resolved)))
         // 最长前缀匹配：路径的某一级祖先若是指向别处的链接，整体要重定位
         let dir = path.dirname(resolved)
