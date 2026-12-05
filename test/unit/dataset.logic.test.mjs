@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 
 import {
@@ -18,8 +18,8 @@ import {
 import { datasetRecordPath, readDatasetRecord } from '../../src/data/registry.js'
 import { createFakeIo, writeCount } from '../support/fake-io.mjs'
 
-const DATASETS_DIR = '/home/u/hydrosystem/dataset'
-const REGISTRY_DIR = '/home/u/hydrosystem/registry'
+const DATASETS_DIR = resolve('/home/u', 'hydrosystem', 'dataset')
+const REGISTRY_DIR = resolve('/home/u', 'hydrosystem', 'registry')
 
 /**
  * 最小配置（只有登记动作会用到的字段）。
@@ -822,7 +822,7 @@ describe('hydro_dataset.download（TC-11-23…25）', () => {
   })
 })
 describe('公开数据集：布局探测 + 有界枚举（TC-11-38 / TC-11-39）', () => {
-  const DATA_ROOT = '/home/u/Projects/data'
+  const DATA_ROOT = resolve('/home/u', 'Projects', 'data')
   const CAMELS_USGS = join(
     DATA_ROOT,
     'CAMELS_US',
@@ -915,7 +915,7 @@ describe('公开数据集：布局探测 + 有界枚举（TC-11-38 / TC-11-39）
 })
 
 describe('公开数据集：不重复枚举、不触网（TC-11-39b / TC-11-38b）', () => {
-  const DATA_ROOT = '/home/u/Projects/data'
+  const DATA_ROOT = resolve('/home/u', 'Projects', 'data')
   const CAMELS_DIRS = [
     DATA_ROOT,
     join(DATA_ROOT, 'CAMELS_US'),
@@ -960,7 +960,7 @@ describe('公开数据集：不重复枚举、不触网（TC-11-39b / TC-11-38b�
   })
 
   it('TC-11-38b caravan 不做阶段 B（构造 reader 会触发下载/触网）', async () => {
-    const caravanRoot = '/home/u/Projects/data'
+    const caravanRoot = resolve('/home/u', 'Projects', 'data')
     const io = createFakeIo({
       dirs: [
         caravanRoot,

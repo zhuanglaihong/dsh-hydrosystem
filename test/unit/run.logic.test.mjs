@@ -7,8 +7,15 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 
 import { CALIBRATION_CLASS, SIMULATION_CLASS, handleCalibrate, handleEvaluate, handleSimulate } from '../../src/packages/hydromodel/tools/run.logic.js'
+
+/** 把测试里的 POSIX 绝对路径按本机分隔符拼出来（production 用的是 join）。 */
+const H = (value) => {
+  const parts = value.split('/')
+  return parts[0] === '' ? join('/', ...parts.slice(1)) : join(...parts)
+}
 
 const DATASET = { id: 'demo', reader: 'camels_us', path: '/data', timeUnits: ['1D'], updatedAt: '2026-12-01T00:00:00Z' }
 
@@ -259,7 +266,7 @@ test('TC-15-29 calibrate 结果整形：物理参数 + 九项指标 + 产物', a
   }
 
   assert.equal(result.artifacts.length, 2)
-  assert.equal(result.artifacts[0].path, '/artifacts/demo/01052500/calibration/run-deadbeef/simulated_series.csv')
+  assert.equal(result.artifacts[0].path, H('/artifacts/demo/01052500/calibration/run-deadbeef/simulated_series.csv'))
   const commit = committed[0]
   assert.equal(commit.class, 'calibration')
   assert.equal(commit.kind, 'gr4j-SCE_UA')

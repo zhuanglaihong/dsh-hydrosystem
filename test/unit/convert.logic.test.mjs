@@ -10,7 +10,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
+import { resolve, join } from 'node:path'
 
 import {
   AREA_UNITS,
@@ -27,6 +27,12 @@ import { HydroToolError } from '../../src/bridge/errors.js'
  * ------------------------------------------------------------------ */
 
 /** 假 Python 返回（形状对齐 python/convert.py 的 data）。 */
+/** 把测试里的 POSIX 绝对路径按本机分隔符拼出来（production 用的是 join）。 */
+const H = (value) => {
+  const parts = value.split('/')
+  return parts[0] === '' ? join('/', ...parts.slice(1)) : join(...parts)
+}
+
 const PY_DATA = {
   converted: [
     { unit: 'mm/d', samples: 4, nMissing: 0, min: 0.86, max: 3.46, mean: 2.16, inline: [0.86, 1.73, 2.59, 3.46] },
@@ -496,7 +502,7 @@ test('TC-09-11 结果整形：converted 字段齐全、factor/单位回显、小
   assert.equal(item.max, 3.46)
   assert.equal(item.mean, 2.16)
   assert.deepEqual(item.inline, [0.86, 1.73, 2.59, 3.46])
-  assert.equal(item.path, '/artifacts/demo/001/convert/series-abc12345/series.csv')
+  assert.equal(item.path, H('/artifacts/demo/001/convert/series-abc12345/series.csv'))
   assert.equal(item.artifactId, 'demo/001/convert/series-abc12345')
 })
 
@@ -582,7 +588,7 @@ test('TC-09-13 相对路径解析成绝对路径并下发 workspaceRoot', async 
   await handleConvert({ input: { path: 'data/q.csv', column: 'q', unit: 'm^3/s' }, targetUnit: 'mm/d', area: 1000 }, deps)
   const params = calls.invoke[0].params
   assert.equal(params.input.path, resolve('/ws', 'data', 'q.csv'))
-  assert.equal(params.workspaceRoot, '/ws')
+  assert.equal(params.workspaceRoot, resolve('/ws'))
   assert.equal(params.allowDataOutsideWorkspace, false)
   assert.equal(params.maxInputBytes, 268435456)
   assert.equal(calls.workspace.length, 1)
@@ -655,7 +661,7 @@ test('TC-09-14 产物编排：staging → invoke(带 artifactDir) → commit →
   assert.ok(mirror, '必须调用 mirror（convert 类不镜像，但契约要求调用）')
   assert.equal(mirror.args[0].artifactId, 'demo/001/convert/series-abc12345')
 
-  assert.equal(result.converted[0].path, '/artifacts/demo/001/convert/series-abc12345/series.csv')
+  assert.equal(result.converted[0].path, H('/artifacts/demo/001/convert/series-abc12345/series.csv'))
 })
 
 test('TC-09-14b commit 返回的 meta 缺 dir/path：artifactId 保留，path 缺省并写 warning', async () => {
@@ -687,7 +693,7 @@ test('TC-09-14b2 兼容旧形状：commit 的 meta 不含 dir 时，用 find 返
     }),
   })
   const result = await handleConvert(validArgs({ dataset: 'demo' }), deps)
-  assert.equal(result.converted[0].path, '/artifacts/demo/002/convert/series-cafebabe/series.csv')
+  assert.equal(result.converted[0].path, H('/artifacts/demo/002/convert/series-cafebabe/series.csv'))
   assert.equal(result.converted[0].artifactId, 'demo/002/convert/series-cafebabe')
   assert.equal(
     result.warnings.some((line) => line.includes('path')),
@@ -738,7 +744,7 @@ test('TC-09-15 reuse 命中：重算并覆盖同一槽位，path 必须与新统
   assert.ok(commitCall !== undefined, '命中路径也必须 commit（覆盖同一槽位）')
   assert.equal(commitCall.args[0].force, true, '覆盖同一槽位必须带 force')
   assert.equal(result.converted[0].artifactId, '_adhoc/001/convert/series-abc12345')
-  assert.equal(result.converted[0].path, '/artifacts/demo/001/convert/series-abc12345/series.csv')
+  assert.equal(result.converted[0].path, H('/artifacts/demo/001/convert/series-abc12345/series.csv'))
   assert.deepEqual(result.converted[0].inline, [0.86, 1.73, 2.59, 3.46])
   const warning = result.warnings.find((line) => /输入指纹相同/.test(line))
   assert.ok(warning !== undefined, `命中 warning 必须点明“输入指纹相同”：${JSON.stringify(result.warnings)}`)

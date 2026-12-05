@@ -299,5 +299,5 @@ test('TC-03-19e 多图产物：paths 全给，workspacePath 取首图；_adhoc d
   })
   assert.equal(result.paths.length, 2)
   assert.equal(posix(result.workspacePath), '/ws/.dsh-hydrosystem/plot/_adhoc-9f8e7d6c/001/timeseries-a1b2c3d4.png')
-  assert.ok(result.paths.includes('/ws/.dsh-hydrosystem/plot/_adhoc-9f8e7d6c/001/timeseries-a1b2c3d4.svg'))
+  assert.ok(result.paths.map(posix).includes('/ws/.dsh-hydrosystem/plot/_adhoc-9f8e7d6c/001/timeseries-a1b2c3d4.svg'))
 })
