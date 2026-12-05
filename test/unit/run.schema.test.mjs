@@ -235,8 +235,10 @@ test('TC-15-73 带 evaluationBudget 的率定输出合 schema（档位账本）'
     evaluationBudget: {
       preset: 'fast',
       evalSeconds: 0.00027,
-      budgetSeconds: 1800,
-      plannedEvaluations: 20000,
+      loops: 50,
+      perLoop: 36,
+      plannedEvaluations: 1800,
+      predictedSeconds: 0.486,
       complexes: 4,
       evaluations: 642,
       converged: true,

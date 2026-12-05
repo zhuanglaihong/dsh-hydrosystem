@@ -1019,12 +1019,14 @@ test('TC-15-72 evaluationBudget 透传到返回体（单流域与批量都有）
   const budget = {
     preset: 'fast',
     evalSeconds: 0.00027,
-    budgetSeconds: 1800,
-    plannedEvaluations: 20000,
+    loops: 50,
+    perLoop: 36,
+    plannedEvaluations: 1800,
+    predictedSeconds: 0.486,
     complexes: 4,
     evaluations: 642,
     converged: true,
-    algorithmParams: { rep: 20000, ngs: 4, kstop: 4, peps: 0.2, seed: 1234 },
+    algorithmParams: { rep: 1800, ngs: 4, kstop: 4, peps: 0.2, seed: 1234 },
   }
   const data = { ...CALIBRATE_DATA, preset: 'fast', evaluationBudget: budget }
   const { deps } = makeDeps({ invokePython: async () => ({ data, warnings: [] }) })

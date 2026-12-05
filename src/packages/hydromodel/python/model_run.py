@@ -64,13 +64,20 @@ MIN_TEST_DAYS = 30
 #: 第二位置参数名按模型分派（实测签名，specs/15 §1.6 事实 8）。
 _PARAMS_KEYWORD = {'xaj': 'params', 'xaj_mz': 'params'}
 
-#: 率定档位。预算一律按**秒**给，再除以本机实测的单次模拟耗时换成评估次数：
-#: 快机器在同样的 30 分钟里能跑更多次评估，慢机器少一些，但都不会超时。
-#: ``precise`` 的上限 100000 是用户定的硬顶；21600 秒（6 小时）只是"预测用时"
-#: 的参照，真正停下靠的是算法自己收敛（实测 rep 从 4800 加到 9600 墙钟不变）。
+#: 率定档位：预算以**模型调用次数**为单位，不以墙钟为准。
+#:
+#: 依据：SCE-UA 的停止条件本来就是「相对改进 < peps 连续 kstop 轮」或「评估次数用完」
+#: （Duan et al. 1992/1994）；水文学界横比算法时通用口径也是 NOFC（number of objective
+#: function calls，如 Ersoy et al. 2025, Earth Sci. Inform. 18:2 用 500/1000/2500 等档位）；
+#: DDS（Tolson & Shoemaker 2007）把 10^3–10^4 次当「有限预算」的公认区间。
+#: 设备快慢只改变「等多久」，不改变「算多少次」——所以结果可复现、可跨流域比较。
+#:
+#: 预算用「轮」表示：一轮（一次洗牌）成本 R = (2n+1)×ngs，轮数不随模型维数变化，
+#: 而 kstop/peps 本来就按轮计。rep = clamp(loops×R, min_evals, max_evals)。
 PRESETS = {
     'fast': {
-        'budget_seconds': 1800.0,
+        'loops': 50,
+        'min_evals': 1000,
         'max_evals': 20000,
         'kstop': 4,
         'peps': 0.2,
@@ -80,7 +87,8 @@ PRESETS = {
         'gtol': 1e-3,
     },
     'precise': {
-        'budget_seconds': 21600.0,
+        'loops': 200,
+        'min_evals': 2000,
         'max_evals': 100000,
         'kstop': 10,
         'peps': 0.05,
@@ -1193,8 +1201,9 @@ def _midpoint_params(model, param_config):
 def _measure_eval_seconds(model, inputs, warmup, hours):
     """进程内量一次模型模拟的耗时（JIT 预热一次，再跑 3 次取中位数）。
 
-    为什么必须先量：预算按秒给，只有拿到本机、本序列的单次成本，才能把
-    30 分钟换成评估次数。快机器换到的次数多，慢机器少，都不会超时。
+    为什么还要量：预算按「轮数」给（与机器无关），但用户需要事先知道要等多久。
+    有了本机、本序列的单次成本，才能给出 ``predictedSeconds`` 这个预告，
+    并给超时保护留出合理余量。快机器只是等得短，不会改算多少次。
     """
     try:
         param_config = _model_param_config(model, None)
@@ -1213,24 +1222,28 @@ def _measure_eval_seconds(model, inputs, warmup, hours):
 
 
 def _plan_algorithm(preset, algorithm, n_params, eval_seconds, override=None):
-    """把档位翻译成本算法的参数，并把换算过程如实交回给用户。"""
+    """把档位翻译成本算法的参数，并把换算过程如实交回给用户。
+
+    ``eval_seconds`` 只用于**预告墙钟**（``predictedSeconds``），不参与决定预算：
+    预算由「轮数 × 每轮次数」决定，与机器无关。
+    """
+    ngs = _complex_count(n_params)
+    per_loop = (2 * int(n_params) + 1) * ngs
     if preset == 'custom':
         params = dict(override or {})
         return params, {
             'preset': 'custom',
             'evalSeconds': round(float(eval_seconds), 9),
-            'budgetSeconds': None,
+            'loops': None,
+            'perLoop': int(per_loop),
             'plannedEvaluations': None,
-            'complexes': int(params.get('ngs') or _complex_count(n_params)),
+            'predictedSeconds': None,
+            'complexes': int(params.get('ngs') or ngs),
         }
     spec = PRESETS[preset]
-    if eval_seconds > 0:
-        by_time = int(spec['budget_seconds'] / eval_seconds)
-    else:
-        by_time = int(spec['max_evals'])
-    budget = max(1, min(int(spec['max_evals']), by_time))
-    ngs = _complex_count(n_params)
-    per_loop = (2 * int(n_params) + 1) * ngs
+    loops = int(spec['loops'])
+    budget = loops * int(per_loop)
+    budget = max(int(spec['min_evals']), min(int(spec['max_evals']), budget))
     if algorithm == 'GA':
         pop_size = max(40, min(10 * int(n_params), 200))
         generations = int(round(budget / float(pop_size)))
@@ -1255,21 +1268,23 @@ def _plan_algorithm(preset, algorithm, n_params, eval_seconds, override=None):
         }
         planned = int(iterations) * per_iteration
     else:  # SCE_UA
-        rep = max(3 * per_loop, budget)
-        rep = min(int(spec['max_evals']), int(rep))
         params = {
-            'rep': int(rep),
+            'rep': int(budget),
             'ngs': int(ngs),
             'kstop': int(spec['kstop']),
             'peps': float(spec['peps']),
             'seed': DEFAULT_SEED,
         }
-        planned = int(rep)
+        planned = int(budget)
+    predicted = round(planned * float(eval_seconds), 3) if eval_seconds > 0 else None
     return params, {
         'preset': preset,
         'evalSeconds': round(float(eval_seconds), 9),
-        'budgetSeconds': float(spec['budget_seconds']),
+        'loops': int(loops),
+        'perLoop': int(per_loop),
         'plannedEvaluations': int(planned),
+        # 预告墙钟：只让用户事先知道要等多久，不参与任何判决。
+        'predictedSeconds': predicted,
         'complexes': int(ngs),
     }
 

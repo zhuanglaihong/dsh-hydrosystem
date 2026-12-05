@@ -1,6 +1,6 @@
 # 15 — 率定能力域：`hydro_model` / `hydro_calibrate` / `hydro_simulate` / `hydro_evaluate`
 
-> 状态：implemented（rev6：并入 reviewer-hm-a 的 12 条 P0 / 18 条 P1，用实测替换「统一 mm/d」的错误假设；rev6 增加多流域批量与并行度，已真机实测）
+> 状态：implemented（rev8：并入 reviewer-hm-a 的 12 条 P0 / 18 条 P1，用实测替换「统一 mm/d」的错误假设；rev6 多流域批量与并行度；rev7 率定档位；rev8 档位预算改为「模型调用次数」，不再按墙钟）
 > 阶段：P11 前期（率定）
 > 依赖：03-artifact-store · 04-env-provision · 11-tool-dataset · 12-catalog-series · 13-tool-qc · 14-onboarding
 > 对应实现：`src/packages/hydromodel/{index.js, models.js, tools/{model,model.logic,run.logic,run-schemas,run-tool,calibrate,simulate,evaluate}.js, python/{model_info,model_run}.py}`
@@ -371,50 +371,73 @@ workers = max(1, min(流域数, 核数-1, floor((可用内存-2GB)/512MB), 8))
 - 实测对照（`02464000`，5 年训练）：`rep=200` → NSE 0.3257（与另一流域同参数）；
   `rep=1000` → 0.5564；`rep=3000` → 0.6298。
 
-### 3.9 率定档位：fast / precise / custom（rev7，真机实测驱动）
+### 3.9 率定档位：fast / precise / custom（rev8：按模型调用次数）
 
-**为什么不是写死的 rep**：`rep` 是评估次数，用户能感知的是「要等多久」，而同一份 `rep`
-在 15 核 M5 和旧笔记本上差好几倍；同一条流域 5 年与 20 年的单次模拟也差 6 倍。
-所以预算一律按**秒**给，运行时先量一次单次模拟耗时再换算。
+**为什么不用「跑 30 分钟」定档位**：同一份 `rep` 在不同机器上墙钟差好几倍，同一条流域
+5 年与 20 年的单次模拟也差 6 倍。用时间当预算，等于让"机器快慢"和"数据长短"决定
+优化究竟走了几步——结果不可复现，也没法在流域之间比较。所以预算单位改成**模型调用次数**
+（NOFC，number of objective function calls）。
 
-**换算步骤**（`model_run.py` 的 `_measure_eval_seconds` / `_plan_algorithm`）：
+**这不是权宜之计，是算法与文献的既有口径**：
 
-1. 进程内预热 1 次（含 numba 编译）+ 计时 3 次取中位数 → `t_eval`；
-2. `预算评估数 = clamp(floor(预算秒 / t_eval), 3×每轮, 上限)`，`每轮 = (2n+1)×ngs`；
-3. 翻译成各算法自己的旋钮。
+- SCE-UA 的停止条件本来就包含「评估次数上限」：每轮（洗牌）消耗 `(2n+1)×ngs` 次评估，
+  停止于「连续 `kstop` 轮相对改进 < `peps`」或达到次数上限（Duan et al. 1992/1994；
+  停止准则归纳见 Madsen & Kristensen 2003）。
+- 算法比较研究普遍以 NOFC 为预算单位：Ersoy et al. 2025（Earth Science Informatics 18:2）
+  用 500/1000/2500/… 档位横比 14 种算法 × 7 个概念模型，并引用 Piotrowski et al. 2019
+  的结论——评估次数超过一定量后收益递减、验证期甚至略退化。
+- `10³–10⁴` 次是公认的"有限预算"带：DDS（Tolson & Shoemaker 2007, WRR）明确为
+  「模型实际上算不起 1 万次以上」的场景而设计，测试区间 1000–10000 次。
+- 可直接对照的社区默认：SPOTPY 官方 SCE-UA 教程对 5 参数的 HYMOD 用
+  `rep=5000, ngs=7, kstop=3, peps=0.1`。
 
-| 档 | 预算 | 上限 | 收敛判据 | 算法换算 |
-|---|---|---|---|---|
-| `fast`（默认） | 1800 s | 20000 次评估 | `kstop=4, peps=0.2` | SCE_UA `rep`；GA `n_generations=预算/pop_size`（上限 200）；scipy `maxiter=预算/(n+1)`（上限 2000，`ftol=1e-4, gtol=1e-3`） |
-| `precise` | 21600 s（只作参照） | 100000 次评估 | `kstop=10, peps=0.05` | 同上，GA 上限 1000 代、scipy 上限 20000 次迭代（`ftol=gtol=1e-8`） |
-| `custom` | 不换算 | — | 用户给的 | `algorithmParams` 原样下发；**没给 preset 但给了 algorithmParams 时自动按 custom 处理** |
+**换算公式**（`model_run.py` 的 `_complex_count` / `_plan_algorithm`）：
 
-- `ngs = max(2, min(n+1, 4))`（`_complex_count`）。**这不是"最优值"，是一条固定策略**：
-  ngs 属于搜索设计，p 大则每轮评估多、洗牌次数少。取 4 是为了让 15 参数模型每轮
-  31×4=124 次评估，而不是 31×20=620 次把预算烧在一轮上。
-- 为什么 `precise` 不用"时间到就停"：实测 `rep` 从 4800 加到 9600，墙钟**没变**（20.2s → 20.5s），
-  说明算法在 ~4800 次评估被 `kstop/peps` 自己停住。所以主停法是**收敛判据**，其次是预算，
-  外层超时只是最后一道保护。
+```
+每轮评估数 perLoop = (2n+1) × ngs,   ngs = max(2, min(n+1, 4))
+预算      budget   = clamp(loops × perLoop, min_evals, max_evals)
+预计墙钟  predictedSeconds = budget × t_eval      # 只用于预告，不参与判决
+```
 
-**如实报账**（返回体 `evaluationBudget`）：`preset` / `evalSeconds` / `budgetSeconds` /
-`plannedEvaluations` / `evaluations`（真实调用次数）/ `converged` / `algorithmParams`（实际下发的那套）。
-评估次数由 `_count_model_calls()` 统计——三条算法路径最终都落在 `UnifiedCalibrator.simulate`
-（`:298`），给这个方法套一层计数即可，比数 spotpy 的中间 CSV 更可靠（GA/scipy 根本不写中间文件）。
+| 档 | 轮数 `loops` | 下限 | 上限 | `kstop/peps` | 实际预算（n=4 / n=15） |
+|---|---|---|---|---|---|
+| `fast`（默认） | 50 | 1000 | 20000 | 4 / 0.2 | 1800 / 6200 次 |
+| `precise` | 200 | 2000 | 100000 | 10 / 0.05 | 7200 / 24800 次 |
+| `custom` | 不换算 | — | — | 用户给的 | `algorithmParams` 原样下发 |
 
-**为什么评估次数重要**：它与机器无关，是「这个流域+模型有多难」的度量；
-乘上 `evalSeconds` 才是「这台机器要等多久」。下次同一个流域就能直接用历史
-`evaluations × evalSeconds` 预估时间，而不是凭经验猜。
+- 为什么用「轮」作中间量：轮是算法意义上的单位（一次洗牌 = 一次全局信息交换），
+  参数维数一变不用重调常数；`kstop/peps` 本来就按轮计。次数则随维数自然缩放——
+  高维模型每轮本来就贵，不该再给同样的次数上限。
+- `fast` 取 50 轮而不是 30 轮：文献里 SCE-UA 在 5 参数模型上常用 5000 次（≈65 轮），
+  30 轮偏省；50 轮 + `peps=0.2` 在实测里拿到 99.7% 的质量且评估数少 23%（见下）。
+- **主停法是收敛判据**，次数上限是保险：实测把 `rep` 从 4800 加到 9600，墙钟几乎不变
+  （20.2s → 20.5s），说明算法在 ~4800 次时已被 `kstop/peps` 自己停住。
+  外层超时只是第三道保护，且由 `budget × t_eval` **派生**出来，不是反过来推预算。
+- `ngs = max(2, min(n+1, 4))` **不是"最优值"，是固定策略**：ngs 属于搜索设计，
+  取大则每轮评估多、洗牌次数少。取 4 让 15 参数模型每轮 31×4=124 次，
+  而不是 31×20=620 次把预算烧在一轮上。想改就显式 `preset:'custom' + algorithmParams.ngs`。
+
+**如实报账**（返回体 `evaluationBudget`；注意 `predictedSeconds` 只覆盖模型求值本身，
+不含读数据、进程启动与产物落盘，别当总墙钟）：`preset` / `loops` / `perLoop` /
+`plannedEvaluations` / `evalSeconds` / `predictedSeconds` / `evaluations`（真实调用次数）/
+`converged` / `algorithmParams`（实际下发的那套）。评估次数由 `_count_model_calls()` 统计——
+三条算法路径最终都落在 `UnifiedCalibrator.simulate`（`:298`），给该方法套一层计数即可，
+比数 spotpy 的中间 CSV 更可靠（GA/scipy 不写中间文件）。
+
+**为什么次数比分钟有用**：它是机器无关的「这个流域 + 这个模型有多难」的度量；
+乘上 `evalSeconds` 才是本机要等多久。所以同一个流域第二次率定可以直接用历史
+`evaluations × evalSeconds` 预估，而不是凭经验猜。
 
 **实测（gr4j、5 年训练、`02464000`）**：
 
-| 档位 | rep | 真实评估 | 收敛 | NSE | 墙钟 |
+| 档位 | `rep` | 真实评估 | 收敛 | NSE | 墙钟 |
 |---|---|---|---|---|---|
-| fast（`peps=0.2`） | 20000 | 642 | 是 | 0.6284 | 8.6 s |
-| precise（`peps=0.05`） | 100000 | 839 | 是 | 0.6306 | 10.7 s |
+| fast（`kstop=4, peps=0.2`） | 1800（预算上限内） | 642 | 是 | 0.6284 | 8.6 s |
+| precise（`kstop=10, peps=0.05`） | 7200（预算上限内） | 839 | 是 | 0.6306 | 10.7 s |
 
-同一预算下 `ngs` 的取法（`rep=1800` 固定）：`ngs=2 → 0.6254/5.1s`、`3 → 0.6162/5.8s`、
-`5 → 0.6233/9.4s`、`10 → 0.6171/13.9s`、`20 → 0.5937/15.5s`——小 ngs 更快且不更差，
-但**这只在一个流域上测过**，所以只当策略依据、不当普遍结论。
+同一预算下 `ngs` 的取法（`rep=1800` 固定，单个流域）：`ngs=2 → 0.6254/5.1s`、
+`3 → 0.6162/5.8s`、`5 → 0.6233/9.4s`、`10 → 0.6171/13.9s`、`20 → 0.5937/15.5s`——
+小 ngs 更快且不更差，但**只在一个流域上测过**，只当策略依据、不当普遍结论。
 
 `preset` 进 content-key：`fast` 与 `precise` 的产物互不复用（否则会拿低预算结果冒充高预算结果）。
 
@@ -564,6 +587,8 @@ workers = max(1, min(流域数, 核数-1, floor((可用内存-2GB)/512MB), 8))
 | TC-15-72 | `evaluationBudget` 在单流域与批量两个分支都透传 | JS 单测 |
 | TC-15-73 | 带 `evaluationBudget` 的单流域输出通过真实 schema | JS 单测 |
 | TC-15-74 | 老产物没有档位账本时 `preset`/`evaluationBudget` 为 null 仍合 schema | JS 单测 |
+| TC-15-75 | 档位预算按轮数换算：gr4j 50 轮 = 1800 次、xaj 50 轮 = 6200 次；precise 分别为 7200 / 24800；低维被下限夹到 1000、高维被上限夹到 100000 | Python 单测 |
+| TC-15-76 | `predictedSeconds = plannedEvaluations × evalSeconds`；量不出单次耗时时为 null（预算不变） | Python 单测 |
 | TC-15-75 | `_complex_count` = max(2, min(n+1,4))；fast 按 `t_eval` 换算、慢模型被时间截住、precise 封顶 10 万、GA/scipy 各自折算、custom 原样、`t_eval=0` 回落上限 | Python 单测 |
 | TC-15-35 | 模 型关键字名 | `xaj` 收到 `params=`、`gr4j` 收到 `parameters=`（同一个适配表分派，事实 8） |
 

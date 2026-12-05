@@ -186,7 +186,8 @@ export function calibrateOutputSchema() {
       timeUnit: NULLABLE_STRING,
       stepHours: NULLABLE_NUMBER,
       parameterNames: STRING_ARRAY,
-      // 档位换算的账本：evalSeconds（单次耗时）/ budgetSeconds / plannedEvaluations /
+      // 档位换算的账本：loops（轮数）/ perLoop（每轮评估数）/ plannedEvaluations /
+      // evalSeconds（单次耗时，只用于预告墙钟）/ predictedSeconds /
       // evaluations（真实调用次数）/ converged / algorithmParams（实际下发的那套）。
       evaluationBudget: nullable('object'),
     },

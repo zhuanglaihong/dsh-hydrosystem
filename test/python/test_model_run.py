@@ -504,8 +504,6 @@ class ParamRangeMergeTest(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class PresetPlanTest(unittest.TestCase):
@@ -513,7 +511,7 @@ class PresetPlanTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.model_run = _load_module()
+        cls.model_run = load_module()
 
     def test_complex_count_policy(self):
         # 复合形个数：max(2, min(n+1, 4))。不是"最优值"，是一条固定策略：
@@ -525,39 +523,55 @@ class PresetPlanTest(unittest.TestCase):
         self.assertEqual(fn(4), 4)
         self.assertEqual(fn(15), 4)
 
-    def test_fast_scales_with_measured_cost(self):
-        plan = self.model_run._plan_algorithm
-        params, meta = plan('fast', 'SCE_UA', 4, 0.001)
-        self.assertEqual(params['rep'], 20000)  # 1800/0.001 远超上限
+    def test_fast_budget_is_loop_based(self):
+        """fast = 50 轮；每轮 (2n+1)×ngs 次评估。与机器、流域无关。"""
+        params, meta = self.model_run._plan_algorithm('fast', 'SCE_UA', 4, 0.001)
+        self.assertEqual(meta['loops'], 50)
+        self.assertEqual(meta['perLoop'], 36)  # (2*4+1)*4
+        self.assertEqual(params['rep'], 1800)
         self.assertEqual(params['ngs'], 4)
         self.assertEqual(params['kstop'], 4)
         self.assertAlmostEqual(params['peps'], 0.2)
-        self.assertEqual(meta['plannedEvaluations'], 20000)
-        self.assertEqual(meta['budgetSeconds'], 1800.0)
+        self.assertEqual(meta['plannedEvaluations'], 1800)
+        self.assertAlmostEqual(meta['predictedSeconds'], 1.8)
 
-    def test_fast_is_bounded_by_time_on_slow_models(self):
-        params, _ = self.model_run._plan_algorithm('fast', 'SCE_UA', 15, 0.5)
-        # 1800 s / 0.5 s = 3600 次评估；下限 3 轮 = 3×(31×4) = 372，故取 3600
-        self.assertEqual(params['rep'], 3600)
+    def test_budget_scales_with_parameter_count(self):
+        """15 参数的模型每轮 124 次，50 轮就是 6200 次——不需要另设常数。"""
+        params, meta = self.model_run._plan_algorithm('fast', 'SCE_UA', 15, 0.001)
+        self.assertEqual(meta['perLoop'], 124)  # (2*15+1)*4
+        self.assertEqual(params['rep'], 6200)
 
-    def test_precise_caps_at_100k(self):
+    def test_budget_is_clamped_by_floor(self):
+        """低维模型（每轮次数很少）也不能低于下限 1000 次。"""
+        params, meta = self.model_run._plan_algorithm('fast', 'SCE_UA', 1, 0.001)
+        self.assertEqual(meta['perLoop'], 6)  # (2*1+1)*2
+        self.assertEqual(params['rep'], 1000)
+
+    def test_precise_budget(self):
         params, meta = self.model_run._plan_algorithm('precise', 'SCE_UA', 4, 0.002)
-        self.assertEqual(params['rep'], 100000)
+        self.assertEqual(params['rep'], 7200)  # 200 轮 × 36
         self.assertEqual(params['kstop'], 10)
         self.assertAlmostEqual(params['peps'], 0.05)
-        self.assertEqual(meta['budgetSeconds'], 21600.0)
+        _, meta15 = self.model_run._plan_algorithm('precise', 'SCE_UA', 15, 0.002)
+        self.assertEqual(meta15['plannedEvaluations'], 24800)  # 200 × 124
+
+    def test_precise_caps_at_100k(self):
+        """高维模型（200 参数）也不能因为轮数把预算撑爆。"""
+        params, meta = self.model_run._plan_algorithm('precise', 'SCE_UA', 200, 0.002)
+        self.assertEqual(params['rep'], 100000)
+        self.assertEqual(meta['plannedEvaluations'], 100000)
 
     def test_ga_translates_to_generations(self):
         params, meta = self.model_run._plan_algorithm('fast', 'GA', 4, 0.001)
         self.assertEqual(params['pop_size'], 40)
-        self.assertEqual(params['n_generations'], 200)  # 20000/40=500，被上限 200 截住
-        self.assertEqual(meta['plannedEvaluations'], 40 * 201)
+        self.assertEqual(params['n_generations'], 45)  # 1800/40=45
+        self.assertEqual(meta['plannedEvaluations'], 40 * 46)
 
     def test_scipy_translates_to_iterations(self):
         params, meta = self.model_run._plan_algorithm('fast', 'scipy', 4, 0.001)
         self.assertEqual(params['method'], 'SLSQP')
-        self.assertEqual(params['max_iterations'], 2000)  # 20000/5=4000，被上限 2000 截住
-        self.assertEqual(meta['plannedEvaluations'], 2000 * 5)
+        self.assertEqual(params['max_iterations'], 360)  # 1800/(4+1)
+        self.assertEqual(meta['plannedEvaluations'], 1800)
 
     def test_custom_passes_params_through(self):
         params, meta = self.model_run._plan_algorithm(
@@ -566,7 +580,14 @@ class PresetPlanTest(unittest.TestCase):
         self.assertEqual(params, {'rep': 777, 'ngs': 3})
         self.assertEqual(meta['preset'], 'custom')
         self.assertIsNone(meta['plannedEvaluations'])
+        self.assertIsNone(meta['predictedSeconds'])
 
-    def test_unknown_measurement_falls_back_to_cap(self):
-        params, _ = self.model_run._plan_algorithm('fast', 'SCE_UA', 4, 0.0)
-        self.assertEqual(params['rep'], 20000)
+    def test_predicted_seconds_absent_without_measurement(self):
+        """量不出单次耗时就不猜墙钟，预算照旧（由次数决定）。"""
+        params, meta = self.model_run._plan_algorithm('fast', 'SCE_UA', 4, 0.0)
+        self.assertEqual(params['rep'], 1800)
+        self.assertIsNone(meta['predictedSeconds'])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

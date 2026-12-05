@@ -1301,7 +1301,9 @@ export const CALIBRATE_DESCRIPTION = [
   '- 喀斯特、大裂隙或强地下蓄水的流域（退水极慢、基流占比高）同样拟合不上：这类流域需要能表达地下水库的模型。判断办法是先拿一份已知不错的模拟序列用 hydro_diagnose 算一遍作对照，再决定是换流域还是换模型。',
   '- algorithm 默认 SCE_UA（稳健）；GA 需要额外依赖；scipy 更快但容易陷局部极值。',
   '- preset 默认 fast（时间优先）：先量一次单次模拟耗时，把 30 分钟换算成评估次数，机器快就多跑几次；precise 质量优先（上限 10 万次评估，跑到收敛判据自己停，慢模型可能几小时）；custom 用 algorithmParams 里你给的参数。用户只说要"率定一下"就用默认 fast，不要追问档位。',
-  '- 返回体里的 evaluationBudget 会写明：单次耗时、预算、真实评估次数、是否收敛。评估次数与机器无关（说明这个流域有多难），乘上 evalSeconds 才是要等多久。',
+  '- 返回体里的 evaluationBudget 会写明：轮数 loops、每轮评估 perLoop、计划评估次数 plannedEvaluations、'
+    + '真实评估次数 evaluations、是否收敛 converged。评估次数与机器无关（说明这个流域有多难）；'
+    + 'predictedSeconds 只是「模型求值」部分的预计耗时，不含读数据与进程启动，别拿它当总墙钟。',
   '- 产物永久保留（同参数命中会直接复用，force:true 可强制重算）。',
   '- 多个流域：用 basins:["a","b"] 一次跑完，默认按本机核数与可用内存自动定并行度（留一个核给宿主）；parallel:"off" 回到逐个串行，也可以给整数显式指定进程数。某个流域失败不影响其它（结果里逐条报）。',
   '- 真正的多进程并行发生在一次调用内部；默认不允许 agent 在一轮里并发调用本工具，要那样做必须显式传 allowConcurrentCalls:true（会自己抢 CPU，只在你确认机器够用时要）。',
