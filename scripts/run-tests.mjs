@@ -13,9 +13,9 @@
  * 用法：`node scripts/run-tests.mjs <glob>`（默认 glob 就是 npm test 用的那个）。
  */
 import { spawnSync } from 'node:child_process'
-import { pathToFileURL } from 'node:url'
 
-const shim = pathToFileURL(new URL('../test/shims/register-dsh-tools.mjs', import.meta.url).pathname).href
+// 直接用 URL：`new URL(...).pathname` 在 Windows 上是 `/D:/...`，再转 file URL 会拼坏
+const shim = new URL('../test/shims/register-dsh-tools.mjs', import.meta.url).href
 const args = process.argv.slice(2)
 const target = args.length > 0 ? args : ['test/**/*.test.mjs']
 
