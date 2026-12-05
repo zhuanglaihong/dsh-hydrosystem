@@ -35,6 +35,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 ENVELOPE_SCHEMA_VERSION = 1
 
@@ -62,6 +63,36 @@ MIN_TEST_DAYS = 30
 
 #: 第二位置参数名按模型分派（实测签名，specs/15 §1.6 事实 8）。
 _PARAMS_KEYWORD = {'xaj': 'params', 'xaj_mz': 'params'}
+
+#: 率定档位。预算一律按**秒**给，再除以本机实测的单次模拟耗时换成评估次数：
+#: 快机器在同样的 30 分钟里能跑更多次评估，慢机器少一些，但都不会超时。
+#: ``precise`` 的上限 100000 是用户定的硬顶；21600 秒（6 小时）只是"预测用时"
+#: 的参照，真正停下靠的是算法自己收敛（实测 rep 从 4800 加到 9600 墙钟不变）。
+PRESETS = {
+    'fast': {
+        'budget_seconds': 1800.0,
+        'max_evals': 20000,
+        'kstop': 4,
+        'peps': 0.2,
+        'ga_max_generations': 200,
+        'scipy_max_iterations': 2000,
+        'ftol': 1e-4,
+        'gtol': 1e-3,
+    },
+    'precise': {
+        'budget_seconds': 21600.0,
+        'max_evals': 100000,
+        'kstop': 10,
+        'peps': 0.05,
+        'ga_max_generations': 1000,
+        'scipy_max_iterations': 20000,
+        'ftol': 1e-8,
+        'gtol': 1e-8,
+    },
+}
+
+DEFAULT_PRESET = 'fast'
+DEFAULT_SEED = 1234
 
 #: 体积流量单位 → 1 秒多少 m³/s。
 _VOLUME_UNITS = {'m^3/s': 1.0, 'm3/s': 1.0, 'cms': 1.0, 'l/s': 0.001,
@@ -1141,6 +1172,132 @@ def _write_run_configs(run_dir, config, param_config):
             json.dump(param_config, handle, ensure_ascii=False, indent=2, default=str)
 
 
+def _complex_count(n_params):
+    """SCE-UA 的复合形个数 p。
+
+    这里没有「对所有流域都最优」的标准值：p 属搜索设计，p 大则每轮评估多、
+    洗牌次数少。SCE-UA 的原始建议是 p ∈ [2, n+1]（每个复合形 2n+1 个点）。
+    我们取固定策略 ``max(2, min(n+1, 4))``：不随流域乱变（可复现、可解释），
+    也避免 15 参数模型每轮 31×p 次评估把预算烧在一轮上。想改就显式给
+    ``preset='custom'`` + ``algorithmParams.ngs``。
+    """
+    return max(2, min(int(n_params) + 1, 4))
+
+
+def _midpoint_params(model, param_config):
+    """参数范围的中间值，只用于测「单次模拟多贵」。"""
+    ranges = param_config[model]['param_range']
+    return {name: (float(bounds[0]) + float(bounds[1])) / 2.0 for name, bounds in ranges.items()}
+
+
+def _measure_eval_seconds(model, inputs, warmup, hours):
+    """进程内量一次模型模拟的耗时（JIT 预热一次，再跑 3 次取中位数）。
+
+    为什么必须先量：预算按秒给，只有拿到本机、本序列的单次成本，才能把
+    30 分钟换成评估次数。快机器换到的次数多，慢机器少，都不会超时。
+    """
+    try:
+        param_config = _model_param_config(model, None)
+        physical = _midpoint_params(model, param_config)
+        _simulate_model(model, inputs, physical, warmup, hours)  # 预热（含 numba 编译）
+        samples = []
+        for _ in range(3):
+            started = time.perf_counter()
+            _simulate_model(model, inputs, physical, warmup, hours)
+            samples.append(time.perf_counter() - started)
+        return max(min(samples), 1e-6)
+    except HydroError:
+        raise
+    except Exception:  # noqa: BLE001 - 量不出来就退回 0，由评估次数上限兜底
+        return 0.0
+
+
+def _plan_algorithm(preset, algorithm, n_params, eval_seconds, override=None):
+    """把档位翻译成本算法的参数，并把换算过程如实交回给用户。"""
+    if preset == 'custom':
+        params = dict(override or {})
+        return params, {
+            'preset': 'custom',
+            'evalSeconds': round(float(eval_seconds), 9),
+            'budgetSeconds': None,
+            'plannedEvaluations': None,
+            'complexes': int(params.get('ngs') or _complex_count(n_params)),
+        }
+    spec = PRESETS[preset]
+    if eval_seconds > 0:
+        by_time = int(spec['budget_seconds'] / eval_seconds)
+    else:
+        by_time = int(spec['max_evals'])
+    budget = max(1, min(int(spec['max_evals']), by_time))
+    ngs = _complex_count(n_params)
+    per_loop = (2 * int(n_params) + 1) * ngs
+    if algorithm == 'GA':
+        pop_size = max(40, min(10 * int(n_params), 200))
+        generations = int(round(budget / float(pop_size)))
+        generations = max(5, min(int(spec['ga_max_generations']), generations))
+        params = {
+            'pop_size': int(pop_size),
+            'n_generations': int(generations),
+            'cx_prob': 0.7,
+            'mut_prob': 0.2,
+            'seed': DEFAULT_SEED,
+        }
+        planned = int(pop_size) * (int(generations) + 1)
+    elif algorithm == 'scipy':
+        per_iteration = int(n_params) + 1
+        iterations = int(round(budget / float(per_iteration)))
+        iterations = max(20, min(int(spec['scipy_max_iterations']), iterations))
+        params = {
+            'method': 'SLSQP',
+            'max_iterations': int(iterations),
+            'ftol': float(spec['ftol']),
+            'gtol': float(spec['gtol']),
+        }
+        planned = int(iterations) * per_iteration
+    else:  # SCE_UA
+        rep = max(3 * per_loop, budget)
+        rep = min(int(spec['max_evals']), int(rep))
+        params = {
+            'rep': int(rep),
+            'ngs': int(ngs),
+            'kstop': int(spec['kstop']),
+            'peps': float(spec['peps']),
+            'seed': DEFAULT_SEED,
+        }
+        planned = int(rep)
+    return params, {
+        'preset': preset,
+        'evalSeconds': round(float(eval_seconds), 9),
+        'budgetSeconds': float(spec['budget_seconds']),
+        'plannedEvaluations': int(planned),
+        'complexes': int(ngs),
+    }
+
+
+@contextlib.contextmanager
+def _count_model_calls(calibrate_module):
+    """数「模型被真正算了多少次」。
+
+    三条算法路径（SCE-UA 经 ``UnifiedSpotSetup.simulation``、GA 与 scipy 直接调）
+    最终都落在 ``UnifiedCalibrator.simulate`` 上，所以给这个方法套一层即可：
+    准确、且不依赖 spotpy 的中间 CSV（GA/scipy 跑完才收集，中间没有文件）。
+    评估次数是**与机器无关**的度量——它说明「这个流域+模型有多难」，
+    乘上单次耗时才是「这台机器要等多久」。
+    """
+    original = calibrate_module.UnifiedCalibrator.simulate
+    counter = {'n': 0}
+
+    def counted(self, params):
+        counter['n'] = counter['n'] + 1
+        return original(self, params)
+
+    calibrate_module.UnifiedCalibrator.simulate = counted
+    try:
+        yield counter
+    finally:
+        calibrate_module.UnifiedCalibrator.simulate = original
+
+
 def _unwrap_model(value):
     """上游把参数包成 ``{model: {...}}``；这里剥掉那层，只留参数字典。"""
     if isinstance(value, dict) and len(value) == 1:
@@ -1267,6 +1424,29 @@ def op_calibrate(params):
     if shortened:
         warnings.append('预热期从 %d 天缩短到 %d 天（数据起点限制）。' % (warmup_requested, effective_warmup))
 
+    # 档位 → 本算法的具体参数。预算按秒换算成评估次数，所以要先用这套数据量一次
+    # 单次模拟的耗时；这一步同时把"机器快慢"和"序列长短"都吸收进公式。
+    preset = str(params.get('preset') or DEFAULT_PRESET)
+    algorithm_name = str(params.get('algorithm') or 'SCE_UA')
+    if preset != 'custom' and preset not in PRESETS:
+        raise HydroError(
+            'INVALID_INPUT',
+            'preset 只能是 %s 或 custom，收到 %r。' % ('/'.join(sorted(PRESETS)), preset),
+        )
+    if preset == 'custom' and not params.get('algorithmParams'):
+        raise HydroError(
+            'INVALID_INPUT',
+            'preset=custom 需要同时给 algorithmParams（否则没有可用的算法设置）。',
+            {'hint': '要么去掉 preset（默认走 fast），要么把 rep/ngs 等参数显式写进 algorithmParams。'},
+        )
+    default_config = _model_param_config(model, None)
+    n_params = len(_parameter_names(model, default_config[model]))
+    eval_seconds = _measure_eval_seconds(model, inputs, effective_warmup, inputs['stepHours'])
+    planned_params, plan = _plan_algorithm(
+        preset, algorithm_name, n_params, eval_seconds, params.get('algorithmParams')
+    )
+    params['algorithmParams'] = planned_params
+
     flow = inputs['flow'][warmup_steps:train_end]
     finite = _finite(flow)
     if finite.size and float(np.nanstd(finite)) == 0.0:
@@ -1299,10 +1479,13 @@ def op_calibrate(params):
     config = _calibration_config(params, inputs, effective_warmup, output_dir, experiment, param_range_path)
     original_loader = calibrate_module.UnifiedDataLoader
     calibrate_module.UnifiedDataLoader = _StaticLoader
+    counter = {'n': 0}
     try:
         from hydromodel import calibrate as upstream_calibrate
 
-        upstream_calibrate(config)
+        with _count_model_calls(calibrate_module) as calls:
+            upstream_calibrate(config)
+        counter = calls
     except HydroError:
         raise
     except Exception as error:  # noqa: BLE001 - 上游率定异常类型不可控
@@ -1310,6 +1493,19 @@ def op_calibrate(params):
     finally:
         calibrate_module.UnifiedDataLoader = original_loader
         _StaticLoader.payload = None
+
+    evaluations = int(counter.get('n') or 0)
+    planned = plan.get('plannedEvaluations')
+    if planned in (None, 0):
+        converged = None
+    elif algorithm_name == 'SCE_UA':
+        # 评估次数明显少于预算 → 是 kstop/peps 判据把它停住的（算法精度到了），
+        # 而不是预算用光。实测 rep 4800→9600 墙钟不变就是这种情况。
+        converged = evaluations < planned * 0.98
+    elif algorithm_name == 'scipy':
+        converged = None  # 由返回体的 convergence 字段决定，下面补
+    else:
+        converged = None  # GA 是固定代数，没有收敛判据
 
     results_path, payload = _read_calibration_results(output_dir, experiment)
     # 上游把结果**直接按流域名平铺**在顶层（实测 0.4.0：{"01052500": {...}}），
@@ -1325,6 +1521,9 @@ def op_calibrate(params):
             {'retryable': False, 'file': results_path},
         )
     entry = results.get(inputs['basin']) or list(results.values())[0]
+    if algorithm_name == 'scipy':
+        # scipy 的收敛由容差决定，返回体里如实写着；SCE-UA/GA 没有这个字段。
+        converged = bool(str(entry.get('convergence') or '') == 'success')
     normalized = _unwrap_model(entry.get('best_params_normalized') or entry.get('best_params'))
     physical = _unwrap_model(entry.get('best_params_denormalized') or normalized)
     raw_params = _unwrap_model(entry.get('best_params'))
@@ -1371,7 +1570,8 @@ def op_calibrate(params):
     contract = {
         'schemaVersion': 1,
         'model': model,
-        'algorithm': str(params.get('algorithm') or 'SCE_UA'),
+        'algorithm': algorithm_name,
+        'preset': preset,
         'basinId': inputs['basin'],
         'dataset': params.get('dataset'),
         'trainPeriod': [train_period[0], train_period[1]],
@@ -1393,6 +1593,10 @@ def op_calibrate(params):
         'timeUnit': inputs['timeUnit'],
         'stepHours': inputs['stepHours'],
         'parameterNames': _parameter_names(model, param_config),
+        # 档位、单次耗时、真实评估次数：评估次数与机器无关，说明"这个流域有多难"；
+        # 乘上 evalSeconds 才是"这台机器要等多久"。下次同一个流域可以直接据此预估。
+        'evaluationBudget': dict(plan, evaluations=evaluations, converged=converged,
+                                 algorithmParams=dict(planned_params)),
     }
     payload_files = _flatten_artifacts(params, [
         os.path.join(output_dir, 'calibration.json') if os.path.exists(os.path.join(output_dir, 'calibration.json')) else None,
@@ -1421,7 +1625,8 @@ def op_calibrate(params):
         'data': {
             'op': 'calibrate',
             'model': model,
-            'algorithm': str(params.get('algorithm') or 'SCE_UA'),
+            'algorithm': algorithm_name,
+            'preset': preset,
             'basinId': inputs['basin'],
             'bestParams': physical,
             'bestParamsNormalized': normalized,
@@ -1444,6 +1649,8 @@ def op_calibrate(params):
             'timeUnit': inputs['timeUnit'],
             'stepHours': inputs['stepHours'],
             'parameterNames': _parameter_names(model, param_config),
+            'evaluationBudget': dict(plan, evaluations=evaluations, converged=converged,
+                                     algorithmParams=dict(planned_params)),
             'files': payload_files,
         },
         'warnings': warnings,

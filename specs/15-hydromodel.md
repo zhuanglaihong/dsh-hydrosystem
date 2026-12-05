@@ -371,6 +371,53 @@ workers = max(1, min(流域数, 核数-1, floor((可用内存-2GB)/512MB), 8))
 - 实测对照（`02464000`，5 年训练）：`rep=200` → NSE 0.3257（与另一流域同参数）；
   `rep=1000` → 0.5564；`rep=3000` → 0.6298。
 
+### 3.9 率定档位：fast / precise / custom（rev7，真机实测驱动）
+
+**为什么不是写死的 rep**：`rep` 是评估次数，用户能感知的是「要等多久」，而同一份 `rep`
+在 15 核 M5 和旧笔记本上差好几倍；同一条流域 5 年与 20 年的单次模拟也差 6 倍。
+所以预算一律按**秒**给，运行时先量一次单次模拟耗时再换算。
+
+**换算步骤**（`model_run.py` 的 `_measure_eval_seconds` / `_plan_algorithm`）：
+
+1. 进程内预热 1 次（含 numba 编译）+ 计时 3 次取中位数 → `t_eval`；
+2. `预算评估数 = clamp(floor(预算秒 / t_eval), 3×每轮, 上限)`，`每轮 = (2n+1)×ngs`；
+3. 翻译成各算法自己的旋钮。
+
+| 档 | 预算 | 上限 | 收敛判据 | 算法换算 |
+|---|---|---|---|---|
+| `fast`（默认） | 1800 s | 20000 次评估 | `kstop=4, peps=0.2` | SCE_UA `rep`；GA `n_generations=预算/pop_size`（上限 200）；scipy `maxiter=预算/(n+1)`（上限 2000，`ftol=1e-4, gtol=1e-3`） |
+| `precise` | 21600 s（只作参照） | 100000 次评估 | `kstop=10, peps=0.05` | 同上，GA 上限 1000 代、scipy 上限 20000 次迭代（`ftol=gtol=1e-8`） |
+| `custom` | 不换算 | — | 用户给的 | `algorithmParams` 原样下发；**没给 preset 但给了 algorithmParams 时自动按 custom 处理** |
+
+- `ngs = max(2, min(n+1, 4))`（`_complex_count`）。**这不是"最优值"，是一条固定策略**：
+  ngs 属于搜索设计，p 大则每轮评估多、洗牌次数少。取 4 是为了让 15 参数模型每轮
+  31×4=124 次评估，而不是 31×20=620 次把预算烧在一轮上。
+- 为什么 `precise` 不用"时间到就停"：实测 `rep` 从 4800 加到 9600，墙钟**没变**（20.2s → 20.5s），
+  说明算法在 ~4800 次评估被 `kstop/peps` 自己停住。所以主停法是**收敛判据**，其次是预算，
+  外层超时只是最后一道保护。
+
+**如实报账**（返回体 `evaluationBudget`）：`preset` / `evalSeconds` / `budgetSeconds` /
+`plannedEvaluations` / `evaluations`（真实调用次数）/ `converged` / `algorithmParams`（实际下发的那套）。
+评估次数由 `_count_model_calls()` 统计——三条算法路径最终都落在 `UnifiedCalibrator.simulate`
+（`:298`），给这个方法套一层计数即可，比数 spotpy 的中间 CSV 更可靠（GA/scipy 根本不写中间文件）。
+
+**为什么评估次数重要**：它与机器无关，是「这个流域+模型有多难」的度量；
+乘上 `evalSeconds` 才是「这台机器要等多久」。下次同一个流域就能直接用历史
+`evaluations × evalSeconds` 预估时间，而不是凭经验猜。
+
+**实测（gr4j、5 年训练、`02464000`）**：
+
+| 档位 | rep | 真实评估 | 收敛 | NSE | 墙钟 |
+|---|---|---|---|---|---|
+| fast（`peps=0.2`） | 20000 | 642 | 是 | 0.6284 | 8.6 s |
+| precise（`peps=0.05`） | 100000 | 839 | 是 | 0.6306 | 10.7 s |
+
+同一预算下 `ngs` 的取法（`rep=1800` 固定）：`ngs=2 → 0.6254/5.1s`、`3 → 0.6162/5.8s`、
+`5 → 0.6233/9.4s`、`10 → 0.6171/13.9s`、`20 → 0.5937/15.5s`——小 ngs 更快且不更差，
+但**这只在一个流域上测过**，所以只当策略依据、不当普遍结论。
+
+`preset` 进 content-key：`fast` 与 `precise` 的产物互不复用（否则会拿低预算结果冒充高预算结果）。
+
 ### 3.6 产物与 content-key
 
 - content-key（决定 `reused`，rev3 新增，缺它会「换了 loss 还命中旧结果」）：
@@ -508,6 +555,16 @@ workers = max(1, min(流域数, 核数-1, floor((可用内存-2GB)/512MB), 8))
 | TC-15-63 | 单流域路径返回体与 rev5 完全一致（无 `mode`） | JS 单测 |
 | TC-15-64 | batch 输出（成功项 + 失败项 + summary）通过真实 schema | JS 单测 |
 | TC-15-65 | 预算只够 <3 轮时给 `speuBudgetWarning`；默认预算不触发 | JS 单测 |
+| TC-15-66 | 批量是「谁空谁上」的动态调度，不是整批等最慢的那个 | JS 单测 |
+| TC-15-67 | 不给 preset 时默认 fast，且不下发 `algorithmParams`（由 Python 换算） | JS 单测 |
+| TC-15-68 | 只给 `algorithmParams` 不给 preset → 按 custom 处理（用户参数不被档位覆盖） | JS 单测 |
+| TC-15-69 | `preset:"custom"` 但没给 `algorithmParams` → INVALID_INPUT 且不起子进程 | JS 单测 |
+| TC-15-70 | 未知 preset → INVALID_INPUT | JS 单测 |
+| TC-15-71 | `preset` 进复用键：fast 与 precise 的产物互不命中 | JS 单测 |
+| TC-15-72 | `evaluationBudget` 在单流域与批量两个分支都透传 | JS 单测 |
+| TC-15-73 | 带 `evaluationBudget` 的单流域输出通过真实 schema | JS 单测 |
+| TC-15-74 | 老产物没有档位账本时 `preset`/`evaluationBudget` 为 null 仍合 schema | JS 单测 |
+| TC-15-75 | `_complex_count` = max(2, min(n+1,4))；fast 按 `t_eval` 换算、慢模型被时间截住、precise 封顶 10 万、GA/scipy 各自折算、custom 原样、`t_eval=0` 回落上限 | Python 单测 |
 | TC-15-35 | 模 型关键字名 | `xaj` 收到 `params=`、`gr4j` 收到 `parameters=`（同一个适配表分派，事实 8） |
 
 ## 7. 未决问题

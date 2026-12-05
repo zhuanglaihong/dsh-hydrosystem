@@ -59,22 +59,24 @@
 
 `ttlDays: null` 表示「不按时间清理」，只能显式删。
 
-## 4. 率定复用键的 11 个字段
+## 4. 率定复用键的 12 个字段
 
-`hydromodel` 的率定单独用一份显式字段表（而不是把整个请求体塞进去），因为这 11 项
+`hydromodel` 的率定单独用一份显式字段表（而不是把整个请求体塞进去），因为这 12 项
 才是真正决定最优参数的东西：
 
 1. `dataset` 数据集 id
 2. `basinId` 流域 id
 3. `model` 模型（`gr4j` / `xaj` / …）
 4. `algorithm` 算法（`SCE_UA` / `GA` / `scipy`）
-5. `algorithmParams` 算法参数（排序后比较）
-6. `loss` 目标函数
-7. `warmupLength` 预热天数
-8. `trainPeriod` 训练期
-9. `testPeriod` 测试期
-10. `qc` 是否率定前质检
-11. `paramRangeFileSha256`（参数范围文件内容哈希）或 `paramRanges`（部分覆盖的逐项值）
+5. `preset` 率定档位（`fast` / `precise` / `custom`）——`fast` 与 `precise` 的产物
+   **互不复用**：否则会拿 30 分钟预算的结果冒充 6 小时预算的结果
+6. `algorithmParams` 算法参数（排序后比较；只在 `preset="custom"` 时才有意义）
+7. `loss` 目标函数
+8. `warmupLength` 预热天数
+9. `trainPeriod` 训练期
+10. `testPeriod` 测试期
+11. `qc` 是否率定前质检
+12. `paramRangeFileSha256`（参数范围文件内容哈希）或 `paramRanges`（部分覆盖的逐项值）
 
 另外 `datasetRecordUpdatedAt` 也参与：**数据集被重新登记（例如换了路径/时间范围）后，
 旧率定结果不再复用**——同样的流域 id 背后可能是另一份数据。

@@ -212,3 +212,67 @@ test('TC-15-64 batch 输出合 schema（成功项 + 失败项 + summary）', asy
   assert.equal(output.mode, 'batch')
   assert.equal(output.items[1].ok, false)
 })
+
+test('TC-15-73 带 evaluationBudget 的率定输出合 schema（档位账本）', async () => {
+  const data = {
+    op: 'calibrate',
+    model: 'gr4j',
+    algorithm: 'SCE_UA',
+    preset: 'fast',
+    basinId: '01052500',
+    bestParams: { x1: 300, x2: 0, x3: 100, x4: 1.5 },
+    bestParamsNormalized: { x1: 0.2, x2: 0.6, x3: 0.3, x4: 0.2 },
+    bestParamsRaw: { x1: 0.2, x2: 0.6, x3: 0.3, x4: 0.2 },
+    objectiveValue: -0.72,
+    diverged: false,
+    metrics: METRICS,
+    warmupWindow: { requested: 365, effective: 365, shortened: false },
+    evalWindow: { start: '1981-01-01', end: '2004-12-31' },
+    nValid: 8766,
+    timeUnit: '1D',
+    stepHours: 24,
+    parameterNames: ['x1', 'x2', 'x3', 'x4'],
+    evaluationBudget: {
+      preset: 'fast',
+      evalSeconds: 0.00027,
+      budgetSeconds: 1800,
+      plannedEvaluations: 20000,
+      complexes: 4,
+      evaluations: 642,
+      converged: true,
+      algorithmParams: { rep: 20000, ngs: 4, kstop: 4, peps: 0.2, seed: 1234 },
+    },
+    files: [{ path: '/staging/abc/simulated_series.csv', rows: 8766 }],
+  }
+  const definition = createCalibrateToolDefinition(depsWith({ data, warnings: [] }))
+  const output = await definition.execute({ model: 'gr4j', dataset: 'demo', basinId: '01052500', trainPeriod: ['1981-01-01', '2004-12-31'], testPeriod: ['2005-01-01', '2014-09-30'] })
+  assert.deepEqual(validate(output, definition.output.schema), [])
+  assert.equal(output.preset, 'fast')
+  assert.equal(output.evaluationBudget.evaluations, 642)
+})
+
+test('TC-15-74 复用旧产物（没有档位账本）时 evaluationBudget/preset 为 null 仍合 schema', async () => {
+  const data = {
+    op: 'calibrate',
+    model: 'gr4j',
+    algorithm: 'SCE_UA',
+    basinId: '01052500',
+    bestParams: { x1: 300, x2: 0, x3: 100, x4: 1.5 },
+    bestParamsNormalized: null,
+    bestParamsRaw: null,
+    objectiveValue: -0.72,
+    diverged: false,
+    metrics: METRICS,
+    warmupWindow: null,
+    evalWindow: null,
+    nValid: null,
+    timeUnit: null,
+    stepHours: null,
+    parameterNames: [],
+    files: [{ path: '/staging/abc/simulated_series.csv', rows: 8766 }],
+  }
+  const definition = createCalibrateToolDefinition(depsWith({ data, warnings: [] }))
+  const output = await definition.execute({ model: 'gr4j', dataset: 'demo', basinId: '01052500', trainPeriod: ['1981-01-01', '2004-12-31'], testPeriod: ['2005-01-01', '2014-09-30'] })
+  assert.deepEqual(validate(output, definition.output.schema), [])
+  assert.equal(output.evaluationBudget, null)
+})

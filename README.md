@@ -152,7 +152,7 @@ $DSH_HOME/hydrosystem/artifacts/
 - 依赖全部按 `packaging/requirements.lock.txt` 锁定（105 个基础包 / 约 486 MB；加上率定模块的 numba+llvmlite+spotpy 后约 585 MB），`node scripts/sync-lock.mjs` 生成运行期清单。
 - 上游包的已知缺陷在 `docs/UPSTREAM-API.md` 里逐条记录（例如 `MultiDatasetReader.read_data` 在 0.3.0 恒返回 `{}`），插件都绕开或自实现了。
 
-数据清洗已有 `hydro_qc`（检查 7 类问题、4 档修复）；模型率定已有 `hydro_model` / `hydro_calibrate` / `hydro_simulate` / `hydro_evaluate`（14 个注册模型，10 个可率定；多个流域用 `basins` 数组一次跑完，按本机核数自动并行）。尚未做的：洪水事件识别（`hydro_events`）、深度学习（`torchhydro`）。
+数据清洗已有 `hydro_qc`（检查 7 类问题、4 档修复）；模型率定已有 `hydro_model` / `hydro_calibrate` / `hydro_simulate` / `hydro_evaluate`（14 个注册模型，10 个可率定；多个流域用 `basins` 数组一次跑完，按本机核数自动并行；率定有 `fast` / `precise` / `custom` 三档，默认 `fast` 按 30 分钟预算自动换算，返回体如实报「真实评估次数 / 是否收敛」）。尚未做的：洪水事件识别（`hydro_events`）、深度学习（`torchhydro`）。
 
 开发相关：
 

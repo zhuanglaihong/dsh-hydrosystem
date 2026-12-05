@@ -98,9 +98,16 @@ export function calibrateParameters() {
       description: '率定算法：SCE_UA（默认，稳健）/ GA（需要 deap）/ scipy。',
     },
     loss: { ...STRING, enum: LOSSES.map((item) => item.id), description: '目标函数，默认 NSE。' },
+    preset: {
+      ...STRING,
+      enum: ['fast', 'precise', 'custom'],
+      description:
+        '率定档位，默认 fast。fast＝时间优先：预算按 30 分钟反推评估次数，先量一次单次模拟耗时，机器快就多跑几次；precise＝质量优先：上限 10 万次评估，跑到收敛判据自己停；custom＝用 algorithmParams 里你给的参数，不做换算。',
+    },
     algorithmParams: {
       ...NUMBER_MAP,
-      description: '算法参数（SCE_UA: rep/ngs/kstop/peps/percento/seed；GA: pop_size/n_generations/…）。',
+      description:
+        '算法参数（SCE_UA: rep/ngs/kstop/peps/percento/seed；GA: pop_size/n_generations/…；scipy: max_iterations/ftol/gtol）。preset=custom 时必须给，fast/precise 时忽略。',
     },
     warmupLength: { type: 'integer', description: '预热天数（在训练期之前多取，默认 365）。' },
     paramRangeFile: { ...STRING, description: '自定义参数上下限文件（YAML/JSON）；不给则用模型默认范围。' },
@@ -142,6 +149,7 @@ export function calibrateOutputSchema() {
     properties: {
       ...COMMON_RUN_OUTPUT,
       algorithm: { ...STRING, required: true },
+      preset: NULLABLE_STRING,
       bestParams: { ...NUMBER_MAP, required: true },
       bestParamsNormalized: nullable('object'),
       bestParamsRaw: nullable('object'),
@@ -178,6 +186,9 @@ export function calibrateOutputSchema() {
       timeUnit: NULLABLE_STRING,
       stepHours: NULLABLE_NUMBER,
       parameterNames: STRING_ARRAY,
+      // 档位换算的账本：evalSeconds（单次耗时）/ budgetSeconds / plannedEvaluations /
+      // evaluations（真实调用次数）/ converged / algorithmParams（实际下发的那套）。
+      evaluationBudget: nullable('object'),
     },
   }
 }
@@ -191,9 +202,11 @@ export function calibrateBatchOutputSchema() {
       basinId: { type: 'string', required: true },
       ok: { type: 'boolean', required: true },
       state: NULLABLE_STRING,
+      preset: NULLABLE_STRING,
       bestParams: nullable('object'),
       metrics: nullable('object'),
       artifactId: NULLABLE_STRING,
+      evaluationBudget: nullable('object'),
       reused: { type: 'boolean', required: true },
       warnings: WARNINGS_PROPERTY,
       hints: HINTS_PROPERTY,

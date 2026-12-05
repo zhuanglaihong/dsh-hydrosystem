@@ -356,14 +356,39 @@ async function calibrateOne(basinId, input, deps) {
   const dataset = await resolveDataset(deps, input?.dataset)
 
   const nParams = nParamsOf(model)
-  const algorithmParams = isPlainObject(input?.algorithmParams) ? { ...input.algorithmParams } : {}
+  const givenParams = isPlainObject(input?.algorithmParams) ? { ...input.algorithmParams } : {}
+  // 没显式给 preset 但给了 algorithmParams → 视为 custom：用户写参数就是要用，
+  // 不能因为漏了 preset 就被档位换算默默覆盖掉。
+  const preset =
+    input?.preset === undefined || input?.preset === null || input?.preset === ''
+      ? Object.keys(givenParams).length > 0
+        ? 'custom'
+        : 'fast'
+      : readPreset(input.preset)
+  if (preset === 'custom' && Object.keys(givenParams).length === 0) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      'preset=custom 需要同时给 algorithmParams（否则没有可用的算法设置）。',
+      {
+        details: {
+          hint: '要么去掉 preset（默认 fast，按 30 分钟预算自动换算），要么把 rep/ngs 之类显式写进 algorithmParams。',
+        },
+      },
+    )
+  }
+  // fast/precise 的算法参数由 Python 按"本机单次模拟耗时 + 时间预算"换算，
+  // 这里不下发用户值，避免两套来源打架（用户值只在 custom 档生效）。
+  const algorithmParams = preset === 'custom' ? givenParams : {}
   // 预算"合法"与"够用"是两件事：rep 只够 1–2 轮时上游跑完 burn-in 就停，
   // 返回的是初始种群里最好的那个（真机踩过：两个不同流域给出完全相同的参数）。
-  const budgetWarning = speuBudgetWarning(algorithm, nParams, {
-    ...defaultAlgorithmParams(algorithm, nParams),
-    ...algorithmParams,
-  })
-  if (algorithm === 'SCE_UA') {
+  const budgetWarning =
+    preset === 'custom'
+      ? speuBudgetWarning(algorithm, nParams, {
+          ...defaultAlgorithmParams(algorithm, nParams),
+          ...algorithmParams,
+        })
+      : null
+  if (preset === 'custom' && algorithm === 'SCE_UA') {
     const budgetProblem = speuBudgetProblem(algorithm, nParams ?? 0, algorithmParams)
     if (budgetProblem !== null && Object.keys(algorithmParams).length > 0) {
       // 只在对用户显式给了 algorithmParams 时拦：默认值由 defaultAlgorithmParams 保证
@@ -401,6 +426,7 @@ async function calibrateOne(basinId, input, deps) {
     op: 'calibrate',
     model,
     algorithm,
+    preset,
     loss,
     basinId,
     trainPeriod,
@@ -424,6 +450,7 @@ async function calibrateOne(basinId, input, deps) {
     basinId,
     model,
     algorithm,
+    preset,
     loss,
     warmupLength,
     trainPeriod,
@@ -502,6 +529,7 @@ async function calibrateOne(basinId, input, deps) {
   const result = {
     model: String(data.model ?? model),
     algorithm: String(data.algorithm ?? algorithm),
+    preset: typeof data.preset === 'string' ? data.preset : preset,
     basinId: String(data.basinId ?? basinId),
     bestParams: isPlainObject(data.bestParams) ? data.bestParams : {},
     bestParamsNormalized: isPlainObject(data.bestParamsNormalized) ? data.bestParamsNormalized : null,
@@ -515,6 +543,8 @@ async function calibrateOne(basinId, input, deps) {
     timeUnit: typeof data.timeUnit === 'string' ? data.timeUnit : null,
     stepHours: numberOrNull(data.stepHours),
     parameterNames: Array.isArray(data.parameterNames) ? data.parameterNames.map(String) : [],
+    // 档位换算的账本原样透传：单次耗时、预算、真实评估次数、是否收敛。
+    evaluationBudget: isPlainObject(data.evaluationBudget) ? data.evaluationBudget : null,
     warnings: envelopeWarnings,
   }
 
@@ -628,6 +658,7 @@ const STORE_FIELD_LABELS = {
   trainPeriod: '训练期',
   testPeriod: '测试期',
   qc: '是否先质检',
+  preset: '率定档位',
   algorithmParams: '算法参数',
   paramRangeFileSha256: '参数范围文件',
   paramRanges: '自定义参数范围',
@@ -718,6 +749,7 @@ function shapeCalibration(result, meta, reused) {
     state: 'done',
     model: result.model,
     algorithm: result.algorithm,
+    preset: result.preset ?? null,
     basinId: result.basinId,
     bestParams: result.bestParams,
     // 可空字段一律显式给 null：schema 里它们是 oneOf[T,null]，缺键会让宿主
@@ -733,6 +765,9 @@ function shapeCalibration(result, meta, reused) {
     timeUnit: result.timeUnit ?? null,
     stepHours: result.stepHours ?? null,
     parameterNames: result.parameterNames ?? [],
+    // 档位换算的"账本"：单次耗时、预算、真实评估次数、是否收敛。
+    // 评估次数与机器无关（说明这个流域有多难），乘 evalSeconds 才是要等多久。
+    evaluationBudget: result.evaluationBudget ?? null,
     artifactId: typeof meta?.artifactId === 'string' ? meta.artifactId : null,
     artifacts: artifactsFromMeta(meta),
     reused: reused === true,
@@ -808,6 +843,22 @@ export function resolveWorkers(spec) {
     ? Math.max(1, Math.floor((free - MEMORY_RESERVE_BYTES) / BYTES_PER_WORKER))
     : DEFAULT_PARALLEL_CAP
   return Math.max(1, Math.min(basins, byCpu, byMemory, DEFAULT_PARALLEL_CAP))
+}
+
+/** 率定档位：fast（默认，时间优先）/ precise（质量优先）/ custom（用户给参数）。 */
+export const CALIBRATION_PRESETS = Object.freeze(['fast', 'precise', 'custom'])
+
+export function readPreset(raw) {
+  if (raw === undefined || raw === null || raw === '') return 'fast'
+  const value = String(raw)
+  if (!CALIBRATION_PRESETS.includes(value)) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `preset 只能是 ${CALIBRATION_PRESETS.join(' / ')}，收到 ${JSON.stringify(raw)}。`,
+      { details: { hint: '不传就是 fast：按 30 分钟预算自动换算评估次数。' } },
+    )
+  }
+  return value
 }
 
 /** `parallel` 参数：'auto'（默认）/ 'off'（串行）/ 正整数（显式进程数）。 */
@@ -911,9 +962,11 @@ function batchItemFromResult(basinId, result) {
     basinId,
     ok: true,
     state: result?.state ?? null,
+    preset: result?.preset ?? null,
     bestParams: isPlainObject(result?.bestParams) ? result.bestParams : null,
     metrics: isPlainObject(result?.metrics) ? result.metrics : null,
     artifactId: typeof result?.artifactId === 'string' ? result.artifactId : null,
+    evaluationBudget: result?.evaluationBudget ?? null,
     reused: result?.reused === true,
     warnings: Array.isArray(result?.warnings) ? result.warnings : [],
     hints: Array.isArray(result?.hints) ? result.hints : [],
@@ -928,9 +981,11 @@ function batchItemFromError(basinId, error) {
     basinId,
     ok: false,
     state: null,
+    preset: null,
     bestParams: null,
     metrics: null,
     artifactId: null,
+    evaluationBudget: null,
     reused: false,
     warnings: [],
     hints: [],
@@ -1245,6 +1300,8 @@ export const CALIBRATE_DESCRIPTION = [
   '- 模型族都没有积雪模块：雪主导流域（frac_snow 高）的 NSE 会天然很低。先用 hydro_catalog {action:"attributes", variables:["frac_snow"]} 看一眼，别把模型能力边界当成率定失败。',
   '- 喀斯特、大裂隙或强地下蓄水的流域（退水极慢、基流占比高）同样拟合不上：这类流域需要能表达地下水库的模型。判断办法是先拿一份已知不错的模拟序列用 hydro_diagnose 算一遍作对照，再决定是换流域还是换模型。',
   '- algorithm 默认 SCE_UA（稳健）；GA 需要额外依赖；scipy 更快但容易陷局部极值。',
+  '- preset 默认 fast（时间优先）：先量一次单次模拟耗时，把 30 分钟换算成评估次数，机器快就多跑几次；precise 质量优先（上限 10 万次评估，跑到收敛判据自己停，慢模型可能几小时）；custom 用 algorithmParams 里你给的参数。用户只说要"率定一下"就用默认 fast，不要追问档位。',
+  '- 返回体里的 evaluationBudget 会写明：单次耗时、预算、真实评估次数、是否收敛。评估次数与机器无关（说明这个流域有多难），乘上 evalSeconds 才是要等多久。',
   '- 产物永久保留（同参数命中会直接复用，force:true 可强制重算）。',
   '- 多个流域：用 basins:["a","b"] 一次跑完，默认按本机核数与可用内存自动定并行度（留一个核给宿主）；parallel:"off" 回到逐个串行，也可以给整数显式指定进程数。某个流域失败不影响其它（结果里逐条报）。',
   '- 真正的多进程并行发生在一次调用内部；默认不允许 agent 在一轮里并发调用本工具，要那样做必须显式传 allowConcurrentCalls:true（会自己抢 CPU，只在你确认机器够用时要）。',

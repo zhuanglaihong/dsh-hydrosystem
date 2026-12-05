@@ -932,3 +932,111 @@ test('TC-15-63 单流域路径保持原样（不返回 batch 结构）', async (
   assert.equal(result.basinId, '01052500')
   assert.ok(result.bestParams)
 })
+
+test('TC-15-66 批量是"谁空谁上"的动态调度，不是整批等最慢的那个', async () => {
+  // 三个流域：慢(60ms) → 快(10ms) → 快(10ms)，2 个进程。
+  // 若按"分批等待"（先 [a,b] 全完再跑 c），c 必须等 a 的 60ms；
+  // 动态调度下 b 一结束（10ms）就立刻开始 c，c 也应在 a 结束前完成。
+  const events = []
+  const startedAt = Date.now()
+  const durations = { slow: 60, fast1: 10, fast2: 10 }
+  const { deps } = makeDeps({
+    system: { cpuCount: 3, freeMemBytes: 48 * 1024 * 1024 * 1024 }, // 2 并发
+    invokePython: async (call) => {
+      const basin = call.params.basinId
+      events.push({ basin, phase: 'start', at: Date.now() - startedAt })
+      await new Promise((resolve) => setTimeout(resolve, durations[basin]))
+      events.push({ basin, phase: 'end', at: Date.now() - startedAt })
+      return { data: { ...CALIBRATE_DATA, basinId: basin }, warnings: [] }
+    },
+  })
+  await handleCalibrate(
+    { ...BASE, basinId: undefined, basins: ['slow', 'fast1', 'fast2'] },
+    deps,
+  )
+  const fast2Start = events.find((e) => e.basin === 'fast2' && e.phase === 'start')?.at ?? -1
+  const slowEnd = events.find((e) => e.basin === 'slow' && e.phase === 'end')?.at ?? -1
+  assert.ok(fast2Start >= 0, 'fast2 必须被启动')
+  assert.ok(
+    fast2Start < slowEnd,
+    `空缺进程应立即接管下一个流域（fast2 启动 ${fast2Start}ms，slow 结束 ${slowEnd}ms）`,
+  )
+})
+
+/* ------------------------------------------------------------------ *
+ * 率定档位（fast / precise / custom）
+ * ------------------------------------------------------------------ */
+
+test('TC-15-67 不传 preset 时默认走 fast，不把 algorithmParams 下发给脚本', async () => {
+  const { deps, calls } = makeDeps()
+  await handleCalibrate({ ...BASE }, deps)
+  assert.equal(calls[0].params.preset, 'fast')
+  assert.deepEqual(calls[0].params.algorithmParams, {}, 'fast 档由脚本按本机耗时换算，JS 不能塞自己的值')
+})
+
+test('TC-15-68 显式给 algorithmParams 但没给 preset 时按 custom 处理（用户写的参数必须生效）', async () => {
+  const { deps, calls } = makeDeps()
+  const algorithmParams = { rep: 1200, ngs: 10 }
+  await handleCalibrate({ ...BASE, algorithmParams }, deps)
+  assert.equal(calls[0].params.preset, 'custom')
+  assert.deepEqual(calls[0].params.algorithmParams, algorithmParams)
+})
+
+test('TC-15-69 preset=custom 但没给 algorithmParams → 明确报错，不起子进程', async () => {
+  const { deps, calls } = makeDeps()
+  await assert.rejects(() => handleCalibrate({ ...BASE, preset: 'custom' }, deps), (error) => {
+    assert.equal(error.code, 'INVALID_INPUT')
+    assert.match(error.message, /algorithmParams/)
+    return true
+  })
+  assert.equal(calls.length, 0)
+})
+
+test('TC-15-70 preset 只能是 fast / precise / custom', async () => {
+  const { deps, calls } = makeDeps()
+  await assert.rejects(() => handleCalibrate({ ...BASE, preset: 'turbo' }, deps), (error) => {
+    assert.equal(error.code, 'INVALID_INPUT')
+    assert.match(error.message, /fast \/ precise \/ custom/)
+    return true
+  })
+  assert.equal(calls.length, 0)
+})
+
+test('TC-15-71 preset 进复用键：fast 的结果不能被 precise 命中', async () => {
+  const { deps } = makeDeps()
+  const seen = []
+  deps.artifacts.find = async (query) => {
+    seen.push(query.params)
+    return { hit: false }
+  }
+  await handleCalibrate({ ...BASE, preset: 'fast' }, deps)
+  await handleCalibrate({ ...BASE, preset: 'precise' }, deps)
+  assert.equal(seen[0].preset, 'fast')
+  assert.equal(seen[1].preset, 'precise')
+})
+
+test('TC-15-72 evaluationBudget 透传到返回体（单流域与批量都有）', async () => {
+  const budget = {
+    preset: 'fast',
+    evalSeconds: 0.00027,
+    budgetSeconds: 1800,
+    plannedEvaluations: 20000,
+    complexes: 4,
+    evaluations: 642,
+    converged: true,
+    algorithmParams: { rep: 20000, ngs: 4, kstop: 4, peps: 0.2, seed: 1234 },
+  }
+  const data = { ...CALIBRATE_DATA, preset: 'fast', evaluationBudget: budget }
+  const { deps } = makeDeps({ invokePython: async () => ({ data, warnings: [] }) })
+  const single = await handleCalibrate({ ...BASE }, deps)
+  assert.equal(single.preset, 'fast')
+  assert.deepEqual(single.evaluationBudget, budget)
+
+  const { deps: batchDeps } = makeDeps({ invokePython: async () => ({ data, warnings: [] }) })
+  const batch = await handleCalibrate({ ...BASE, basinId: undefined, basins: ['01052500', '02202600'] }, batchDeps)
+  assert.equal(batch.mode, 'batch')
+  for (const item of batch.items) {
+    assert.equal(item.preset, 'fast')
+    assert.deepEqual(item.evaluationBudget, budget)
+  }
+})
