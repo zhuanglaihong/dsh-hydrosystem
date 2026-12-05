@@ -42,24 +42,23 @@ jobs:
         run: |
           set -o pipefail
           npm test 2>&1 | tee test-output.txt || {
+            # GitHub 的 bash 默认带 -e：块内任何一条 grep/tail 返回非零都会让整个
+            # 块当场退出，注解就一条也发不出来（真实踩坑）。这里显式关掉。
+            set +e
             {
               echo "## npm test 失败（${{ matrix.os }} / node ${{ matrix.node }}）"
               echo '```'
               tail -n 120 test-output.txt
               echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            # 同时把失败用例抛成 annotation：公开仓库的 check-run annotations 免登录可读。
-            # 注意 Windows 的 TAP 输出是 CRLF，行号里带 \r 会让 sed 直接报错。
-            cp test-output.txt test-output-lf.txt 2>/dev/null || true
-            sed -i 's/\r$//' test-output-lf.txt 2>/dev/null || true
-            grep -n "not ok" test-output-lf.txt | head -n 12 | while IFS=: read -r ln _rest; do
-              block=$(sed -n "${ln},$((ln + 14))p" test-output-lf.txt)
+            } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null
+            sed 's/\r$//' test-output.txt > test-output-lf.txt 2>/dev/null || cp test-output.txt test-output-lf.txt
+            grep -n "not ok" test-output-lf.txt 2>/dev/null | head -n 10 | while IFS=: read -r ln _rest; do
+              block=$(sed -n "${ln},$((ln + 14))p" test-output-lf.txt 2>/dev/null)
               where=$(printf '%s\n' "$block" | grep -o "TestContext.<anonymous> ([^)]*" | head -n 1)
               msg=$(printf '%s\n' "$block" | tr '\n' ' ' | cut -c1-500)
               echo "::error title=失败用例::${msg} ${where}"
             done
-            # 无论有没有 TAP 用例级失败，都把输出尾部抛出来（有时是启动期报错）。
-            tail_msg=$(tail -c 1200 test-output-lf.txt | tr '\r\n' '  ' | cut -c1-900)
+            tail_msg=$(tail -c 1200 test-output-lf.txt 2>/dev/null | tr '\r\n' '  ' | cut -c1-900)
             echo "::error title=输出尾部::${tail_msg}"
             exit 1
           }
