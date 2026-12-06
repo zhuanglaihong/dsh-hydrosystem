@@ -89,6 +89,27 @@ test('TC-17-03 文案：三个模块名齐全，且不含内部路径', () => {
   assert.doesNotMatch(all, /\/Users\//);
 });
 
+test('TC-17-03b 名字是「水文工作台」，中英字典键集合一致', () => {
+  const { module } = loadClient();
+  const { zh, en } = module.__test.strings;
+  assert.equal(zh.appName, '水文工作台');
+  assert.equal(en.appName, 'Hydrology Workbench');
+  assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
+  for (const key of Object.keys(zh)) {
+    assert.ok(String(en[key] || '').length > 0, `英文缺文案 ${key}`);
+  }
+});
+
+test('TC-17-03c 图标是水流纹（SVG path），不再用「水」字', () => {
+  const { module } = loadClient();
+  const source = readFileSync(CLIENT_FILE, 'utf8');
+  assert.match(source, /function WaterWaves/);
+  assert.match(source, /viewBox: '0 0 24 24'/);
+  assert.match(source, /strokeLinecap: 'round'/);
+  assert.doesNotMatch(source, /hyd-glyph/, '不应再存在汉字图标样式');
+  assert.match(module.__test.css(), /\.hyd-logo\{/);
+});
+
 test('TC-17-04 演示数据形状（骨架期硬编码，接真实路由时本用例同步删除）', () => {
   const { module } = loadClient();
   const demo = module.__test.demo;
