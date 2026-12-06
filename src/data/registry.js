@@ -82,6 +82,7 @@ export const RECORD_FIELDS = Object.freeze([
   'preparedAt',
   'createdAt',
   'updatedAt',
+  'lastCheck',
 ])
 
 /**
@@ -105,6 +106,7 @@ function normalizeRecord(input) {
   record.resolvedHow ??= null
   record.layoutVerified ??= null
   record.preparedAt ??= null
+  record.lastCheck ??= null
   return record
 }
 

@@ -146,9 +146,10 @@ export function apply(ctx, config) {
       }
     }
 
-    // 面板（侧栏 UI）：只读快照，数据与工具**同一份来源**——环境看 `createEnvAdapter`、
-    // 登记表看 `hydro_dataset list`、产物看产物库。面板不写业务，也不跑长任务：
-    // 用户点「确定」后由面板开一个新会话交给 agent 执行（过程可见、可停、刷新不丢）。
+    // 面板（侧栏 UI）：只读快照 + 确定性核查，数据与工具**同一份来源**——环境看
+    // `createEnvAdapter`、登记表看 `hydro_dataset list`、产物看产物库、核查看
+    // `hydro_inspect` 同一份 handleInspect。面板不跑长任务：下载/登记这类要决策、
+    // 要可见过程的动作，用户点「确定」后由面板开一个新会话交给 agent 执行。
     // 宿主没有 `webServer` 时只 warn，工具照常可用（面板退化为静态骨架）。
     const panelService = createPanelService({
       config: resolved,
@@ -156,6 +157,7 @@ export function apply(ctx, config) {
       env: createEnvAdapter({ config: resolved, io }),
       data,
       artifacts: createArtifactStore({ config: resolved, io }),
+      invoke: makeDatasetInvoker({ config: resolved, io }),
     })
     const panelDisposer = registerPanelRoutes({ ctx, service: panelService, io })
     if (panelDisposer !== null) disposers.push(panelDisposer, () => panelService.dispose())

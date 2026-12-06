@@ -61,10 +61,24 @@
       inspectMissing: '缺测',
       inspectAnomalies: '异常项',
       inspectRun: '核查',
-      inspectPrompt:
-        '请核查数据集「{id}」的数据质量：用 hydro_inspect 读一遍，告诉我行数、时间范围、缺测比例和异常项；有问题就说明属于哪一类、该怎么处理。',
-      inspectNever: '还没核查过。点上面的「核查」会让 agent 跑一次，结果出现在新开的对话里。',
+      inspectNever: '还没核查过。点「核查」会就地跑一次确定性体检（抽样几个流域），几秒出结果，不用开对话。',
       inspectHint: '刚下载或刚登记的数据先跑一次；读取报错时也值得先核查。',
+      checkRunning: '正在核查…',
+      checkFailed: '核查失败：',
+      checkOk: '正常',
+      checkWarn: '有异常',
+      checkPartial: '部分失败',
+      checkSampled: '抽样 {n}/{total} 个流域',
+      checkAllBasins: '全部 {n} 个流域',
+      checkMeta: '变量 {variable} · {range}',
+      checkAt: '核查于 {at}',
+      checkSummary: '{ok}/{n} 个流域正常 · {anomalies} 处异常 · 最高缺测 {pct}%',
+      checkColBasin: '流域',
+      checkColRows: '行数',
+      checkColMissing: '缺测',
+      checkColAnomalies: '异常',
+      checkColStatus: '状态',
+      checkBasinFailed: '读取失败',
       fieldMissing: '缺少的文件',
       missingFix: '补齐后重新检查就能读。自制数据集需要 timeseries/<步长>_units_info.json，以及 attributes.csv 里每个流域同名的 CSV。',
       emptyFiltered: '这个分类下暂时没有内容。',
@@ -218,10 +232,24 @@
       inspectMissing: 'Missing',
       inspectAnomalies: 'Anomalies',
       inspectRun: 'Check',
-      inspectPrompt:
-        'Please check the quality of dataset "{id}": run hydro_inspect and report row count, time range, missing share and anomalies; if something is wrong, say which kind and what to do about it.',
-      inspectNever: 'Not checked yet. The "Check" button above asks the agent to run it once; the result appears in a new conversation.',
+      inspectNever: 'Not checked yet. "Check" runs a deterministic inspection in place (a few sampled basins) and returns in seconds — no conversation needed.',
       inspectHint: 'Worth running once right after download or registration, and whenever reading it fails.',
+      checkRunning: 'Checking…',
+      checkFailed: 'Check failed: ',
+      checkOk: 'OK',
+      checkWarn: 'Anomalies',
+      checkPartial: 'Partial failure',
+      checkSampled: 'Sampled {n}/{total} basins',
+      checkAllBasins: 'All {n} basins',
+      checkMeta: 'Variable {variable} · {range}',
+      checkAt: 'Checked at {at}',
+      checkSummary: '{ok}/{n} basins OK · {anomalies} anomalies · max missing {pct}%',
+      checkColBasin: 'Basin',
+      checkColRows: 'Rows',
+      checkColMissing: 'Missing',
+      checkColAnomalies: 'Anomalies',
+      checkColStatus: 'Status',
+      checkBasinFailed: 'Read failed',
       fieldMissing: 'Missing files',
       missingFix: 'Fill these in and re-check. A self-made dataset needs timeseries/<step>_units_info.json plus one CSV per basin listed in attributes.csv.',
       emptyFiltered: 'Nothing in this category yet.',
@@ -901,6 +929,13 @@ function publicAliasOf(value) {
       '.hyd-tag{display:inline-block;font-size:11px;line-height:1.5;padding:1px 8px;border-radius:999px;border:1px solid var(--hyd-line2);color:var(--hyd-fg2);}' +
       '.hyd-tag.ok{color:var(--hyd-ok);border-color:color-mix(in srgb,var(--hyd-ok) 40%,transparent);}' +
       '.hyd-tag.warn{color:var(--hyd-warn);border-color:color-mix(in srgb,var(--hyd-warn) 40%,transparent);}' +
+      '.hyd-tag.bad{color:var(--hyd-bad);border-color:color-mix(in srgb,var(--hyd-bad) 40%,transparent);}' +
+      '.hyd-check{margin:2px 0 4px;}' +
+      '.hyd-check-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;}' +
+      '.hyd-check-meta{font-size:11.5px;color:var(--hyd-mut);}' +
+      '.hyd-check-sum{font-size:12px;color:var(--hyd-fg2);margin:0 0 8px;}' +
+      '.hyd-check .hyd-table{width:100%;border-collapse:collapse;font-size:12px;}' +
+      '.hyd-check .hyd-table td.num{text-align:right;font-variant-numeric:tabular-nums;}' +
       '.hyd-missing{display:block;font-size:11px;color:var(--hyd-warn);margin-top:1px;}' +
       '.hyd-list{display:flex;flex-direction:column;gap:8px;}' +
       '.hyd-card{border:1px solid var(--hyd-line);border-radius:11px;padding:10px 13px;display:flex;align-items:center;gap:14px;' +
@@ -1126,6 +1161,84 @@ function publicAliasOf(value) {
           { className: 'hyd-field' },
           h('span', null, props.label),
           h('div', { className: props.mono ? 'hyd-mono' : '' }, props.value),
+        );
+      }
+
+      // 确定性核查的结果：状态徽标 + 抽样范围 + 汇总 + 逐流域小表。
+      // 新鲜结果带 basins 明细；登记表里的 lastCheck 只有汇总，两者都能渲染。
+      function CheckResult(props) {
+        var t = props.t;
+        var check = props.check;
+        if (!check) return null;
+        var s = check.summary || {};
+        var checked = s.basinsChecked || 0;
+        var okCount = s.basinsOk || 0;
+        var failed = checked - okCount;
+        var anomalies = s.anomalyCount || 0;
+        var tone = failed > 0 ? 'bad' : anomalies > 0 ? 'warn' : 'ok';
+        var statusLabel = failed > 0 ? t('checkPartial') : anomalies > 0 ? t('checkWarn') : t('checkOk');
+        var scope = s.sampled
+          ? fillText(t('checkSampled'), { n: String(checked), total: String(s.basinCount || checked) })
+          : fillText(t('checkAllBasins'), { n: String(s.basinCount || checked) });
+        var pct = typeof s.missingPctMax === 'number' ? (s.missingPctMax * 100).toFixed(1) : '0';
+        var summaryLine = fillText(t('checkSummary'), {
+          ok: String(okCount),
+          n: String(checked),
+          anomalies: String(anomalies),
+          pct: pct,
+        });
+        var meta = fillText(t('checkMeta'), { variable: check.variable || '—', range: check.range || '—' });
+        var at = check.at ? String(check.at).slice(0, 16).replace('T', ' ') : '';
+        return h(
+          'div',
+          { className: 'hyd-check' },
+          h(
+            'div',
+            { className: 'hyd-check-h' },
+            h('span', { className: 'hyd-tag ' + tone }, statusLabel),
+            h('span', { className: 'hyd-check-meta' }, scope),
+            h('span', { className: 'hyd-check-meta' }, meta),
+          ),
+          h('div', { className: 'hyd-check-sum' }, summaryLine),
+          at ? h('div', { className: 'hyd-check-meta' }, fillText(t('checkAt'), { at: at })) : null,
+          check.basins && check.basins.length
+            ? h(
+                'table',
+                { className: 'hyd-table' },
+                h(
+                  'thead',
+                  null,
+                  h(
+                    'tr',
+                    null,
+                    h('th', null, t('checkColBasin')),
+                    h('th', null, t('checkColRows')),
+                    h('th', null, t('checkColMissing')),
+                    h('th', null, t('checkColAnomalies')),
+                    h('th', null, t('checkColStatus')),
+                  ),
+                ),
+                h(
+                  'tbody',
+                  null,
+                  check.basins.map(function (basin) {
+                    var bok = basin.ok === true;
+                    var bmissing = typeof basin.missingPct === 'number' ? (basin.missingPct * 100).toFixed(1) + '%' : '—';
+                    var bTone = bok ? (basin.anomalyCount > 0 ? 'warn' : 'ok') : 'bad';
+                    var bLabel = bok ? (basin.anomalyCount > 0 ? t('checkWarn') : t('checkOk')) : t('checkBasinFailed');
+                    return h(
+                      'tr',
+                      { key: basin.basinId },
+                      h('td', { className: 'hyd-mono' }, String(basin.basinId)),
+                      h('td', { className: 'num' }, bok ? String(basin.rows == null ? '—' : basin.rows) : '—'),
+                      h('td', { className: 'num' }, bok ? bmissing : '—'),
+                      h('td', { className: 'num' }, bok ? String(basin.anomalyCount || 0) : '—'),
+                      h('td', null, h('span', { className: 'hyd-tag ' + bTone }, bLabel)),
+                    );
+                  }),
+                ),
+              )
+            : null,
         );
       }
 
@@ -1770,6 +1883,7 @@ function publicAliasOf(value) {
           if (rows[index].id === selected) current = rows[index];
         }
         if (!current && rows.length > 0) current = rows[0];
+        var checkState = props.check && props.check.state && current ? props.check.state[current.id] || null : null;
 
         var orphanCount = snapshot && snapshot.dataLayer && snapshot.dataLayer.orphanDirs
           ? snapshot.dataLayer.orphanDirs.length
@@ -1963,24 +2077,23 @@ function publicAliasOf(value) {
                         {
                           type: 'button',
                           className: 'hyd-btn ghost hyd-mini',
+                          disabled: !!(checkState && checkState.running),
                           onClick: function () {
-                            if (props.handoff) {
-                              props.handoff.start(fillText(t('inspectPrompt'), { id: current.id }), current.id);
-                            }
+                            if (props.check) props.check.run(current.id);
                           },
                         },
-                        t('inspectRun'),
+                        checkState && checkState.running ? t('checkRunning') : t('inspectRun'),
                       ),
                     ),
-                    current.inspect
-                      ? h(
-                          'div',
-                          { className: 'hyd-fields' },
-                          h(Field, { label: t('inspectRows'), value: current.inspect.rows }),
-                          h(Field, { label: t('inspectMissing'), value: current.inspect.missing }),
-                          h(Field, { label: t('inspectAnomalies'), value: current.inspect.anomalies }),
-                        )
-                      : h('div', { className: 'hyd-note' }, t('inspectNever')),
+                    checkState && checkState.running
+                      ? h('div', { className: 'hyd-note' }, t('checkRunning'))
+                      : checkState && checkState.error
+                        ? h('div', { className: 'hyd-note' }, t('checkFailed') + checkState.error)
+                        : checkState && checkState.result
+                          ? h(CheckResult, { t: t, check: normalizeCheck(checkState.result) })
+                          : current.lastCheck
+                            ? h(CheckResult, { t: t, check: normalizeCheck(current.lastCheck) })
+                            : h('div', { className: 'hyd-note' }, t('inspectNever')),
                     h('div', { className: 'hyd-note dim' }, t('inspectHint')),
                   )
                 : h(
@@ -2300,6 +2413,14 @@ function publicAliasOf(value) {
         return fetch(API_BASE + path, { headers: { accept: 'application/json' } }).then(readBody);
       }
 
+      function apiPost(path, payload) {
+        return fetch(API_BASE + path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify(payload || {}),
+        }).then(readBody);
+      }
+
 
       // 名字不能叫 sizeText：模块里已有一个同名函数（公开数据集条目 → 体积文案），
       // 函数声明会被提升，重名会让那个函数整体失效。
@@ -2338,6 +2459,7 @@ function publicAliasOf(value) {
           variables: [],
           basinsSample: [],
           inspect: null,
+          lastCheck: (item && item.lastCheck) || null,
         };
       }
 
@@ -2378,6 +2500,77 @@ function publicAliasOf(value) {
         return { state: state, start: start };
       }
 
+      // 确定性核查：点「核查」就地调 POST /check（与 hydro_inspect 同源），几秒出结果，
+      // 不开会话。状态按数据集 id 存，切走再切回来还在；完成后刷一次快照拿 lastCheck。
+      function useCheck(onDone) {
+        var [state, setState] = React.useState({});
+        function run(id) {
+          if (!id) return;
+          if (!hasFetch()) {
+            setState(function (prev) {
+              var next = Object.assign({}, prev);
+              next[id] = { running: false, result: null, error: 'no-fetch' };
+              return next;
+            });
+            return;
+          }
+          setState(function (prev) {
+            var next = Object.assign({}, prev);
+            next[id] = { running: true, result: null, error: null };
+            return next;
+          });
+          apiPost('/check', { dataset: id })
+            .then(function (body) {
+              setState(function (prev) {
+                var next = Object.assign({}, prev);
+                next[id] = { running: false, result: body.check, error: null };
+                return next;
+              });
+              if (typeof onDone === 'function') onDone();
+            })
+            .catch(function (error) {
+              setState(function (prev) {
+                var next = Object.assign({}, prev);
+                next[id] = { running: false, result: null, error: errorText(error) };
+                return next;
+              });
+            });
+        }
+        return { state: state, run: run };
+      }
+
+      // 把「新鲜核查结果」与「登记表里的 lastCheck」统一成一个展示形状。
+      function normalizeCheck(raw) {
+        if (!raw) return null;
+        if (raw.summary && typeof raw.summary === 'object') {
+          return {
+            at: raw.checkedAt || null,
+            variable: raw.variable || null,
+            range: raw.timeRange && raw.timeRange.length === 2 ? String(raw.timeRange[0]) + ' ~ ' + String(raw.timeRange[1]) : '—',
+            summary: raw.summary,
+            basins: Array.isArray(raw.basins) ? raw.basins : null,
+          };
+        }
+        if (typeof raw.basinsChecked === 'number') {
+          return {
+            at: raw.at || null,
+            variable: raw.variable || null,
+            range: '—',
+            summary: {
+              basinsChecked: raw.basinsChecked,
+              basinsOk: raw.basinsOk,
+              basinCount: raw.basinCount,
+              sampled: raw.sampled,
+              ok: raw.ok,
+              anomalyCount: raw.anomalyCount,
+              missingPctMax: raw.missingPctMax,
+            },
+            basins: null,
+          };
+        }
+        return null;
+      }
+
       // ---- 外壳 ----
 
       function App() {
@@ -2397,6 +2590,9 @@ function publicAliasOf(value) {
           };
         }, []);
         var handoff = useAgentHandoff(function () {
+          void live.refresh();
+        });
+        var check = useCheck(function () {
           void live.refresh();
         });
         // 只有静态预览（没有 fetch）才显示演示数据；真实环境里没连上就是空的，
@@ -2509,6 +2705,7 @@ function publicAliasOf(value) {
                 datasets: datasets,
                 snapshot: snapshot,
                 handoff: handoff,
+                check: check,
                 offline: live.state.error === 'no-fetch' || (!hasFetch()),
               })
             : null,
@@ -2748,6 +2945,8 @@ function publicAliasOf(value) {
         openDirectoryPicker: openDirectoryPicker,
         setDirectoryLister: setDirectoryLister,
         browseDirectory: browseDirectory,
+        normalizeCheck: normalizeCheck,
+        CheckResult: CheckResult,
         kindLabel: function (kind) {
           return kindLabel(translator('zh'), kind);
         },

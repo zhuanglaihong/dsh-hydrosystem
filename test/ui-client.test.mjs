@@ -642,23 +642,59 @@ test('TC-17-19 点确定 = 开一个会话把提示词发出去（面板不自�
   assert.doesNotMatch(source, /apiPost\('\/download'/)
 })
 
-test('TC-17-20 核查：叫「核查结果」、带核查按钮、按钮把提示词交给会话', () => {
+test('TC-17-20 核查：确定性程序就地跑，不开会话', () => {
   const { module } = loadClient()
   const zh = module.__test.strings.zh
   const en = module.__test.strings.en
 
   assert.equal(zh.fieldInspect, '核查结果')
-  assert.equal(zh.inspectNever.includes('体检'), false, '界面不再叫「体检」')
   assert.equal(zh.inspectRun, '核查')
-  assert.match(zh.inspectPrompt, /\{id\}/)
-  assert.match(zh.inspectPrompt, /hydro_inspect/)
   assert.equal(en.fieldInspect, 'Check result')
+  // 文案要说清是「就地确定性体检」，不再把用户支去开对话。
+  assert.match(zh.inspectNever, /确定性/)
+  assert.match(zh.inspectNever, /就地|几秒/)
+  assert.equal(zh.inspectNever.includes('新对话'), false, '核查结果不该出现在新对话里')
+  assert.equal('inspectPrompt' in zh, false, '核查提示词已删除')
 
-  // 按钮必须真的把提示词交给会话，而不是只显示一段说明。
-  assert.match(SOURCE, /props\.handoff\.start\(fillText\(t\('inspectPrompt'\)/)
-  assert.match(SOURCE, /t\('inspectRun'\)/)
-  // 「什么时候该核查」要有话说，不能只留一句「还没体检过」。
+  // 按钮必须真的调确定性核查端点，而不是把提示词交给会话。
+  assert.match(SOURCE, /props\.check\.run\(current\.id\)/)
+  assert.match(SOURCE, /apiPost\('\/check'/)
+  assert.match(SOURCE, /function useCheck/)
+  assert.match(SOURCE, /function CheckResult/)
+  assert.match(SOURCE, /function normalizeCheck/)
+  assert.doesNotMatch(SOURCE, /inspectPrompt/)
+  // 「什么时候该核查」要有话说。
   assert.match(zh.inspectHint, /刚下载|刚登记/)
+  assert.match(zh.checkSummary, /\{ok\}/)
+  assert.match(zh.checkSummary, /\{anomalies\}/)
+
+  // normalizeCheck 要同时吃「新鲜结果」与「登记表 lastCheck」两种形状。
+  const fresh = module.__test.normalizeCheck({
+    checkedAt: '2026-12-07T03:00:00Z',
+    variable: 'streamflow',
+    timeRange: ['1980-01-01', '2020-12-31'],
+    summary: { basinsChecked: 3, basinsOk: 3, basinCount: 671, sampled: true, ok: true, anomalyCount: 2, missingPctMax: 0.01 },
+    basins: [{ basinId: '01052500', ok: true, rows: 14975, missingPct: 0.01, anomalyCount: 2 }],
+  })
+  assert.equal(fresh.variable, 'streamflow')
+  assert.equal(fresh.summary.basinsChecked, 3)
+  assert.equal(fresh.basins.length, 1)
+  assert.match(fresh.range, /1980-01-01 ~ 2020-12-31/)
+
+  const stored = module.__test.normalizeCheck({
+    at: '2026-12-07T03:00:00Z',
+    variable: 'streamflow',
+    basinsChecked: 3,
+    basinsOk: 3,
+    basinCount: 671,
+    sampled: true,
+    ok: true,
+    anomalyCount: 2,
+    missingPctMax: 0.01,
+  })
+  assert.equal(stored.summary.basinsChecked, 3)
+  assert.equal(stored.basins, null, 'lastCheck 没有逐流域明细')
+  assert.equal(module.__test.normalizeCheck(null), null)
 })
 
 test('TC-17-21 新会话落在当前工作区、用标准模式', () => {

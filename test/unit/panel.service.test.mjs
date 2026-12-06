@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { ERROR_CODES, HydroToolError } from '../../src/bridge/errors.js'
 import { createPanelService, formatBytes } from '../../src/panel/service.js'
 
 /**
@@ -51,6 +52,8 @@ const baseConfig = {
   registryDir: '/data/registry',
   artifactsDir: '/data/artifacts',
   calibrateDir: '/data/calibrate',
+  cacheRoot: '/data/cache',
+  stateRoot: '/data/state',
   installTimeoutMs: 900_000,
   downloadTimeoutMs: 21_600_000,
 }
@@ -129,4 +132,217 @@ test('TC-18-07 formatBytes：面板与工具层同口径（二进制进位）', 
   assert.equal(formatBytes(14565262987), '13.6 GiB')
   assert.equal(formatBytes(-1), '—')
   assert.equal(formatBytes(Number.NaN), '—')
+})
+
+/* ------------------------------------------------------------------ *
+ * 确定性核查 checkDataset
+ * ------------------------------------------------------------------ */
+
+/** 一份够用的登记表记录（schemaVersion 必须是 1，否则 readDatasetRecord 判损坏）。 */
+function checkRecord(overrides = {}) {
+  return {
+    schemaVersion: 1,
+    id: 'camels_us',
+    kind: 'public',
+    reader: 'camels_us',
+    path: '/data/CAMELS',
+    timeUnits: ['1D'],
+    variables: null,
+    basinCount: 5,
+    timeRange: null,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+/**
+ * 假 io：登记表记录可读，物化目标不存在（逼出 materialize 调用），写入被捕获。
+ * @param {Record<string, any>} record
+ * @param {{registered?: boolean}} [options]
+ */
+function checkIo(record, options = {}) {
+  const registered = options.registered !== false
+  const recordPath = `/data/registry/datasets/${record.id}.json`
+  /** @type {Array<{path: string, content: string}>} */
+  const writes = []
+  return {
+    now: () => 1_700_000_000_000,
+    env: {},
+    logger: { warn() {}, info() {} },
+    writes,
+    fs: {
+      async exists(path) {
+        return registered && path === recordPath
+      },
+      async readFile(path) {
+        if (registered && path === recordPath) return JSON.stringify(record)
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      },
+      async writeFile(path, content) {
+        writes.push({ path, content: String(content) })
+      },
+      async mkdir() {},
+      async rename() {},
+      async stat() {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      },
+      async readdir() {
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      },
+    },
+  }
+}
+
+const defaultInspectData = {
+  rows: 100,
+  timeRange: { start: '2000-01-01', end: '2000-12-31' },
+  interval: '1d',
+  columns: [
+    { name: 'time', type: 'time', missingPct: 0 },
+    { name: 'value', type: 'number', missingPct: 0.02, min: 0, max: 10 },
+  ],
+  anomalies: [{ code: 'SUSPECT_SENTINEL', count: 2, message: '疑似哨兵值' }],
+  warnings: [],
+}
+
+/**
+ * 假 invoke：按脚本 + op 分流，返回信封 {ok:true,data,artifacts,warnings}。
+ * @param {{ids?: string[], missingVariables?: string[], inspectData?: any}} [options]
+ */
+function checkInvoke(options = {}) {
+  const ids = options.ids ?? ['b1', 'b2', 'b3', 'b4', 'b5']
+  const missingVariables = options.missingVariables ?? []
+  /** @type {Array<{script: string, params: any}>} */
+  const calls = []
+  const fn = async (script, params) => {
+    calls.push({ script, params })
+    if (script === 'python/dataset_ops.py' && params.op === 'catalog_object_ids') {
+      return { ok: true, data: { ids, total: ids.length, idKind: 'basin' }, artifacts: [], warnings: [] }
+    }
+    if (script === 'python/dataset_ops.py' && params.op === 'materialize_vector') {
+      if (missingVariables.includes(params.variable)) {
+        throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `数据集 ${params.datasetId} 没有变量 "${params.variable}"。`)
+      }
+      return { ok: true, data: { path: params.outPath, rows: 100 }, artifacts: [], warnings: [] }
+    }
+    if (script.endsWith('inspect_data.py')) {
+      return { ok: true, data: options.inspectData ?? defaultInspectData, artifacts: [], warnings: [] }
+    }
+    throw new Error(`假 invoke 收到未预期的脚本：${script}`)
+  }
+  fn.calls = calls
+  return fn
+}
+
+/**
+ * @param {{record?: Record<string, any>, registered?: boolean, ready?: boolean, invoke?: any}} [options]
+ */
+function checkService(options = {}) {
+  const record = options.record ?? checkRecord()
+  const io = checkIo(record, { registered: options.registered })
+  const invoke = options.invoke ?? checkInvoke()
+  const service = createPanelService({
+    config: baseConfig,
+    io,
+    env: { status: async () => ({ ready: options.ready !== false }) },
+    data: { collect: async () => ({ ready: true }) },
+    artifacts: { list: async () => ({ items: [], total: 0 }) },
+    invoke,
+  })
+  return { service, io, invoke, record }
+}
+
+test('TC-18-20 核查：抽样首/中/尾三个流域，汇总 ok，并把 lastCheck 写回登记表', async () => {
+  const { service, io } = checkService()
+  const result = await service.checkDataset({ dataset: 'camels_us' })
+
+  assert.equal(result.dataset, 'camels_us')
+  assert.equal(result.basinCount, 5)
+  assert.equal(result.sampled, true)
+  assert.deepEqual(result.basins.map((item) => item.basinId), ['b1', 'b3', 'b5'])
+  assert.equal(result.variable, 'streamflow', 'variables 为空时优先试 streamflow')
+  assert.equal(result.summary.ok, true)
+  assert.equal(result.summary.basinsChecked, 3)
+  assert.equal(result.summary.anomalyCount, 6, '三个流域各 2 个异常')
+  assert.equal(result.summary.missingPctMax, 0.02)
+  assert.deepEqual(result.timeRange, ['1900-01-01', '2030-12-31'], '登记无时间范围时用宽默认窗')
+
+  // lastCheck 必须落盘（刷新页面后还在），且 updatedAt 不被核查改动。
+  const recordWrite = io.writes
+    .map((write) => {
+      try {
+        return JSON.parse(write.content)
+      } catch {
+        return null
+      }
+    })
+    .find((parsed) => parsed && parsed.id === 'camels_us' && parsed.lastCheck)
+  assert.ok(recordWrite, '核查必须把 lastCheck 写回登记表')
+  assert.equal(recordWrite.lastCheck.ok, true)
+  assert.equal(recordWrite.lastCheck.variable, 'streamflow')
+  assert.equal(recordWrite.updatedAt, '2026-01-01T00:00:00.000Z', '核查不改 updatedAt（否则物化缓存白白失效）')
+})
+
+test('TC-18-21 核查：显式 basinId + variable 时只查那一个、用指定变量、不取 object_ids', async () => {
+  const { service, invoke } = checkService()
+  const result = await service.checkDataset({ dataset: 'camels_us', basinId: 'b2', variable: 'flow' })
+
+  assert.equal(result.basins.length, 1)
+  assert.equal(result.basins[0].basinId, 'b2')
+  assert.equal(result.variable, 'flow')
+  assert.equal(result.sampled, false)
+  assert.equal(invoke.calls.filter((call) => call.params.op === 'catalog_object_ids').length, 0)
+})
+
+test('TC-18-22 核查：自动选变量遇到「没有变量」时换下一个候选', async () => {
+  const invoke = checkInvoke({ missingVariables: ['streamflow'] })
+  const { service } = checkService({ invoke })
+  const result = await service.checkDataset({ dataset: 'camels_us' })
+
+  assert.equal(result.variable, 'flow', 'streamflow 不存在时退回 flow')
+  assert.equal(result.summary.ok, true)
+  assert.equal(result.summary.basinsOk, 3)
+})
+
+test('TC-18-23 核查：环境未就绪报 ENV_NOT_READY（不在面板里自行装环境）', async () => {
+  const { service } = checkService({ ready: false })
+  await assert.rejects(
+    () => service.checkDataset({ dataset: 'camels_us' }),
+    (error) => error instanceof HydroToolError && error.code === ERROR_CODES.ENV_NOT_READY,
+  )
+})
+
+test('TC-18-24 核查：未登记的数据集报 INVALID_INPUT', async () => {
+  const { service } = checkService({ registered: false })
+  await assert.rejects(
+    () => service.checkDataset({ dataset: 'camels_us' }),
+    (error) => error instanceof HydroToolError && error.code === ERROR_CODES.INVALID_INPUT,
+  )
+})
+
+test('TC-18-25 核查：非法数据集 id 报 INVALID_INPUT', async () => {
+  const { service } = checkService()
+  await assert.rejects(
+    () => service.checkDataset({ dataset: 'Bad ID!' }),
+    (error) => error instanceof HydroToolError && error.code === ERROR_CODES.INVALID_INPUT,
+  )
+})
+
+test('TC-18-26 核查：某流域物化失败时该流域记 ok:false，其余照常，汇总 ok:false', async () => {
+  // 让 b3 的物化失败（模拟一个坏流域），b1/b5 正常。
+  const base = checkInvoke()
+  const invoke = async (script, params) => {
+    if (script === 'python/dataset_ops.py' && params.op === 'materialize_vector' && params.basinId === 'b3') {
+      throw new HydroToolError(ERROR_CODES.UPSTREAM_ERROR, '流域 b3 读不出来。')
+    }
+    return base(script, params)
+  }
+  const { service } = checkService({ invoke })
+  const result = await service.checkDataset({ dataset: 'camels_us' })
+
+  assert.equal(result.summary.ok, false)
+  assert.equal(result.summary.basinsOk, 2)
+  const failed = result.basins.find((item) => item.basinId === 'b3')
+  assert.equal(failed.ok, false)
+  assert.equal(failed.error.code, 'UPSTREAM_ERROR')
 })
