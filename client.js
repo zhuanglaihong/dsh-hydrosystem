@@ -79,7 +79,7 @@
       dialogAddTitle: '添加已有数据集',
       dialogDownloadTitle: '下载公开数据集',
       fieldDir: '目录路径',
-      fieldDirHint: '只登记，不搬文件。',
+      fieldDirHint: '仅记录路径，不复制文件。',
       fieldId: '数据集 id',
       fieldIdHint: '这份数据以后就叫这个名字：读它、算指标、画图都用它。公开数据集必须用它自己的名字。',
       fieldDatasetTypeLabel: '数据集类型',
@@ -103,15 +103,14 @@
       autoDownload: '可一键下载',
       externalOnly: '需手工下载',
       externalWhy: '上游只给论文或申请入口，机器下不了；点名字去发布页。',
-      downloadIntro: '共 27 个公开数据集，体积都是发布页上的真实值。现在只有 caravan 能在这里一键下载；其余 26 个请从「去发布页」下好后，再用「添加已有数据集」登记目录。',
+      downloadIntro: '共 27 个公开数据集，体积取自发布页。其中 23 个可在此直接下载（支持断点续传，完成后自动登记）；余下 4 个上游仅提供论文或申请入口，请通过名称链接前往发布页获取。',
       externalHint: '外部下载（例如用 aqua-fetch）之后，回到数据页点「添加已有数据集」把目录登记进来。',
-      dropTitle: '把数据文件夹拖进来',
-      dropHint: '拖进来，或点一下选文件夹。',
+      dropTitle: '将数据文件夹拖拽至此处',
+      dropHint: '或点击此处选择文件夹',
       dropDone: '已取到路径',
       dropNameOnly: '拿到的是文件夹名「{name}」，宿主没给绝对路径，请在下面补全前缀。',
       helpBtn: '这是什么？',
       helpDatasetType: '公开数据集＝上游已经发布、有固定格式的现成数据集（CAMELS、Caravan 这类）。自制数据集＝你自己按「attributes.csv + 每个流域一个 CSV」摆出来的目录。其余数据＝测站、场次洪水、预报、属性表这类静态数据，各自有一套现成格式。',
-      fieldDatasetTypeHint: '决定插件用什么方式去认这个目录。',
       helpDataType: '数据类型说的是「这份数据长什么样、该怎么读」，对应上游现成的读取器：长序列、场次洪水、测站、降雨……选错会读不出来或读成空。',
       publicNoType: '公开数据集自带格式，不用选数据类型。',
       dataTypeSelfmade: '自制数据集（attributes + 每流域一个 CSV）',
@@ -128,8 +127,6 @@
       kindAuto: '自动判断',
       dataTypeAuto: '自动判断',
       detectedAlias: '已认出公开数据集 {id}。',
-      fieldTimeUnit: '时间步长',
-      fieldTimeUnitHint: '不选就按目录里实际有的步长识别；要只登记其中几个时才点。',
       helpTitleDatasetType: '数据集类型是什么？',
       helpIntroDatasetType: '决定这份数据「从哪来」。选不定就留自动判断——插件会按目录结构认。',
       helpKind_auto: '不知道从哪来、也懒得挑时用。插件先看目录名是不是公开数据集，再看目录骨架猜一个最接近的类型。',
@@ -155,7 +152,6 @@
       sizeUnknownProbe: '以发布页为准',
       renameHint: '点名字可改显示名，只影响这里，不动真实文件夹。',
       colName: '名称',
-      dropPick: '点这里选文件夹…',
       browseTitle: '选择文件夹',
       browseHome: '主目录',
       browseLoading: '正在列目录…',
@@ -229,7 +225,7 @@
       dialogAddTitle: 'Add an existing dataset',
       dialogDownloadTitle: 'Download a public dataset',
       fieldDir: 'Directory',
-      fieldDirHint: 'Registers in place; nothing is moved.',
+      fieldDirHint: 'Records the path only; files are not copied.',
       fieldId: 'Dataset id',
       fieldIdHint: 'This name is how you refer to the data later: reading, metrics and plots all use it. Public datasets must keep their own name.',
       fieldDatasetTypeLabel: 'Dataset type',
@@ -253,15 +249,14 @@
       autoDownload: 'One-click',
       externalOnly: 'Manual only',
       externalWhy: 'Upstream only offers a paper or request page, so it cannot be fetched automatically.',
-      downloadIntro: 'All 27 public datasets are listed. Only caravan can be downloaded here today; the other 26 need to be fetched outside and then registered as a directory.',
+      downloadIntro: 'All 27 public datasets are listed with sizes taken from their release pages. 23 download here directly (resumable, auto-registered on completion); the remaining 4 only offer a paper or request page upstream.',
       externalHint: 'Fetch it outside (e.g. with aqua-fetch), then register the folder with "Add existing dataset".',
-      dropTitle: 'Drop a data folder here',
-      dropHint: 'Drop it here, or click to pick a folder.',
+      dropTitle: 'Drag the data folder here',
+      dropHint: 'or click here to choose a folder',
       dropDone: 'Path captured',
       dropNameOnly: 'Only the folder name「{name}」came through — the host hid the absolute path, so complete it below.',
       helpBtn: 'What is this?',
       helpDatasetType: 'Public dataset: a published collection with a fixed layout (CAMELS, Caravan and friends). Self-made: a folder you assembled as attributes.csv plus one CSV per basin. Other data: stations, flood events, forecasts, attribute tables — each with its own laid-out format.',
-      fieldDatasetTypeHint: 'Decides how the plugin recognises this folder.',
       helpDataType: 'The data type says what the data looks like and how it must be read; it maps to an upstream reader — long-term, flood event, station, rainfall and so on. Picking the wrong one yields nothing or an empty dataset.',
       publicNoType: 'Public datasets carry their own layout, so no data type is needed.',
       dataTypeSelfmade: 'Self-made (attributes + one CSV per basin)',
@@ -278,8 +273,6 @@
       kindAuto: 'Auto',
       dataTypeAuto: 'Auto',
       detectedAlias: 'Recognised as public dataset {id}.',
-      fieldTimeUnit: 'Time step',
-      fieldTimeUnitHint: 'Leave empty to use whatever steps the folder actually has; click to narrow down.',
       helpTitleDatasetType: 'What is a dataset type?',
       helpIntroDatasetType: 'It tells where the data came from. Leave it on Auto and the plugin reads the folder structure instead.',
       helpKind_auto: 'Use when you are not sure. The plugin first checks whether the folder name is a public dataset, then sniffs the layout.',
@@ -305,7 +298,6 @@
       sizeUnknownProbe: 'see release page',
       renameHint: 'Click a name to rename it for display only — the folder on disk is untouched.',
       colName: 'Name',
-      dropPick: 'Or pick a folder…',
       browseTitle: 'Pick a folder',
       browseHome: 'Home',
       browseLoading: 'Listing…',
@@ -654,15 +646,15 @@
    * 打开目录选择。返回三态而不是 `string|null`：原生选择框「用户点了取消」和
    * 「这台机器压根没有原生选择框」是两件事——前者不该再弹应用内浏览器，后者必须弹。
    *
-   * @returns {Promise<{status: 'picked'|'cancelled'|'unavailable', path?: string}>}
+   * @returns {Promise<{status: 'picked'|'cancelled'|'unavailable', path?: string, reason?: string}>}
    */
   function openDirectoryPicker() {
-    if (!directoryPicker) return Promise.resolve({ status: 'unavailable' });
+    if (!directoryPicker) return Promise.resolve({ status: 'unavailable', reason: 'no-service' });
     var pending;
     try {
       pending = Promise.resolve(directoryPicker());
     } catch (error) {
-      return Promise.resolve({ status: 'unavailable' });
+      return Promise.resolve({ status: 'unavailable', reason: errorText(error) });
     }
     return pending.then(
       function (picked) {
@@ -670,10 +662,18 @@
           ? { status: 'picked', path: picked }
           : { status: 'cancelled' };
       },
-      function () {
-        return { status: 'unavailable' };
+      function (error) {
+        // 宿主 pickDirectory 失败时是抛错（`directory picker failed: …`），
+        // 把原话留下来：用户能看见，我们也能判断是后端选择问题还是原生命令失败。
+        return { status: 'unavailable', reason: errorText(error) };
       },
     );
+  }
+
+  /** @param {unknown} error */
+  function errorText(error) {
+    if (error && typeof error.message === 'string' && error.message !== '') return error.message;
+    return String(error === undefined ? 'unknown' : error);
   }
 
   /**
@@ -684,24 +684,30 @@
    * @returns {Promise<{path: string, home: string, crumbs: Array<{name: string, path: string}>, entries: Array<{name: string, path: string, hidden: boolean}>}|null>}
    */
   function browseDirectory(path) {
-    if (!directoryLister) return Promise.resolve(null);
+    if (!directoryLister) return Promise.resolve({ listing: null, reason: 'no-service' });
     try {
       return Promise.resolve(directoryLister(path)).then(
-        function (listing) {
-          if (!listing || typeof listing.path !== 'string') return null;
+        function (result) {
+          // 两种来源都要吃：宿主直接给 listing，或我们自己的兜底给 {listing, reason}。
+          var listing = result && result.listing ? result.listing : result;
+          var reason = result && result.reason ? String(result.reason) : '';
+          if (!listing || typeof listing.path !== 'string') return { listing: null, reason: reason || 'empty' };
           return {
-            path: listing.path,
-            home: typeof listing.home === 'string' ? listing.home : listing.path,
-            crumbs: Array.isArray(listing.crumbs) ? listing.crumbs : [],
-            entries: Array.isArray(listing.entries) ? listing.entries : [],
+            listing: {
+              path: listing.path,
+              home: typeof listing.home === 'string' ? listing.home : listing.path,
+              crumbs: Array.isArray(listing.crumbs) ? listing.crumbs : [],
+              entries: Array.isArray(listing.entries) ? listing.entries : [],
+            },
+            reason: '',
           };
         },
-        function () {
-          return null;
+        function (error) {
+          return { listing: null, reason: errorText(error) };
         },
       );
     } catch (error) {
-      return Promise.resolve(null);
+      return Promise.resolve({ listing: null, reason: errorText(error) });
     }
   }
 
@@ -919,14 +925,11 @@ function publicAliasOf(value) {
       '.hyd-drop.filled{border-style:solid;border-color:var(--hyd-brand);}' +
       '.hyd-drop .big{font-size:12px;font-weight:600;}' +
       '.hyd-drop .sub{font-size:11px;color:var(--hyd-mut);}' +
-      '.hyd-drop .pick{margin-top:2px;font-size:11.5px;color:var(--hyd-brand);}' +
       '.hyd-drop:hover{border-color:var(--hyd-brand);}' +
-      '.hyd-drop:hover .pick{text-decoration:underline;}' +
-      '.hyd-dialog .row .lab{display:flex;align-items:center;gap:6px;}' +
-      '.hyd-units{display:flex;flex-wrap:wrap;gap:6px;}' +
-      '.hyd-unit{font:inherit;font-size:11.5px;padding:3px 9px;border-radius:999px;border:1px solid var(--hyd-line2);background:var(--hyd-panel);color:var(--hyd-ink2);cursor:pointer;}' +
-      '.hyd-unit.on{background:var(--hyd-ink);border-color:var(--hyd-ink);color:var(--hyd-panel);font-weight:600;}' +
-      '.hyd-help{display:inline-block;font-size:11px;color:var(--hyd-mut);background:none;border:0;border-bottom:1px dotted var(--hyd-line2);padding:0;cursor:pointer;font-family:inherit;}' +
+      '.hyd-drop:hover .sub{text-decoration:underline;}' +
+      // 「这是什么？」挂在标签正下方，做成下划线链接（不放折叠块里，避免和行内控件抢空间）。
+      '.hyd-dialog .row .lab{display:flex;flex-direction:column;align-items:flex-start;gap:2px;}' +
+      '.hyd-help{display:inline-block;font-size:11px;color:var(--hyd-mut);background:none;border:0;padding:0;cursor:pointer;font-family:inherit;text-decoration:underline;text-underline-offset:2px;}' +
       '.hyd-help:hover{color:var(--hyd-brand);}' +
       '.hyd-modal-sub{z-index:30;background:rgba(15,20,28,.32);}' +
       '.hyd-helpdlg{width:100%;max-width:520px;max-height:82vh;overflow:auto;background:var(--hyd-card);border:1px solid var(--hyd-line);border-radius:16px;padding:18px 20px 16px;box-shadow:0 18px 48px rgba(15,20,28,.18);}' +
@@ -951,9 +954,6 @@ function publicAliasOf(value) {
       '.hyd-browserow .chev{color:var(--hyd-mutt);font-size:15px;line-height:1;}' +
       '.hyd-browsefoot{display:flex;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--hyd-line);}' +
       '.hyd-browsefoot code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--hyd-mutt);}' +
-      '.sub-row{display:flex;align-items:center;gap:8px;margin-top:8px;}' +
-      '.sub-row label{font-size:11px;color:var(--hyd-mut);min-width:56px;}' +
-      '.sub-row .hyd-select{flex:1;}' +
       '.hyd-name{display:inline-flex;align-items:center;gap:6px;cursor:text;}' +
       '.hyd-name .pen{opacity:0;font-size:10px;color:var(--hyd-mutt);}' +
       '.hyd-name:hover .pen{opacity:1;}' +
@@ -1145,16 +1145,20 @@ function publicAliasOf(value) {
         var [listing, setListing] = React.useState(null);
         var [busy, setBusy] = React.useState(true);
         var [failed, setFailed] = React.useState(false);
+        var [reason, setReason] = React.useState('');
 
         function load(path) {
           setBusy(true);
           setFailed(false);
           browseDirectory(path).then(function (next) {
-            if (next === null) {
+            var found = next && next.listing ? next.listing : null;
+            if (found === null) {
               setFailed(true);
               setListing(null);
+              setReason(next && next.reason ? String(next.reason) : '');
             } else {
-              setListing(next);
+              setListing(found);
+              setReason('');
             }
             setBusy(false);
           });
@@ -1170,7 +1174,15 @@ function publicAliasOf(value) {
         if (busy) {
           body = h('div', { className: 'hyd-hint' }, t('browseLoading'));
         } else if (failed) {
-          body = h('div', { className: 'hyd-hint' }, t('browseUnavailable'));
+          // 把宿主原话留下来：这行是排查「为什么弹不出选择框」的唯一线索。
+          body = h(
+            'div',
+            null,
+            h('div', { className: 'hyd-hint' }, t('browseUnavailable')),
+            props.reason || reason
+              ? h('div', { className: 'hyd-hint hyd-reason' }, String(props.reason || reason))
+              : null,
+          );
         } else if (entries.length === 0) {
           body = h('div', { className: 'hyd-hint' }, t('browseEmpty'));
         } else {
@@ -1271,7 +1283,6 @@ function publicAliasOf(value) {
         var [kind, setKind] = React.useState('auto');
         var [dataType, setDataType] = React.useState('auto');
         // 步长由目录自己决定（可能同时有 3h 和 1D），默认不声明 = 工具按实际存在的步长识别。
-        var [timeUnits, setTimeUnits] = React.useState([]);
         var [help, setHelp] = React.useState(null);
         var [detected, setDetected] = React.useState('');
         var [pending, setPending] = React.useState(null);
@@ -1279,6 +1290,8 @@ function publicAliasOf(value) {
         var [picked, setPicked] = React.useState(null);
         // 原生选择框拿不到时（浏览器访问 / 未授权）退到应用内浏览器。
         var [browsing, setBrowsing] = React.useState(false);
+        // 宿主原话，排查「为什么弹不出系统选择框」用。
+        var [pickReason, setPickReason] = React.useState('');
 
         function pick(event) {
           return event && event.target ? event.target.value : '';
@@ -1332,7 +1345,8 @@ function publicAliasOf(value) {
           if (pending === 'add') {
             // 公开数据集的 reader 必须留空（插件按 id 认），写上去反而会被拒，
             // 所以这里按类型决定写不写——片段要和真实工具参数一致，不能糊。
-            code = registerSnippet({ id: id, dir: dir, kind: kind, dataType: dataType, timeUnits: timeUnits });
+            // 步长不在这里让用户选：工具会读目录里实际存在的 timeseries/<步长>/。
+            code = registerSnippet({ id: id, dir: dir, kind: kind, dataType: dataType });
           } else {
             code = 'hydro_dataset {\n  action: "download",\n  dataset: ' + JSON.stringify(String(picked || '<数据集 id>')) + '\n}';
           }
@@ -1445,13 +1459,15 @@ function publicAliasOf(value) {
                       return;
                     }
                     // 用户主动取消 ≠ 没有选择框：前者什么都不该弹。
-                    if (outcome.status === 'unavailable') setBrowsing(true);
+                    if (outcome.status === 'unavailable') {
+                      setPickReason(outcome.reason || '');
+                      setBrowsing(true);
+                    }
                   });
                 },
               },
               h('div', { className: 'big' }, dropText),
               h('div', { className: 'sub' }, t('dropHint')),
-              h('div', { className: 'pick' }, t('dropPick')),
             ),
             h(
               'div',
@@ -1525,38 +1541,6 @@ function publicAliasOf(value) {
                       return h('option', { key: option.id, value: option.id }, t(option.key));
                     }),
                   ),
-                  h(
-                    'div',
-                    { className: 'sub-row' },
-                    h('label', null, t('fieldTimeUnit')),
-                    h(
-                      'div',
-                      { className: 'hyd-units' },
-                      TIME_UNITS.map(function (unit) {
-                        var on = timeUnits.indexOf(unit) !== -1;
-                        return h(
-                          'button',
-                          {
-                            key: unit,
-                            type: 'button',
-                            className: 'hyd-unit' + (on ? ' on' : ''),
-                            onClick: function () {
-                              setTimeUnits(function (previous) {
-                                // 全不选是合法状态 = 交给工具按目录实际步长识别。
-                                return previous.indexOf(unit) !== -1
-                                  ? previous.filter(function (item) {
-                                      return item !== unit;
-                                    })
-                                  : previous.concat([unit]);
-                              });
-                            },
-                          },
-                          unit,
-                        );
-                      }),
-                    ),
-                  ),
-                  h('div', { className: 'hyd-hint' }, t('fieldTimeUnitHint')),
                 ),
             h(
               'div',
@@ -1585,6 +1569,7 @@ function publicAliasOf(value) {
           browsing
             ? h(DirectoryBrowser, {
                 t: t,
+                reason: pickReason,
                 onClose: function () {
                   setBrowsing(false);
                 },
@@ -2223,11 +2208,13 @@ function publicAliasOf(value) {
           } catch (error) {
             service = null;
           }
-          if (!service || typeof service.listDirectory !== 'function') return Promise.resolve(null);
+          if (!service || typeof service.listDirectory !== 'function') {
+            return Promise.resolve({ listing: null, reason: 'no-service' });
+          }
           try {
             return Promise.resolve(service.listDirectory(path));
           } catch (error) {
-            return Promise.resolve(null);
+            return Promise.resolve({ listing: null, reason: errorText(error) });
           }
         });
 

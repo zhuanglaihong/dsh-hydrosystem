@@ -341,7 +341,7 @@ test('TC-17-11b 添加已有数据集：可拖拽、也可点开系统目录选�
   // 「点击后跳出文件目录」走宿主原生选择框，不是网页的 <input type=file>。
   assert.ok(SOURCE.includes('openDirectoryPicker'), '拖拽区点击要能打开目录选择框');
   assert.ok(SOURCE.includes("ctx.get('uiWorkspace')"), '绑定宿主的 uiWorkspace.pickDirectory');
-  assert.ok(zh.dropPick.includes('选文件夹'));
+  assert.ok(zh.dropHint.includes('选择文件夹'), '点击行要说清是选择文件夹');
   // 三态：picked / cancelled / unavailable —— 只有「没有选择框」才退到应用内浏览器。
   module.__test.setDirectoryPicker(null);
   const noService = await module.__test.openDirectoryPicker();
@@ -384,17 +384,22 @@ test('TC-17-11e 应用内目录浏览器：原生选择框不可用时也能浏�
       entries: [{ name: 'data', path: '/Users/me/data' }],
     });
   });
-  return module.__test.browseDirectory(undefined).then((listing) => {
-    assert.equal(listing.path, '/Users/me');
-    assert.equal(listing.entries[0].name, 'data');
+  return module.__test.browseDirectory(undefined).then((outcome) => {
+    assert.equal(outcome.listing.path, '/Users/me');
+    assert.equal(outcome.listing.entries[0].name, 'data');
     assert.equal(calls.length, 1);
     module.__test.setDirectoryLister(() => Promise.reject(new Error('nope')));
     return module.__test.browseDirectory('/x');
-  }).then((listing) => {
-    assert.equal(listing, null, '列目录失败要返回 null，界面显示手填提示而不是转圈');
+  }).then((outcome) => {
+    // 失败要带原因回来：界面显示「列不了目录」+ 宿主原话，而不是一直转圈。
+    assert.equal(outcome.listing, null, '列目录失败时不能当成功返回');
+    assert.equal(outcome.reason, 'nope', '失败原因要原样带出来，否则排查不到');
     module.__test.setDirectoryLister(null);
     return module.__test.browseDirectory('/y');
-  }).then((listing) => assert.equal(listing, null));
+  }).then((outcome) => {
+    assert.equal(outcome.listing, null);
+    assert.ok(outcome.reason, '连服务都没有时也要给一个原因码');
+  });
 });
 
 test('TC-17-11c 目录 → 数据集 id：自动起名，认出公开数据集别名', () => {
@@ -498,4 +503,27 @@ test('TC-17-07 注册时抛错只 warn，不影响另一个 slot', () => {
   assert.doesNotThrow(() => module.apply(ctx));
   assert.ok(warnings.some((line) => line.includes('sidebar registration failed')));
   assert.ok(registered.some((item) => item.name === 'settings.section'));
+});
+test('TC-17-15 数据页文案书面化：拖拽区两行、无时间步长选择、帮助链接在标签下方', () => {
+  const { module } = loadClient();
+  const { zh, en } = module.__test.strings;
+  // 拖拽区就两行：一行说明拖拽，一行说明点击；不再有第三行彩色小字。
+  assert.equal(zh.dropTitle, '将数据文件夹拖拽至此处');
+  assert.equal(zh.dropHint, '或点击此处选择文件夹');
+  assert.equal(zh.dropPick, undefined, '第三行「点这里选文件夹…」已合并到上一行');
+  assert.ok(!SOURCE.includes("className: 'pick'"), '不再渲染第三行');
+  // 目录说明改成书面语，且不出现口语的「只登记」。
+  assert.equal(zh.fieldDirHint, '仅记录路径，不复制文件。');
+  assert.ok(!zh.fieldDirHint.includes('只登记'));
+  // 时间步长不再让用户选：没有 chips、没有对应文案。
+  assert.equal(zh.fieldTimeUnit, undefined, '步长完全随数据集，不再提供选择');
+  assert.ok(!SOURCE.includes('hyd-units'), '不渲染步长按钮组');
+  assert.ok(SOURCE.includes('TIME_UNITS'), '但工具支持的步长常量仍在，用于生成片段/说明');
+  // 「这是什么？」挂在标签正下方，用下划线样式。
+  assert.ok(SOURCE.includes("'.hyd-dialog .row .lab{display:flex;flex-direction:column"), '标签与链接上下排列');
+  assert.ok(SOURCE.includes('text-decoration:underline;text-underline-offset:2px'), '帮助链接是下划线样式');
+  // 英文侧同步。
+  assert.equal(en.dropTitle, 'Drag the data folder here');
+  assert.equal(en.fieldDirHint, 'Records the path only; files are not copied.');
+  assert.equal(en.fieldTimeUnit, undefined);
 });
