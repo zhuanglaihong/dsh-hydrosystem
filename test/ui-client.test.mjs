@@ -660,3 +660,50 @@ test('TC-17-20 核查：叫「核查结果」、带核查按钮、按钮把提�
   // 「什么时候该核查」要有话说，不能只留一句「还没体检过」。
   assert.match(zh.inspectHint, /刚下载|刚登记/)
 })
+
+test('TC-17-21 新会话落在当前工作区、用标准模式', () => {
+  const { module } = loadClient()
+  const app = module.__test
+
+  // 宿主 preset 注册表里 default 就是 standard；新会话必须显式要它，否则会落到别的模式。
+  assert.equal(app.agentPreset, 'standard')
+  assert.match(SOURCE, /agentPreset: AGENT_PRESET/)
+  assert.match(SOURCE, /agentPreset: '?AGENT_PRESET'?/)
+
+  // 侧栏没有「当前工作区」读接口，只能从最近更新的那个会话的 cwd 推。
+  const sessionRow = (id, cwd, updatedAt, origin) => ({
+    agentAvailable: true,
+    sessionId: id,
+    updatedAt,
+    running: false,
+    blank: false,
+    cwd,
+    ...(origin === undefined ? {} : { origin }),
+  })
+  const sessions = {
+    list: {
+      getSnapshot: () => ({
+        ids: ['a', 'b', 'c'],
+        byId: {
+          a: sessionRow('a', '/Users/x/old', 100),
+          b: sessionRow('b', '/Users/x/project', 900),
+          c: sessionRow('c', '/Users/x/project', 999, 'subagent'),
+        },
+      }),
+    },
+  }
+  assert.equal(app.currentProjectPath(sessions), '/Users/x/project', '取最近更新、且跳过子智能体')
+
+  // 没有任何会话带 cwd 时返回 null（调用方据此退化成按默认方式建会话）。
+  assert.equal(
+    app.currentProjectPath({ list: { getSnapshot: () => ({ ids: [], byId: {} }) } }),
+    null,
+  )
+  // 服务形状不对也不能抛，界面要能照常显示。
+  assert.equal(app.currentProjectPath({}), null)
+
+  // 建会话时先用 workspaces.create 把目录换成工作区 id，拿不到才退回带 cwd 建。
+  assert.match(SOURCE, /workspaces\.create\(\{ path: projectPath \}\)/)
+  assert.match(SOURCE, /workspaceId: resolved, agentPreset: AGENT_PRESET/)
+  assert.match(SOURCE, /cwd: projectPath, agentPreset: AGENT_PRESET/)
+})

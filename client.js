@@ -1672,11 +1672,38 @@ function publicAliasOf(value) {
         );
       }
 
-      // 下载进度条：只在有任务时出现。失败原因用中文说人话（宿主原话进控制台）。
       // ---- 交给 agent 的会话 ----
       // 面板不自己跑长任务。点「确定」= 新开一个会话，把提示词发出去，由它在对话里
       // 调工具执行：用户能看见每一步、能看进度、能随时按停止；刷新页面任务也不会
       // 消失（会话是宿主的持久对象，后台任务不是）。
+      // 新会话跟用户手动新建的一样：落在当前工作区、用标准模式。宿主的 preset 注册表
+      // 里 default 就是 standard（profile 的 agent-preset-registry 段）。
+      var AGENT_PRESET = 'standard';
+      /**
+       * 用户当前在哪个项目目录下工作。
+       *
+       * 侧栏没有「当前工作区」这样的读接口，所以取最近更新的那个非子智能体会话的
+       * cwd —— 用户点面板的时候，正在看的这个对话就是最近更新的那个。
+       *
+       * @param {any} sessions
+       * @returns {string|null}
+       */
+      function currentProjectPath(sessions) {
+        try {
+          var snapshot = sessions.list.getSnapshot();
+          var ids = (snapshot && snapshot.ids) || [];
+          var best = null;
+          for (var i = 0; i < ids.length; i += 1) {
+            var row = snapshot.byId ? snapshot.byId[ids[i]] : null;
+            if (!row || row.origin === 'subagent') continue;
+            if (typeof row.cwd !== 'string' || !row.cwd) continue;
+            if (!best || (row.updatedAt || 0) > (best.updatedAt || 0)) best = row;
+          }
+          return best ? best.cwd : null;
+        } catch (error) {
+          return null;
+        }
+      }
       var sessionStarter = null;
       function setSessionStarter(fn) {
         sessionStarter = fn;
@@ -2528,14 +2555,50 @@ function publicAliasOf(value) {
               prompt: prompt,
               whenDraftExists: 'append',
               clearPreviousDraft: false,
+              agentPreset: AGENT_PRESET,
             });
             return { ok: true, mode: 'draft' };
           };
           if (!sessions || typeof sessions.create !== 'function' || typeof sessions.retain !== 'function') {
             return draftOnly();
           }
+          // 新会话要落在用户平时用的那个工作区里（而不是「未分组」），并且用标准模式。
+          // 工作区 id 拿不到时退一步：带上当前项目目录建会话，宿主仍会归到对应工作区。
+          var projectPath = currentProjectPath(sessions);
+          var workspaces = null;
+          try {
+            workspaces = ctx.get('workspaces');
+          } catch {
+            workspaces = null;
+          }
+          var resolveWorkspace = function () {
+            if (!projectPath || !workspaces || typeof workspaces.create !== 'function') {
+              return Promise.resolve(null);
+            }
+            return Promise.resolve(workspaces.create({ path: projectPath }))
+              .then(function (view) {
+                return view && view.workspaceId ? view.workspaceId : null;
+              })
+              .catch(function (error) {
+                console.warn('[hydrosystem] 认不出当前工作区，改成按目录新建会话：', error);
+                return null;
+              });
+          };
+          var createOptions = function (resolved) {
+            if (resolved) return { workspaceId: resolved, agentPreset: AGENT_PRESET };
+            if (projectPath) return { cwd: projectPath, agentPreset: AGENT_PRESET };
+            return { agentPreset: AGENT_PRESET };
+          };
           // 先建会话并打开对话界面，再把它发出去；发送失败就退化成「提示词已填好」。
-          Promise.resolve(sessions.create({}))
+          resolveWorkspace()
+            .then(function (resolved) {
+              // 指定工作区仍可能被宿主拒（比如那个目录已经被删），退回按目录建。
+              return Promise.resolve(sessions.create(createOptions(resolved))).catch(function (error) {
+                if (!resolved) throw error;
+                console.warn('[hydrosystem] 放进工作区失败，改成按目录新建会话：', error);
+                return sessions.create(createOptions(null));
+              });
+            })
             .then(function (sessionId) {
               uiWorkspace.openSession(sessionId);
               var reference = sessions.retain(sessionId, { source: 'gateway' });
@@ -2656,6 +2719,8 @@ function publicAliasOf(value) {
         apiBase: API_BASE,
         startAgentPrompt: startAgentPrompt,
         setSessionStarter: setSessionStarter,
+        currentProjectPath: currentProjectPath,
+        agentPreset: AGENT_PRESET,
         adaptDataset: adaptDataset,
         formatBytesText: formatBytesText,
         hasFetch: hasFetch,
