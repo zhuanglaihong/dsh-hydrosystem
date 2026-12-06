@@ -56,11 +56,15 @@
       colUnit: '单位',
       colMissing: '缺测',
       fieldBasinsList: '流域',
-      fieldInspect: '体检结果',
+      fieldInspect: '核查结果',
       inspectRows: '行数',
       inspectMissing: '缺测',
       inspectAnomalies: '异常项',
-      inspectNever: '还没体检过。让 agent 检查一次就会显示行数、缺测和异常项。',
+      inspectRun: '核查',
+      inspectPrompt:
+        '请核查数据集「{id}」的数据质量：用 hydro_inspect 读一遍，告诉我行数、时间范围、缺测比例和异常项；有问题就说明属于哪一类、该怎么处理。',
+      inspectNever: '还没核查过。点上面的「核查」会让 agent 跑一次，结果出现在新开的对话里。',
+      inspectHint: '刚下载或刚登记的数据先跑一次；读取报错时也值得先核查。',
       fieldMissing: '缺少的文件',
       missingFix: '补齐后重新检查就能读。自制数据集需要 timeseries/<步长>_units_info.json，以及 attributes.csv 里每个流域同名的 CSV。',
       emptyFiltered: '这个分类下暂时没有内容。',
@@ -209,11 +213,15 @@
       colUnit: 'Unit',
       colMissing: 'Missing',
       fieldBasinsList: 'Basins',
-      fieldInspect: 'Health check',
+      fieldInspect: 'Check result',
       inspectRows: 'Rows',
       inspectMissing: 'Missing',
       inspectAnomalies: 'Anomalies',
-      inspectNever: 'Not checked yet. Ask the agent to inspect it and rows, gaps and anomalies show up here.',
+      inspectRun: 'Check',
+      inspectPrompt:
+        'Please check the quality of dataset "{id}": run hydro_inspect and report row count, time range, missing share and anomalies; if something is wrong, say which kind and what to do about it.',
+      inspectNever: 'Not checked yet. The "Check" button above asks the agent to run it once; the result appears in a new conversation.',
+      inspectHint: 'Worth running once right after download or registration, and whenever reading it fails.',
       fieldMissing: 'Missing files',
       missingFix: 'Fill these in and re-check. A self-made dataset needs timeseries/<step>_units_info.json plus one CSV per basin listed in attributes.csv.',
       emptyFiltered: 'Nothing in this category yet.',
@@ -880,7 +888,10 @@ function publicAliasOf(value) {
       '.hyd-sec-h{display:flex;align-items:baseline;gap:8px;}' +
       '.hyd-sec-h h2{margin:0;font-size:13px;font-weight:650;}' +
       '.hyd-sec-h em{font-style:normal;font-size:11.5px;color:var(--hyd-cap);}' +
+      '.hyd-sec-h .hyd-btn{margin-left:auto;}' +
+      '.hyd-btn.hyd-mini{font-size:11.5px;padding:3px 10px;}' +
       '.hyd-note{font-size:11.5px;color:var(--hyd-mut);}' +
+      '.hyd-note.dim{font-size:11px;color:var(--hyd-cap);margin-top:4px;}' +
       '.hyd-table{width:100%;border-collapse:collapse;font-size:12px;}' +
       '.hyd-table th{text-align:left;font-weight:500;color:var(--hyd-mut);padding:6px 8px;border-bottom:1px solid var(--hyd-line2);white-space:nowrap;}' +
       '.hyd-table td{padding:8px;border-bottom:1px solid var(--hyd-line);color:var(--hyd-fg2);white-space:nowrap;}' +
@@ -1916,7 +1927,24 @@ function publicAliasOf(value) {
                 ? h(
                     'div',
                     null,
-                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('fieldInspect'))),
+                    h(
+                      'div',
+                      { className: 'hyd-sec-h' },
+                      h('h2', null, t('fieldInspect')),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'hyd-btn ghost hyd-mini',
+                          onClick: function () {
+                            if (props.handoff) {
+                              props.handoff.start(fillText(t('inspectPrompt'), { id: current.id }), current.id);
+                            }
+                          },
+                        },
+                        t('inspectRun'),
+                      ),
+                    ),
                     current.inspect
                       ? h(
                           'div',
@@ -1926,6 +1954,7 @@ function publicAliasOf(value) {
                           h(Field, { label: t('inspectAnomalies'), value: current.inspect.anomalies }),
                         )
                       : h('div', { className: 'hyd-note' }, t('inspectNever')),
+                    h('div', { className: 'hyd-note dim' }, t('inspectHint')),
                   )
                 : h(
                     'div',

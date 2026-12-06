@@ -641,3 +641,22 @@ test('TC-17-19 点确定 = 开一个会话把提示词发出去（面板不自�
   assert.match(source, /prompt: code \}/)
   assert.doesNotMatch(source, /apiPost\('\/download'/)
 })
+
+test('TC-17-20 核查：叫「核查结果」、带核查按钮、按钮把提示词交给会话', () => {
+  const { module } = loadClient()
+  const zh = module.__test.strings.zh
+  const en = module.__test.strings.en
+
+  assert.equal(zh.fieldInspect, '核查结果')
+  assert.equal(zh.inspectNever.includes('体检'), false, '界面不再叫「体检」')
+  assert.equal(zh.inspectRun, '核查')
+  assert.match(zh.inspectPrompt, /\{id\}/)
+  assert.match(zh.inspectPrompt, /hydro_inspect/)
+  assert.equal(en.fieldInspect, 'Check result')
+
+  // 按钮必须真的把提示词交给会话，而不是只显示一段说明。
+  assert.match(SOURCE, /props\.handoff\.start\(fillText\(t\('inspectPrompt'\)/)
+  assert.match(SOURCE, /t\('inspectRun'\)/)
+  // 「什么时候该核查」要有话说，不能只留一句「还没体检过」。
+  assert.match(zh.inspectHint, /刚下载|刚登记/)
+})

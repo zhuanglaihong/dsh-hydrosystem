@@ -23,7 +23,7 @@ import { handleDatasetAction } from '../packages/hydrodataset/tools/dataset.logi
  * @property {any} config - 归一后的配置。
  * @property {any} io - io 契约。
  * @property {{status: () => Promise<any>}} env - 环境适配器（与 hydro_workspace 同源）。
- * @property {{collect: () => Promise<any>}} data - 数据层体检（与 hydro_workspace 同源）。
+ * @property {{collect: () => Promise<any>}} data - 数据层核查（与 hydro_workspace 同源）。
  * @property {{list: (filter?: Record<string, unknown>) => Promise<any>}} artifacts - 产物库。
  * @property {{warn: Function}} [logger]
  */
@@ -98,7 +98,7 @@ export function createPanelService(input) {
         calibrateDir: config.calibrateDir,
       },
       dataLayer: dataLayer === null
-        ? { ready: false, registeredDatasets: datasets.length, datasetDirBytes: null, orphanDirs: [], hints: ['数据层体检不可用。'] }
+        ? { ready: false, registeredDatasets: datasets.length, datasetDirBytes: null, orphanDirs: [], hints: ['数据层核查不可用。'] }
         : {
           ready: dataLayer.ready === true,
           registeredDatasets: dataLayer.registeredDatasets ?? datasets.length,

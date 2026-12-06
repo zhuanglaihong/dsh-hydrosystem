@@ -29,6 +29,11 @@ const React = {
   useState(initial) {
     return [typeof initial === 'function' ? initial() : initial, () => {}];
   },
+  // 静态渲染不跑副作用：轮询、事件订阅一律跳过（页面看着是「刚打开」那一帧）。
+  useEffect() {},
+  useMemo(factory) {
+    return factory();
+  },
 };
 
 const styleNodes = [];
