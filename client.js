@@ -21,7 +21,7 @@
       navAll: '全部',
       navPublic: '公开数据集',
       navSelfmade: '自制目录',
-      navStation: '站点数据',
+      navOther: '其余数据',
       statusEnv: '环境',
       envReady: '已就绪',
       domains: '能力域',
@@ -34,9 +34,8 @@
       orphanNote: '个目录没登记',
       orphanHint: '数据根下面还有目录没有登记。登记之后才能读，不然它们只是硬盘上的文件。',
       kindPublic: '公开数据集',
-      kindSelfmade: '自制目录',
-      kindStation: '站点数据',
-      kindOther: '其他',
+      kindSelfmade: '自制数据集',
+      kindOther: '其余数据',
       colDataset: '数据集',
       colKind: '类型',
       colBasins: '流域',
@@ -45,7 +44,7 @@
       statusReady: '就绪',
       statusIncomplete: '缺文件',
       fieldPath: '路径',
-      fieldReader: '读取器',
+      fieldDataType: '数据类型',
       fieldBasins: '流域数',
       fieldRange: '时间覆盖',
       fieldStep: '时间步长',
@@ -81,17 +80,19 @@
       dialogDownloadTitle: '下载公开数据集',
       fieldDir: '目录路径',
       fieldDirHint: '只登记，不复制也不移动。登记时插件会自己上溯到真正的数据集根——拖 CAMELS 的某个子目录也能定位。',
-      fieldKindLabel: '类型',
-      fieldReaderLabel: '读取器',
-      readerAuto: '自动判断',
-      kindAuto: '自动判断',
+      fieldId: '数据集 id',
+      fieldIdHint: '这份数据以后就叫这个名字：读它、算指标、画图都用它。公开数据集必须用它自己的名字。',
+      fieldDatasetTypeLabel: '数据集类型',
+      fieldDataTypeLabel: '数据类型',
       btnRegister: '登记',
       btnDownload: '下载',
       btnCancel: '取消',
       btnClose: '知道了',
       downloadHint: '下载会写进数据根下面的 dataset 目录。超过 1 GB 会先问你确认。',
       pendingNote: '这一步还没接真实接口。现在由 agent 执行，它会调用下面这个动作：',
-      sizeUnknown: '体积待查',
+      sizeProbe: '下载时探测',
+      sizeFrom: '来源',
+      sizeProbeHint: '上游没有固定发行地址（现场取或手工下载），体积只能等下载时探测。',
       notMeasured: '待统计',
       groupCamels: 'CAMELS 系列',
       groupCamelsh: 'CAMELSH 系列',
@@ -104,15 +105,27 @@
       downloadIntro: '共 27 个公开数据集。现在只有 caravan 能一键下载，其余 26 个要现在外部下好，再用「添加已有数据集」登记目录。',
       externalHint: '外部下载（例如用 aqua-fetch）之后，回到数据页点「添加已有数据集」把目录登记进来。',
       dropTitle: '把数据文件夹拖进来',
-      dropHint: '也可以直接拖到面板上；宿主没给出绝对路径时，粘贴到下面的输入框。',
+      dropHint: '拖进来，或者点一下这里选文件夹。宿主没给出绝对路径时，把路径粘到下面的输入框。',
       dropDone: '已取到路径',
       dropNameOnly: '拿到的是文件夹名「{name}」，宿主没给绝对路径，请在下面补全前缀。',
-      advReader: '读取器是什么？',
-      fieldReaderHint: '读取器＝插件用哪套规则解析这个目录（文件怎么摆、变量怎么命名）。一般留自动判断：插件先按目录结构认，认不出来才需要你指定。',
-      readerSelfmade: '自建目录（attributes + 每流域一个 CSV）',
-      readerLongterm: '长序列目录（longterm）',
-      readerStation: '测站数据（station）',
-      readerCamelsUs: 'CAMELS 美国（camels_us）',
+      helpBtn: '这是什么？',
+      helpDatasetType: '公开数据集＝上游已经发布、有固定格式的现成数据集（CAMELS、Caravan 这类）。自制数据集＝你自己按「attributes.csv + 每个流域一个 CSV」摆出来的目录。其余数据＝测站、场次洪水、预报、属性表这类静态数据，各自有一套现成格式。',
+      fieldDatasetTypeHint: '决定插件用什么方式去认这个目录。',
+      helpDataType: '数据类型说的是「这份数据长什么样、该怎么读」，对应上游现成的读取器：长序列、场次洪水、测站、降雨……选错会读不出来或读成空。',
+      fieldDataTypeHint: '认不出来时按目录结构猜一个最接近的。',
+      publicNoType: '公开数据集自带格式，不用选数据类型。',
+      dataTypeSelfmade: '自制数据集（attributes + 每流域一个 CSV）',
+      dataTypeLongterm: '长序列',
+      dataTypeFloodevent: '场次洪水',
+      dataTypeForecast: '预报',
+      dataTypeStation: '测站',
+      dataTypeTghydro: 'TG 水文站网',
+      dataTypeGages: 'GAGES',
+      dataTypeGrdc: 'GRDC',
+      dataTypeRsvrinflow: '水库入流',
+      dataTypeRainfall: '降雨',
+      dataTypeCrd: 'CRD',
+      dropPick: '点这里选文件夹…',
     },
     en: {
       appName: 'Hydrology Workbench',
@@ -122,7 +135,7 @@
       navAll: 'All',
       navPublic: 'Public',
       navSelfmade: 'Self-made',
-      navStation: 'Station',
+      navOther: 'Other data',
       statusEnv: 'Env',
       envReady: 'Ready',
       domains: 'Domains',
@@ -136,8 +149,7 @@
       orphanHint: 'There are directories under the data root that were never registered. Until then they are just files on disk.',
       kindPublic: 'Public',
       kindSelfmade: 'Self-made',
-      kindStation: 'Station',
-      kindOther: 'Other',
+      kindOther: 'Other data',
       colDataset: 'Dataset',
       colKind: 'Kind',
       colBasins: 'Basins',
@@ -146,7 +158,7 @@
       statusReady: 'Ready',
       statusIncomplete: 'Incomplete',
       fieldPath: 'Path',
-      fieldReader: 'Reader',
+      fieldDataType: 'Data type',
       fieldBasins: 'Basins',
       fieldRange: 'Coverage',
       fieldStep: 'Step',
@@ -182,17 +194,19 @@
       dialogDownloadTitle: 'Download a public dataset',
       fieldDir: 'Directory',
       fieldDirHint: 'Nothing is copied or moved. On registration the plugin walks up to the real dataset root — dropping a CAMELS subfolder still works.',
-      fieldKindLabel: 'Kind',
-      fieldReaderLabel: 'Reader',
-      readerAuto: 'Detect automatically',
-      kindAuto: 'Detect automatically',
+      fieldId: 'Dataset id',
+      fieldIdHint: 'This name is how you refer to the data later: reading, metrics and plots all use it. Public datasets must keep their own name.',
+      fieldDatasetTypeLabel: 'Dataset type',
+      fieldDataTypeLabel: 'Data type',
       btnRegister: 'Register',
       btnDownload: 'Download',
       btnCancel: 'Cancel',
       btnClose: 'Got it',
       downloadHint: 'Files go under the dataset directory of the data root. Anything over 1 GB is confirmed with you first.',
       pendingNote: 'This is not wired to a real endpoint yet. The agent performs it today by calling:',
-      sizeUnknown: 'size unknown',
+      sizeProbe: 'probed at download',
+      sizeFrom: 'Source',
+      sizeProbeHint: 'Upstream publishes no fixed release URL (fetched live or downloaded by hand), so the size is only known at download time.',
       notMeasured: 'not measured',
       groupCamels: 'CAMELS family',
       groupCamelsh: 'CAMELSH family',
@@ -205,15 +219,27 @@
       downloadIntro: 'All 27 public datasets are listed. Only caravan can be downloaded here today; the other 26 need to be fetched outside and then registered as a directory.',
       externalHint: 'Fetch it outside (e.g. with aqua-fetch), then register the folder with "Add existing dataset".',
       dropTitle: 'Drop a data folder here',
-      dropHint: 'You can drop it anywhere on the panel; if the host hides the absolute path, paste it below.',
+      dropHint: 'Drop a folder here, or click to pick one. If the host hides the absolute path, paste it below.',
       dropDone: 'Path captured',
       dropNameOnly: 'Only the folder name「{name}」came through — the host hid the absolute path, so complete it below.',
-      advReader: 'What is a reader?',
-      fieldReaderHint: 'The reader is the rule set used to parse this folder (how files are laid out, how variables are named). Leave it on auto: the plugin detects it from the directory layout and only asks when it cannot.',
-      readerSelfmade: 'Self-made (attributes + one CSV per basin)',
-      readerLongterm: 'Long-term folder (longterm)',
-      readerStation: 'Station data (station)',
-      readerCamelsUs: 'CAMELS US (camels_us)',
+      helpBtn: 'What is this?',
+      helpDatasetType: 'Public dataset: a published collection with a fixed layout (CAMELS, Caravan and friends). Self-made: a folder you assembled as attributes.csv plus one CSV per basin. Other data: stations, flood events, forecasts, attribute tables — each with its own laid-out format.',
+      fieldDatasetTypeHint: 'Decides how the plugin recognises this folder.',
+      helpDataType: 'The data type says what the data looks like and how it must be read; it maps to an upstream reader — long-term, flood event, station, rainfall and so on. Picking the wrong one yields nothing or an empty dataset.',
+      fieldDataTypeHint: 'When unsure, pick the closest layout; the plugin also sniffs the folder.',
+      publicNoType: 'Public datasets carry their own layout, so no data type is needed.',
+      dataTypeSelfmade: 'Self-made (attributes + one CSV per basin)',
+      dataTypeLongterm: 'Long-term',
+      dataTypeFloodevent: 'Flood event',
+      dataTypeForecast: 'Forecast',
+      dataTypeStation: 'Station',
+      dataTypeTghydro: 'TG gauge network',
+      dataTypeGages: 'GAGES',
+      dataTypeGrdc: 'GRDC',
+      dataTypeRsvrinflow: 'Reservoir inflow',
+      dataTypeRainfall: 'Rainfall',
+      dataTypeCrd: 'CRD',
+      dropPick: 'Or pick a folder…',
     },
   };
 
@@ -255,6 +281,7 @@
       id: 'camels_us',
       kind: 'public',
       reader: 'camels_us',
+      dataType: null,
       path: '~/.dsh/hydrosystem/dataset/camels_us',
       basins: 671,
       range: '1980-01-01 ~ 2014-12-31',
@@ -273,6 +300,7 @@
     {
       id: 'accept-selfmade',
       kind: 'selfmade',
+      dataType: 'selfmade',
       reader: 'selfmade',
       path: '~/.dsh/hydrosystem/dataset/accept-selfmade',
       basins: 2,
@@ -287,6 +315,7 @@
     {
       id: 'accept-broken',
       kind: 'selfmade',
+      dataType: 'selfmade',
       reader: 'selfmade',
       path: '~/.dsh/hydrosystem/dataset/accept-broken',
       basins: 2,
@@ -300,7 +329,8 @@
     },
     {
       id: 'station-demo',
-      kind: 'station',
+      kind: 'other',
+      dataType: 'station',
       reader: 'station',
       path: '~/.dsh/hydrosystem/dataset/station-demo',
       basins: 3,
@@ -314,6 +344,25 @@
     },
   ];
 
+  // 上游发行地址上的真实体积（`node scripts/probe-dataset-sizes.mjs` 查得，2026-12-06）。
+  // 只收有固定发行地址的；没有固定地址的（aqua_fetch 现场取 / 手工下载）留空，
+  // 界面显示「下载时探测」——写个猜的数字，用户会以为点一下就好。
+  var PUBLIC_SIZES = {
+    camels_us: { bytes: 14565262987, source: 'zenodo:15529996' },
+    camels_aus: { bytes: 2126975731, source: 'zenodo:14289037' },
+    camels_br: { bytes: 1412758205, source: 'zenodo:15025488' },
+    camels_ch: { bytes: 793112473, source: 'zenodo:15025258' },
+    camels_de: { bytes: 2223097922, source: 'zenodo:16755906' },
+    camels_fi: { bytes: 382293821, source: 'zenodo:16257216' },
+    camels_ind: { bytes: 529439635, source: 'zenodo:14999580' },
+    camels_lux: { bytes: 1418404208, source: 'zenodo:14910359' },
+    camels_nz: { bytes: 5177041424, source: 'figshare:28827644' },
+    camels_pe: { bytes: 122152289, source: 'zenodo:21195425' },
+    caravan: { bytes: 12515557400, source: 'zenodo:7944025' },
+    caravan_dk: { bytes: 521600377, source: 'zenodo:15200118' },
+    grdc_caravan: { bytes: 16418477976, source: 'zenodo:15349031' },
+  };
+
   // 公开数据集：27 个 reader 别名，与 src/data/readers.js 的 PUBLIC_READERS 一一对应。
   // 体积只写有出处的：caravan 是 Zenodo 实测字节数；带区间的来自上游文档分档；
   // 其余写 null（显示「体积待查」）。估出来的数字会让人以为是「随手点一下」，
@@ -323,58 +372,43 @@
       id: 'camels',
       labelKey: 'groupCamels',
       items: [
-        { id: 'camels_us', size: '10–20 GB' },
-        { id: 'camels_aus', size: '1–5 GB' },
-        { id: 'camels_br', size: '1–5 GB' },
-        { id: 'camels_cl', size: '< 1 GB' },
-        { id: 'camels_col', size: '< 1 GB' },
-        { id: 'camels_ch', size: null },
-        { id: 'camels_de', size: null },
-        { id: 'camels_dk', size: null },
-        { id: 'camels_fi', size: null },
-        { id: 'camels_fr', size: null },
-        { id: 'camels_gb', size: null },
-        { id: 'camels_ind', size: null },
-        { id: 'camels_lux', size: null },
-        { id: 'camels_nz', size: null },
-        { id: 'camels_pe', size: null },
-        { id: 'camels_se', size: null },
+        { id: 'camels_us' },
+        { id: 'camels_aus' },
+        { id: 'camels_br' },
+        { id: 'camels_cl' },
+        { id: 'camels_col' },
+        { id: 'camels_ch' },
+        { id: 'camels_de' },
+        { id: 'camels_dk' },
+        { id: 'camels_fi' },
+        { id: 'camels_fr' },
+        { id: 'camels_gb' },
+        { id: 'camels_ind' },
+        { id: 'camels_lux' },
+        { id: 'camels_nz' },
+        { id: 'camels_pe' },
+        { id: 'camels_se' },
       ],
     },
     {
       id: 'camelsh',
       labelKey: 'groupCamelsh',
-      items: [
-        { id: 'camelsh', size: null },
-        { id: 'camelsh_kr', size: null },
-      ],
+      items: [{ id: 'camelsh' }, { id: 'camelsh_kr' }],
     },
     {
       id: 'caravan',
       labelKey: 'groupCaravan',
-      items: [
-        { id: 'caravan', size: '11.7 GiB', bytes: 12515557400, auto: true, noteKey: 'caravanNote' },
-        { id: 'caravan_dk', size: null },
-        { id: 'grdc_caravan', size: null },
-      ],
+      items: [{ id: 'caravan', auto: true, noteKey: 'caravanNote' }, { id: 'caravan_dk' }, { id: 'grdc_caravan' }],
     },
     {
       id: 'lamah',
       labelKey: 'groupLamah',
-      items: [
-        { id: 'lamah_ce', size: '10–20 GB' },
-        { id: 'lamah_ice', size: null },
-      ],
+      items: [{ id: 'lamah_ce' }, { id: 'lamah_ice' }],
     },
     {
       id: 'other',
       labelKey: 'groupOther',
-      items: [
-        { id: 'hysets', size: '> 30 GB' },
-        { id: 'bull', size: null },
-        { id: 'estreams', size: null },
-        { id: 'simbi', size: null },
-      ],
+      items: [{ id: 'hysets' }, { id: 'bull' }, { id: 'estreams' }, { id: 'simbi' }],
     },
   ];
 
@@ -382,20 +416,77 @@
   var PUBLIC_DATASETS = [];
   PUBLIC_GROUPS.forEach(function (group) {
     group.items.forEach(function (item) {
-      PUBLIC_DATASETS.push({ id: item.id, size: item.size, bytes: item.bytes || null, auto: item.auto === true, group: group.id });
+      var known = PUBLIC_SIZES[item.id];
+      PUBLIC_DATASETS.push({
+        id: item.id,
+        bytes: known ? known.bytes : null,
+        sizeSource: known ? known.source : null,
+        auto: item.auto === true,
+        group: group.id,
+      });
     });
   });
 
-  // 读取器：默认「自动判断」，其余只在高级里出现，并且带人话说明。
-  var READER_OPTIONS = [
-    { id: 'auto', key: 'readerAuto' },
-    { id: 'selfmade', key: 'readerSelfmade' },
-    { id: 'longterm', key: 'readerLongterm' },
-    { id: 'station', key: 'readerStation' },
-    { id: 'camels_us', key: 'readerCamelsUs' },
+  // 按 id 查拍平后的那条（体积 / 来源 / 是否可一键下载都在里面）。
+  var PUBLIC_BY_ID = {};
+  PUBLIC_DATASETS.forEach(function (item) {
+    PUBLIC_BY_ID[item.id] = item;
+  });
+
+  /** 字节 → 人能读的体积。二进制单位，和上游发行页一致。 */
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '';
+    var gib = bytes / 1073741824;
+    if (gib >= 1) return (Math.round(gib * 10) / 10) + ' GiB';
+    return Math.round(bytes / 1048576) + ' MB';
+  }
+
+  // 数据集类型：用户只要认这三种。站点 / 场次洪水 / 预报 / 属性表这类静态数据都归「其余数据」，
+  // 它们之间的差别交给下面的「数据类型」——那是用户能说清的东西（长序列？场次洪水？）。
+  var DATASET_TYPES = [
+    { id: 'public', key: 'kindPublic' },
+    { id: 'selfmade', key: 'kindSelfmade' },
+    { id: 'other', key: 'kindOther' },
   ];
 
-  var KIND_KEY = { public: 'kindPublic', selfmade: 'kindSelfmade', station: 'kindStation' };
+  // 数据类型：来自 hydrodatasource 的 11 个 reader 别名，按用户能认的说法排。
+  // 公开数据集不需要选这个（它自带 reader），所以这里只列自制与其余数据这一侧。
+  var DATA_TYPES = [
+    { id: 'selfmade', key: 'dataTypeSelfmade' },
+    { id: 'longterm', key: 'dataTypeLongterm' },
+    { id: 'floodevent', key: 'dataTypeFloodevent' },
+    { id: 'forecast', key: 'dataTypeForecast' },
+    { id: 'station', key: 'dataTypeStation' },
+    { id: 'tghydro', key: 'dataTypeTghydro' },
+    { id: 'gages', key: 'dataTypeGages' },
+    { id: 'grdc', key: 'dataTypeGrdc' },
+    { id: 'rsvrinflow', key: 'dataTypeRsvrinflow' },
+    { id: 'rainfall', key: 'dataTypeRainfall' },
+    { id: 'crd', key: 'dataTypeCrd' },
+  ];
+
+  function dataTypeLabel(t, id) {
+    for (var index = 0; index < DATA_TYPES.length; index += 1) {
+      if (DATA_TYPES[index].id === id) return t(DATA_TYPES[index].key);
+    }
+    return id ? String(id) : '';
+  }
+
+  // 打开系统目录选择框：宿主提供 uiWorkspace.pickDirectory 时才有；没有就返回 null。
+  var directoryPicker = null;
+  function setDirectoryPicker(fn) {
+    directoryPicker = typeof fn === 'function' ? fn : null;
+  }
+  function openDirectoryPicker() {
+    if (!directoryPicker) return Promise.resolve(null);
+    try {
+      return Promise.resolve(directoryPicker());
+    } catch (error) {
+      return Promise.resolve(null);
+    }
+  }
+
+  var KIND_KEY = { public: 'kindPublic', selfmade: 'kindSelfmade', other: 'kindOther' };
 
   function kindLabel(t, kind) {
     return t(KIND_KEY[kind] || 'kindOther');
@@ -543,12 +634,22 @@
       '.hyd-drop.filled{border-style:solid;border-color:var(--hyd-brand);}' +
       '.hyd-drop .big{font-size:12px;font-weight:600;}' +
       '.hyd-drop .sub{font-size:11px;color:var(--hyd-mut);}' +
+      '.hyd-drop .pick{margin-top:2px;font-size:11.5px;color:var(--hyd-brand);}' +
+      '.hyd-drop:hover{border-color:var(--hyd-brand);}' +
+      '.hyd-drop:hover .pick{text-decoration:underline;}' +
+      '.hyd-dialog .row .lab{display:flex;align-items:center;gap:6px;}' +
+      '.hyd-help{display:inline-block;}' +
+      '.hyd-help summary{font-size:11px;color:var(--hyd-mut);cursor:pointer;list-style:none;border-bottom:1px dotted var(--hyd-line2);}' +
+      '.hyd-help summary::-webkit-details-marker{display:none;}' +
+      '.hyd-help[open] summary{color:var(--hyd-brand);}' +
+      '.hyd-help .hyd-hint{margin-top:4px;}' +
       '.hyd-adv{margin-top:2px;}' +
       '.hyd-adv summary{font-size:11.5px;color:var(--hyd-fg2);cursor:pointer;}' +
       '.hyd-pubrow .main{flex:1;min-width:0;}' +
       '.hyd-pubrow b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;}' +
       '.hyd-pubrow .sub{font-size:11px;color:var(--hyd-mut);margin-top:2px;}' +
-      '.hyd-pubrow .size{font-size:11.5px;color:var(--hyd-fg2);font-variant-numeric:tabular-nums;white-space:nowrap;}' +
+      '.hyd-pubrow .size{font-size:11.5px;color:var(--hyd-fg2);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:help;}' +
+      '.hyd-pubrow .size.probe{color:var(--hyd-mut);}' +
       '.hyd-databar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--hyd-line);border-radius:11px;' +
       'padding:8px 13px;background:var(--hyd-sunken);font-size:12px;color:var(--hyd-mut);}' +
       '.hyd-databar .k{color:var(--hyd-cap);}' +
@@ -666,8 +767,10 @@
         var t = props.t;
         var mode = props.mode;
         var [dir, setDir] = React.useState('');
-        var [kind, setKind] = React.useState('auto');
-        var [reader, setReader] = React.useState('auto');
+        var [id, setId] = React.useState('');
+        var [idTouched, setIdTouched] = React.useState(false);
+        var [kind, setKind] = React.useState('selfmade');
+        var [dataType, setDataType] = React.useState('selfmade');
         var [pending, setPending] = React.useState(null);
         var [dropped, setDropped] = React.useState(null);
         var [picked, setPicked] = React.useState(null);
@@ -693,28 +796,69 @@
           return '';
         }
 
+        // 目录名 → 数据集 id（小写、非字母数字折成 -）。用户改过就不再自动覆盖。
+        function idFromPath(value) {
+          var tail = String(value || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+          return tail
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '');
+        }
+
+        // 目录名里直接带着公开数据集别名（CAMELS_US、camels_us_v2…）就认出来：
+        // 公开数据集只能用它自己的名字，免得用户手打错一个字母后面全对不上。
+        function publicAliasOf(value) {
+          var text = String(value || '').toLowerCase();
+          for (var index = 0; index < PUBLIC_DATASETS.length; index += 1) {
+            var candidate = PUBLIC_DATASETS[index].id;
+            if (text.indexOf(candidate) !== -1) return candidate;
+          }
+          return '';
+        }
+
+        function adoptPath(value) {
+          if (typeof value !== 'string' || value === '') return;
+          setDir(value);
+          setDropped({ name: value.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || value, full: value });
+          var alias = publicAliasOf(value);
+          if (alias) {
+            setKind('public');
+            setId(alias);
+            setIdTouched(true);
+            return;
+          }
+          if (!idTouched) setId(idFromPath(value));
+        }
+
         function onDrop(event) {
           if (event && typeof event.preventDefault === 'function') event.preventDefault();
           var files = event && event.dataTransfer ? event.dataTransfer.files : null;
           var first = files && files.length ? files[0] : null;
           if (!first) return;
           var full = pathOfFile(first);
-          if (full) setDir(full);
-          setDropped({ name: first.name || '', full: full });
+          if (full) adoptPath(full);
+          else setDropped({ name: first.name || '', full: '' });
         }
 
         var body;
         if (pending) {
-          var code =
-            pending === 'add'
-              ? 'hydro_dataset {\n  action: "register_local",\n  path: ' +
-                JSON.stringify(dir || '<目录绝对路径>') +
-                ',\n  kind: "' +
-                kind +
-                '",\n  reader: "' +
-                reader +
-                '"\n}'
-              : 'hydro_dataset {\n  action: "download",\n  dataset: "' + String(picked || '<数据集 id>') + '"\n}';
+          var code;
+          if (pending === 'add') {
+            // 公开数据集的 reader 必须留空（插件按 id 认），写上去反而会被拒，
+            // 所以这里按类型决定写不写——片段要和真实工具参数一致，不能糊。
+            var lines = [
+              'hydro_dataset {',
+              '  action: "register_local",',
+              '  id: ' + JSON.stringify(id || '<数据集 id>') + ',',
+              '  path: ' + JSON.stringify(dir || '<目录绝对路径>'),
+            ];
+            if (kind !== 'public') lines[3] = lines[3] + ',';
+            if (kind !== 'public') lines.push('  reader: ' + JSON.stringify(dataType));
+            lines.push('}');
+            code = lines.join('\n');
+          } else {
+            code = 'hydro_dataset {\n  action: "download",\n  dataset: ' + JSON.stringify(String(picked || '<数据集 id>')) + '\n}';
+          }
           body = h(
             Frag,
             null,
@@ -738,7 +882,9 @@
                 h('span', { className: 'count' }, String(group.items.length)),
               ),
             );
-            group.items.forEach(function (item) {
+            group.items.forEach(function (raw) {
+              var item = PUBLIC_BY_ID[raw.id] || raw;
+              item = Object.assign({}, item, { noteKey: raw.noteKey });
               rows.push(
                 h(
                   'div',
@@ -749,7 +895,14 @@
                     h('b', null, item.id),
                     item.noteKey ? h('div', { className: 'sub' }, t(item.noteKey)) : null,
                   ),
-                  h('span', { className: 'size' }, item.size || t('sizeUnknown')),
+                  h(
+                    'span',
+                    {
+                      className: 'size' + (item.bytes ? '' : ' probe'),
+                      title: item.sizeSource ? t('sizeFrom') + ' ' + item.sizeSource : t('sizeProbeHint'),
+                    },
+                    item.bytes ? formatBytes(item.bytes) : t('sizeProbe'),
+                  ),
                   item.auto === true
                     ? h(
                         'button',
@@ -796,9 +949,15 @@
                   if (event && typeof event.preventDefault === 'function') event.preventDefault();
                 },
                 onDrop: onDrop,
+                onClick: function () {
+                  openDirectoryPicker().then(function (pickedPath) {
+                    adoptPath(pickedPath);
+                  });
+                },
               },
               h('div', { className: 'big' }, dropText),
               h('div', { className: 'sub' }, t('dropHint')),
+              h('div', { className: 'pick' }, t('dropPick')),
             ),
             h(
               'div',
@@ -817,7 +976,27 @@
             h(
               'div',
               { className: 'row' },
-              h('label', null, t('fieldKindLabel')),
+              h('label', null, t('fieldId')),
+              h('input', {
+                className: 'hyd-input',
+                value: id,
+                placeholder: 'camels_us',
+                onChange: function (event) {
+                  setIdTouched(true);
+                  setId(pick(event));
+                },
+              }),
+              h('div', { className: 'hyd-hint' }, t('fieldIdHint')),
+            ),
+            h(
+              'div',
+              { className: 'row' },
+              h(
+                'div',
+                { className: 'lab' },
+                h('label', null, t('fieldDatasetTypeLabel')),
+                h('details', { className: 'hyd-help' }, h('summary', null, t('helpBtn')), h('div', { className: 'hyd-hint' }, t('helpDatasetType'))),
+              ),
               h(
                 'select',
                 {
@@ -827,36 +1006,38 @@
                     setKind(pick(event));
                   },
                 },
-                h('option', { value: 'auto' }, t('kindAuto')),
-                ['selfmade', 'public', 'station'].map(function (option) {
-                  return h('option', { key: option, value: option }, kindLabel(t, option));
+                DATASET_TYPES.map(function (option) {
+                  return h('option', { key: option.id, value: option.id }, t(option.key));
                 }),
               ),
+              h('div', { className: 'hyd-hint' }, t('fieldDatasetTypeHint')),
             ),
-            h(
-              'details',
-              { className: 'hyd-adv' },
-              h('summary', null, t('advReader')),
-              h(
-                'div',
-                { className: 'row' },
-                h('label', null, t('fieldReaderLabel')),
-                h(
-                  'select',
-                  {
-                    className: 'hyd-select',
-                    value: reader,
-                    onChange: function (event) {
-                      setReader(pick(event));
+            kind === 'public'
+              ? h('div', { className: 'row' }, h('div', { className: 'hyd-hint' }, t('publicNoType')))
+              : h(
+                  'div',
+                  { className: 'row' },
+                  h(
+                    'div',
+                    { className: 'lab' },
+                    h('label', null, t('fieldDataTypeLabel')),
+                    h('details', { className: 'hyd-help' }, h('summary', null, t('helpBtn')), h('div', { className: 'hyd-hint' }, t('helpDataType'))),
+                  ),
+                  h(
+                    'select',
+                    {
+                      className: 'hyd-select',
+                      value: dataType,
+                      onChange: function (event) {
+                        setDataType(pick(event));
+                      },
                     },
-                  },
-                  READER_OPTIONS.map(function (option) {
-                    return h('option', { key: option.id, value: option.id }, t(option.key));
-                  }),
+                    DATA_TYPES.map(function (option) {
+                      return h('option', { key: option.id, value: option.id }, t(option.key));
+                    }),
+                  ),
+                  h('div', { className: 'hyd-hint' }, t('fieldDataTypeHint')),
                 ),
-              ),
-              h('div', { className: 'hyd-hint' }, t('fieldReaderHint')),
-            ),
             h(
               'div',
               { className: 'foot' },
@@ -890,7 +1071,7 @@
           { id: 'all', label: t('navAll') },
           { id: 'public', label: t('navPublic') },
           { id: 'selfmade', label: t('navSelfmade') },
-          { id: 'station', label: t('navStation') },
+          { id: 'other', label: t('navOther') },
         ];
         var rows = DEMO_DATASETS.filter(function (item) {
           return filter === 'all' ? true : item.kind === filter;
@@ -972,7 +1153,11 @@
                 'div',
                 { className: 'hyd-fields' },
                 h(Field, { label: t('fieldPath'), value: current.path, mono: true }),
-                h(Field, { label: t('fieldReader'), value: current.reader, mono: true }),
+                h(Field, {
+                  label: t('fieldDataType'),
+                  value: current.kind === 'public' ? current.reader : dataTypeLabel(t, current.dataType),
+                  mono: current.kind === 'public',
+                }),
                 h(Field, { label: t('fieldBasins'), value: String(current.basins) }),
                 h(Field, { label: t('fieldRange'), value: current.range }),
                 h(Field, { label: t('fieldStep'), value: current.step }),
@@ -1417,6 +1602,20 @@
       }
 
       function apply(ctx) {
+        // 「点一下选文件夹」靠宿主的 uiWorkspace.pickDirectory（原生目录选择框）。
+        // 这是可选服务：拿不到就退回拖拽 + 手填，绝不假装能点开。
+        try {
+          var workspaceService = typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : null;
+          if (!workspaceService && ctx.uiWorkspace) workspaceService = ctx.uiWorkspace;
+          if (workspaceService && typeof workspaceService.pickDirectory === 'function') {
+            setDirectoryPicker(function () {
+              return workspaceService.pickDirectory();
+            });
+          }
+        } catch (error) {
+          console.warn('[hydrosystem] uiWorkspace.pickDirectory unavailable:', error);
+        }
+
         // 主面板 + 侧栏条目必须成对注册，且 main 的 key 等于侧栏条目 id。
         try {
           ctx.slots.inject('sidebar.panellist', function* () {
@@ -1483,7 +1682,15 @@
         dialog: DataDialog,
         publicCatalog: PUBLIC_DATASETS,
         publicGroups: PUBLIC_GROUPS,
-        readerOptions: READER_OPTIONS,
+        datasetTypes: DATASET_TYPES,
+        dataTypes: DATA_TYPES,
+        dataTypeLabel: function (id) {
+          return dataTypeLabel(translator('zh'), id);
+        },
+        publicSizes: PUBLIC_SIZES,
+        formatBytes: formatBytes,
+        setDirectoryPicker: setDirectoryPicker,
+        openDirectoryPicker: openDirectoryPicker,
         kindLabel: function (kind) {
           return kindLabel(translator('zh'), kind);
         },

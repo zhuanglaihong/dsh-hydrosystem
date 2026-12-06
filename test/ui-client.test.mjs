@@ -126,7 +126,11 @@ test('TC-17-04 演示数据形状（骨架期硬编码，接真实路由时本�
     if (item.ready !== true) assert.ok(item.missing.length > 0, '未就绪的记录必须写明缺什么');
   }
   const kinds = new Set(demo.datasets.map((item) => item.kind));
-  for (const kind of ['public', 'selfmade', 'station']) assert.ok(kinds.has(kind), `演示数据缺 ${kind} 类型`);
+  for (const kind of ['public', 'selfmade', 'other']) assert.ok(kinds.has(kind), `演示数据缺 ${kind} 类型`);
+  // 「其余数据」那一份是测站数据：类型归 other，具体形态由 dataType 说。
+  const other = demo.datasets.find((item) => item.kind === 'other');
+  assert.equal(other.dataType, 'station');
+  assert.ok(demo.datasets.some((item) => item.kind === 'selfmade' && item.dataType === 'selfmade'));
   assert.ok(demo.calibrations.length >= 2);
   for (const item of demo.calibrations) {
     for (const field of ['model', 'basin', 'preset', 'nse', 'calls']) assert.ok(field in item, `calibration 缺 ${field}`);
@@ -203,13 +207,37 @@ test('TC-17-08 数据页是「信息条 + 左表右详情」结构，页头不�
   assert.equal(zh.demoTag, undefined);
 });
 
-test('TC-17-09 类型标签把三种 kind 翻成中文，未知回落到「其他」', () => {
+test('TC-17-09 数据集类型只有三种：公开 / 自制 / 其余，未知回落到「其余数据」', () => {
   const { module } = loadClient();
   const label = module.__test.kindLabel;
   assert.equal(label('public'), '公开数据集');
-  assert.equal(label('selfmade'), '自制目录');
-  assert.equal(label('station'), '站点数据');
-  assert.equal(label('whatever'), '其他');
+  assert.equal(label('selfmade'), '自制数据集');
+  assert.equal(label('other'), '其余数据');
+  assert.equal(label('station'), '其余数据', '站点数据归到「其余数据」，不再单独一类');
+  assert.equal(label('whatever'), '其余数据');
+  assert.deepEqual(
+    Array.from(module.__test.datasetTypes, (item) => item.id),
+    ['public', 'selfmade', 'other'],
+    '数据集类型就是这三种，不再有「自动判断」',
+  );
+});
+
+test('TC-17-09b 数据类型用 hydrodatasource 的 11 个 reader，并各有人话标签', () => {
+  const { module } = loadClient();
+  const { zh } = module.__test.strings;
+  const ids = Array.from(module.__test.dataTypes, (item) => item.id);
+  assert.equal(ids.length, 11);
+  assert.ok(!ids.includes('auto'), '读取器不接受 auto，界面就不该给这个选项');
+  for (const id of ids) {
+    const label = module.__test.dataTypeLabel(id);
+    assert.ok(label && label !== id, `数据类型 ${id} 缺人话标签`);
+  }
+  assert.equal(module.__test.dataTypeLabel('longterm'), '长序列');
+  assert.equal(module.__test.dataTypeLabel('floodevent'), '场次洪水');
+  assert.equal(zh.fieldDatasetTypeLabel, '数据集类型');
+  assert.equal(zh.fieldDataTypeLabel, '数据类型');
+  assert.ok(zh.helpDatasetType.includes('公开数据集'), '数据集类型旁边要有解释');
+  assert.ok(zh.helpDataType.includes('长序列'), '数据类型旁边要有解释');
 });
 
 test('TC-17-10 数据页有两个数据入口：添加已有数据集 / 下载公开数据集', () => {
@@ -241,24 +269,45 @@ test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清�
   assert.equal(caravan.auto, true);
   assert.equal(catalog.filter((item) => item.auto).length, 1, '只有 caravan 能一键下载');
   const camelsUs = catalog.find((item) => item.id === 'camels_us');
-  assert.equal(camelsUs.size, '10–20 GB', 'CAMELS-US 是上游文档分档，不是 1.6 GB');
-  assert.equal(catalog.find((item) => item.id === 'hysets').size, '> 30 GB');
-  assert.ok(catalog.filter((item) => item.size === null).length >= 15, '没实测的必须留 null');
-  assert.equal(module.__test.strings.zh.sizeUnknown, '体积待查');
+  assert.equal(camelsUs.bytes, 14565262987, 'CAMELS-US 用 Zenodo 实测字节数，不是估的分档');
+  assert.equal(camelsUs.sizeSource, 'zenodo:15529996', '体积必须带出处，否则无法复核');
+  assert.equal(module.__test.formatBytes(camelsUs.bytes), '13.6 GiB');
+  assert.equal(module.__test.formatBytes(521600377), '497 MB');
+  // 上游没有固定发行地址的，不许编数字：界面显示「下载时探测」。
+  const noBytes = Array.from(catalog.filter((item) => item.bytes === null), (item) => item.id);
+  assert.equal(noBytes.length, 14, `应只有 14 个无固定地址，实际 ${noBytes.length}`);
+  assert.ok(noBytes.includes('lamah_ce') && noBytes.includes('hysets'));
+  assert.equal(module.__test.strings.zh.sizeProbe, '下载时探测');
 });
 
-test('TC-17-11b 添加已有数据集：可拖拽、类型默认自动、读取器收进高级并解释', () => {
+test('TC-17-11b 添加已有数据集：可拖拽、也可点开系统目录选择框', () => {
   const { module } = loadClient();
   const { zh } = module.__test.strings;
   assert.ok(SOURCE.includes("className: 'hyd-drop'"), '要有拖拽区');
   assert.ok(SOURCE.includes('onDrop: onDrop'));
   assert.ok(SOURCE.includes('getPathForFile'), '新 Electron 要走 webUtils.getPathForFile');
-  assert.equal(zh.kindAuto, '自动判断');
-  assert.ok(zh.fieldReaderHint.includes('哪套规则'), '必须用人话解释读取器');
-  assert.equal(zh.advReader, '读取器是什么？');
-  const readers = module.__test.readerOptions;
-  assert.equal(readers[0].id, 'auto', '默认必须是自动判断');
-  for (const option of readers) assert.ok(zh[option.key], `读取器 ${option.id} 缺人话标签`);
+  // 「点击后跳出文件目录」走宿主原生选择框，不是网页的 <input type=file>。
+  assert.ok(SOURCE.includes('openDirectoryPicker'), '拖拽区点击要能打开目录选择框');
+  assert.ok(SOURCE.includes("ctx.get('uiWorkspace')"), '绑定宿主的 uiWorkspace.pickDirectory');
+  assert.ok(zh.dropPick.includes('选文件夹'));
+  // 宿主没有这个服务时必须是「什么都不发生」，不能假装选中了一个目录。
+  module.__test.setDirectoryPicker(null);
+  return module.__test.openDirectoryPicker().then((value) => {
+    assert.equal(value, null);
+    module.__test.setDirectoryPicker(() => Promise.resolve('/tmp/x'));
+    return module.__test.openDirectoryPicker().then((picked) => assert.equal(picked, '/tmp/x'));
+  });
+});
+
+test('TC-17-11c 目录 → 数据集 id：自动起名，认出公开数据集别名', () => {
+  const { module } = loadClient();
+  const { zh } = module.__test.strings;
+  assert.equal(zh.fieldId, '数据集 id');
+  assert.ok(SOURCE.includes('idFromPath'), '目录名要能自动变成 id');
+  assert.ok(SOURCE.includes('publicAliasOf'), '目录里带着公开数据集别名时要自动认出来');
+  // 渲染数据页的登记片段必须和真实工具参数一致：公开数据集不写 reader。
+  assert.ok(SOURCE.includes('kind !== \'public\''), '片段要按类型决定写不写 reader');
+  assert.ok(zh.publicNoType.includes('不用选'), '公开数据集要说明不用选数据类型');
 });
 
 test('TC-17-12 对话框的遮罩、输入框、代码块样式齐全', () => {
