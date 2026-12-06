@@ -40,11 +40,19 @@ function loadClient() {
     },
   };
 
+  // 内存版 localStorage：显示名、语言都靠它落地，桩成空实现就测不出持久化。
+  const store = new Map();
+  const localStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+  };
+  window.localStorage = localStorage;
   const sandbox = {
     window,
     document,
     navigator: { language: 'zh-CN' },
-    localStorage: { getItem: () => null, setItem() {} },
+    localStorage,
     console: { warn: (...args) => warnings.push(args.join(' ')), log() {}, error() {} },
   };
   vm.createContext(sandbox);
@@ -59,7 +67,7 @@ function loadClient() {
     assert.equal(name, 'react', '客户端只应 require("react")');
     return React;
   });
-  return { entry: loaded, module, warnings, styles };
+  return { entry: loaded, module, warnings, styles, localStorage };
 }
 
 test('TC-17-01 client.js 注册的模块 id 等于包名，且 inject 只有 slots', () => {
@@ -207,7 +215,7 @@ test('TC-17-08 数据页是「信息条 + 左表右详情」结构，页头不�
   assert.equal(zh.demoTag, undefined);
 });
 
-test('TC-17-09 数据集类型只有三种：公开 / 自制 / 其余，未知回落到「其余数据」', () => {
+test('TC-17-09 数据集类型：自动判断（默认）/ 公开 / 自制 / 其余，未知回落到「其余数据」', () => {
   const { module } = loadClient();
   const label = module.__test.kindLabel;
   assert.equal(label('public'), '公开数据集');
@@ -215,29 +223,35 @@ test('TC-17-09 数据集类型只有三种：公开 / 自制 / 其余，未知�
   assert.equal(label('other'), '其余数据');
   assert.equal(label('station'), '其余数据', '站点数据归到「其余数据」，不再单独一类');
   assert.equal(label('whatever'), '其余数据');
+  assert.equal(label('auto'), '自动判断');
   assert.deepEqual(
     Array.from(module.__test.datasetTypes, (item) => item.id),
-    ['public', 'selfmade', 'other'],
-    '数据集类型就是这三种，不再有「自动判断」',
+    ['auto', 'public', 'selfmade', 'other'],
+    '自动判断排第一、并作为默认值：用户拿不准时不用被迫先选一个',
   );
 });
 
-test('TC-17-09b 数据类型用 hydrodatasource 的 11 个 reader，并各有人话标签', () => {
+test('TC-17-09b 数据类型：自动判断 + hydrodatasource 的 11 个 reader，各有人话标签', () => {
   const { module } = loadClient();
   const { zh } = module.__test.strings;
   const ids = Array.from(module.__test.dataTypes, (item) => item.id);
-  assert.equal(ids.length, 11);
-  assert.ok(!ids.includes('auto'), '读取器不接受 auto，界面就不该给这个选项');
+  assert.equal(ids.length, 12, '自动判断 + 11 个 reader');
+  assert.equal(ids[0], 'auto', '自动判断是默认值且排第一');
   for (const id of ids) {
     const label = module.__test.dataTypeLabel(id);
     assert.ok(label && label !== id, `数据类型 ${id} 缺人话标签`);
   }
+  assert.equal(module.__test.dataTypeLabel('auto'), '自动判断');
   assert.equal(module.__test.dataTypeLabel('longterm'), '长序列');
   assert.equal(module.__test.dataTypeLabel('floodevent'), '场次洪水');
   assert.equal(zh.fieldDatasetTypeLabel, '数据集类型');
   assert.equal(zh.fieldDataTypeLabel, '数据类型');
-  assert.ok(zh.helpDatasetType.includes('公开数据集'), '数据集类型旁边要有解释');
-  assert.ok(zh.helpDataType.includes('长序列'), '数据类型旁边要有解释');
+  // 帮助从折叠说明改成弹出小窗：每种类型都要有一句自己的解释（不是一段大道理）。
+  const datasetKeys = Array.from(module.__test.datasetTypes, (item) => item.id);
+  for (const id of datasetKeys) assert.ok(zh['helpKind_' + id], `数据集类型 ${id} 缺小窗说明`);
+  for (const id of ids) assert.ok(zh['helpDt_' + id], `数据类型 ${id} 缺小窗说明`);
+  assert.ok(zh.helpTitleDatasetType.includes('数据集类型'));
+  assert.ok(zh.helpTitleDataType.includes('数据类型'));
 });
 
 test('TC-17-10 数据页有两个数据入口：添加已有数据集 / 下载公开数据集', () => {
@@ -273,11 +287,31 @@ test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清�
   assert.equal(camelsUs.sizeSource, 'zenodo:15529996', '体积必须带出处，否则无法复核');
   assert.equal(module.__test.formatBytes(camelsUs.bytes), '13.6 GiB');
   assert.equal(module.__test.formatBytes(521600377), '497 MB');
-  // 上游没有固定发行地址的，不许编数字：界面显示「下载时探测」。
-  const noBytes = Array.from(catalog.filter((item) => item.bytes === null), (item) => item.id);
-  assert.equal(noBytes.length, 14, `应只有 14 个无固定地址，实际 ${noBytes.length}`);
-  assert.ok(noBytes.includes('lamah_ce') && noBytes.includes('hysets'));
-  assert.equal(module.__test.strings.zh.sizeProbe, '下载时探测');
+  // 实测过的都写字节数；真的查不到体积的只剩 6 个（上游只给论文/无体积接口）。
+  const noBytes = Array.from(catalog.filter((item) => item.bytes === null), (item) => item.id).sort();
+  assert.deepEqual(
+    noBytes,
+    ['camels_cl', 'camels_col', 'camels_fr', 'camels_gb', 'camels_se', 'camelsh_kr'],
+    `只有这 6 个查不到体积，实际 ${noBytes.join(',')}`,
+  );
+  // 查不到体积的三个大头必须已经实测进来（这几轮就是为了把它们从「下载时才知」里摘掉）。
+  const measured = Object.fromEntries(Array.from(catalog, (item) => [item.id, item.bytes]));
+  assert.equal(measured.lamah_ce, 16322360486);
+  assert.equal(measured.hysets, 24452493309);
+  assert.equal(measured.bull, 2228193887);
+  assert.equal(measured.estreams, 11507767716);
+  assert.equal(measured.simbi, 131578043);
+  assert.equal(measured.camels_dk, 1546393382);
+  assert.equal(measured.camelsh, 4176462827);
+  // 近似值必须标出来，别让人以为精确到字节（HydroShare 只写「9.3 GB」）。
+  assert.equal(measured.lamah_ice, 9985793151);
+  assert.equal(module.__test.sizeText(catalog.find((item) => item.id === 'lamah_ice')), '≈9.3 GiB');
+  assert.equal(module.__test.sizeText(catalog.find((item) => item.id === 'camels_us')), '13.6 GiB');
+  // 每个公开数据集都要有发布页：查不到体积时这是唯一能让用户自己动手的路。
+  const noHome = Array.from(catalog.filter((item) => !item.home), (item) => item.id);
+  assert.deepEqual(noHome, [], '27 个公开数据集都要给出发布页地址');
+  assert.ok(catalog.find((item) => item.id === 'camels_gb').home.startsWith('https://data-package.ceh.ac.uk/'));
+  assert.ok(module.__test.strings.zh.sizeUnknownProbe.includes('发布页'));
 });
 
 test('TC-17-11b 添加已有数据集：可拖拽、也可点开系统目录选择框', () => {
@@ -302,12 +336,68 @@ test('TC-17-11b 添加已有数据集：可拖拽、也可点开系统目录选�
 test('TC-17-11c 目录 → 数据集 id：自动起名，认出公开数据集别名', () => {
   const { module } = loadClient();
   const { zh } = module.__test.strings;
-  assert.equal(zh.fieldId, '数据集 id');
   assert.ok(SOURCE.includes('idFromPath'), '目录名要能自动变成 id');
   assert.ok(SOURCE.includes('publicAliasOf'), '目录里带着公开数据集别名时要自动认出来');
-  // 渲染数据页的登记片段必须和真实工具参数一致：公开数据集不写 reader。
-  assert.ok(SOURCE.includes('kind !== \'public\''), '片段要按类型决定写不写 reader');
+  // 对话框里不再让用户手填数据集名字：id 从目录名来，显示名在数据列表里改。
+  assert.ok(!SOURCE.includes("t('fieldId')"), '对话框里不该再有「数据集 id」这一栏');
+  assert.ok(SOURCE.includes('detectedAlias'), '认出公开数据集别名时要给一句提示');
   assert.ok(zh.publicNoType.includes('不用选'), '公开数据集要说明不用选数据类型');
+});
+
+test('TC-17-11d 登记片段与真实工具参数逐条对齐（register_local 没有 kind）', () => {
+  const { module } = loadClient();
+  const { registerSnippet } = module.__test;
+  // 公开数据集：只给 path（reader 留空由插件按 id 取）。
+  const pub = registerSnippet({ id: 'camels_us', dir: '/data/CAMELS_US', kind: 'public', dataType: 'auto' });
+  assert.ok(pub.includes('action: "register_local"'));
+  assert.ok(pub.includes('id: "camels_us"'));
+  assert.ok(pub.includes('path: "/data/CAMELS_US"'));
+  assert.ok(!pub.includes('reader:'), '公开数据集的 reader 必须留空');
+  assert.ok(!pub.includes('kind:'), 'register_local 没有 kind 参数，写上去会被拒');
+  // 自动判断：落到通用自制布局，并且必须带步长（selfmade 需要 timeUnit）。
+  const auto = registerSnippet({ id: 'acc', dir: '/data/acc', kind: 'auto', dataType: 'auto', timeUnit: '1D' });
+  assert.ok(auto.includes('reader: "selfmade"'));
+  assert.ok(auto.includes('timeUnit: "1D"'), 'selfmade 必须带 timeUnit，否则登记直接报 INVALID_INPUT');
+  // 具体类型：读什么写什么；不需要步长的 reader 不写 timeUnit。
+  const station = registerSnippet({ id: 'st', dir: '/data/st', kind: 'other', dataType: 'station', timeUnit: '1D' });
+  assert.ok(station.includes('reader: "station"'));
+  assert.ok(!station.includes('timeUnit:'), 'station 不需要步长，写上是噪音');
+  // 选了「自动判断」但目录名本身是公开数据集：仍然不能写 reader。
+  const autoPublic = registerSnippet({ id: 'camels_us', dir: '/data/CAMELS_US', kind: 'auto', dataType: 'auto', timeUnit: '1D' });
+  assert.ok(!autoPublic.includes('reader:'), '目录名命中公开别名时也不该写 reader');
+  assert.ok(!autoPublic.includes('timeUnit:'));
+  // 步长枚举与上游一致，只有这五种。
+  assert.deepEqual(Array.from(module.__test.timeUnits), ['1h', '3h', '1D', '8D', '1M']);
+});
+
+test('TC-17-13b 目录名派生 id：公开别名原样保留（CAMELS_US 不能变成 camels-us）', () => {
+  const { module } = loadClient();
+  const { idFromPath, publicAliasOf } = module.__test;
+  // 大小写 + 前缀后缀都要认出来，否则会落进「自制数据集」分支并被要求填 reader。
+  assert.equal(idFromPath('/Users/me/data/CAMELS_US'), 'camels_us');
+  assert.equal(idFromPath('/Users/me/data/camels_us'), 'camels_us');
+  assert.equal(idFromPath('/Volumes/disk/camels_us_v2/'), 'camels_us');
+  assert.equal(publicAliasOf('CAMELS_US'), 'camels_us');
+  // 普通目录：小写 + 非字母数字折成连字符，且不以连字符开头结尾。
+  assert.equal(idFromPath('/Users/me/data/My Basin 2020'), 'my-basin-2020');
+  assert.equal(idFromPath('/Users/me/data/--weird--'), 'weird');
+  assert.equal(publicAliasOf('/Users/me/data/My Basin 2020'), '');
+});
+
+test('TC-17-13 数据集显示名可改：只影响这里，不动真实文件夹', () => {
+  const { module, localStorage } = loadClient();
+  const { zh } = module.__test.strings;
+  // 组件用的是 window.localStorage，这里直接验读写函数的行为。
+  module.__test.saveDisplayNames({ camels_us: '美国 671 流域' });
+  const raw = localStorage.getItem('hydrosystem.displayNames');
+  assert.ok(raw.includes('671'), '显示名要写进 localStorage');
+  assert.deepEqual(module.__test.readDisplayNames().camels_us, '美国 671 流域');
+  // 每条演示数据都带默认显示名，界面上不会出现「只有 id」的裸行。
+  for (const item of Array.from(module.__test.demo.datasets)) {
+    assert.ok(item.name && item.name !== item.id, `数据集 ${item.id} 缺默认显示名`);
+  }
+  assert.ok(zh.renameHint.includes('不动真实文件夹'));
+  assert.equal(zh.colName, '名称');
 });
 
 test('TC-17-12 对话框的遮罩、输入框、代码块样式齐全', () => {
