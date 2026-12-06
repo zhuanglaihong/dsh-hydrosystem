@@ -211,6 +211,41 @@ test('TC-17-09 类型标签把三种 kind 翻成中文，未知回落到「其�
   assert.equal(label('whatever'), '其他');
 });
 
+test('TC-17-10 数据页有两个数据入口：添加已有数据集 / 下载公开数据集', () => {
+  const { module } = loadClient();
+  const { zh } = module.__test.strings;
+  assert.equal(zh.actionAdd, '添加已有数据集');
+  assert.equal(zh.actionDownload, '下载公开数据集');
+  assert.ok(SOURCE.includes("className: 'hyd-actions'"), '按钮组必须在筛选条右侧');
+  assert.ok(SOURCE.includes("setDialog('add')"));
+  assert.ok(SOURCE.includes("setDialog('download')"));
+  assert.ok(module.__test.css().includes('.hyd-btn{'));
+});
+
+test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清楚', () => {
+  const { module } = loadClient();
+  assert.equal(typeof module.__test.dialog, 'function');
+  // 表单里写的是 agent 真正会调的动作名，不是编的接口路径。
+  assert.ok(SOURCE.includes('register_local'));
+  assert.ok(SOURCE.includes("action: \"download\""));
+  // 下载候选：体积已知的写体积，未知的必须标「待查」，不能留空骗人。
+  const catalog = module.__test.publicCatalog;
+  assert.ok(catalog.some((item) => item.id === 'camels_us' && item.size === '1.6 GB'));
+  const caravan = catalog.find((item) => item.id === 'caravan');
+  assert.ok(caravan && caravan.size === '11.7 GiB', 'caravan 体积必须照实写');
+  assert.ok(catalog.some((item) => item.size === null), '未实测体积的必须留 null');
+  assert.equal(module.__test.strings.zh.sizeUnknown, '体积待查');
+});
+
+test('TC-17-12 对话框的遮罩、输入框、代码块样式齐全', () => {
+  const { module } = loadClient();
+  const css = module.__test.css();
+  for (const rule of ['.hyd-modal{', '.hyd-dialog{', '.hyd-input,.hyd-select{', '.hyd-code{', '.hyd-pubrow{']) {
+    assert.ok(css.includes(rule), `样式缺 ${rule}`);
+  }
+  assert.match(css, /\.hyd-root\{[^}]*position:relative/, '遮罩要有定位祖先');
+});
+
 test('TC-17-07 注册时抛错只 warn，不影响另一个 slot', () => {
   const { module, warnings } = loadClient();
   const registered = [];

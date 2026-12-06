@@ -9,7 +9,9 @@ import vm from 'node:vm';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
 const LANG = process.argv[2] === 'en' ? 'en' : 'zh';
-const OUT = new URL(`../.ui-preview/index-${LANG}.html`, import.meta.url);
+// 第三个参数可选 add / download：把对应的对话框一起渲出来。
+const DIALOG = process.argv[3] === 'add' || process.argv[3] === 'download' ? process.argv[3] : null;
+const OUT = new URL(`../.ui-preview/index-${LANG}${DIALOG ? '-' + DIALOG : ''}.html`, import.meta.url);
 
 const FRAG = Symbol.for('hydrosystem.fragment');
 const React = {
@@ -88,6 +90,15 @@ function renderNode(node) {
 
 const css = styleNodes.map((node) => node.textContent).join('\n');
 const body = renderNode(render({}));
+const overlay = DIALOG
+  ? renderNode(
+      module.__test.dialog({
+        t: module.__test.translator(LANG),
+        mode: DIALOG,
+        onClose() {},
+      }),
+    )
+  : '';
 
 const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>hydrosystem UI preview</title>
@@ -103,9 +114,10 @@ const html = `<!doctype html>
 html,body{margin:0;padding:0;background:#eef0f3;font-family:-apple-system,"PingFang SC",system-ui,sans-serif;}
 #frame{width:900px;height:820px;margin:0;background:#fff;overflow:hidden;display:flex;}
 #frame > *{flex:1;min-width:0;}
+#stage{position:relative;flex:1;min-width:0;display:flex;}
 </style>
 <style id="panel-css">${css}</style>
-</head><body><div id="frame">${body}</div></body></html>`;
+</head><body><div id="frame"><div id="stage">${body}${overlay}</div></div></body></html>`;
 
 mkdirSync(new URL('../.ui-preview/', import.meta.url), { recursive: true });
 writeFileSync(OUT, html);

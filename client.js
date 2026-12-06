@@ -75,6 +75,23 @@
       sectionOthers: '指标与序列',
       emptyAll: '这里现在是空的。让 agent 做一次就有了。',
       unitCalls: '评估次数',
+      actionAdd: '添加已有数据集',
+      actionDownload: '下载公开数据集',
+      dialogAddTitle: '添加已有数据集',
+      dialogDownloadTitle: '下载公开数据集',
+      fieldDir: '目录路径',
+      fieldDirHint: '填绝对路径。插件只登记，不复制也不移动你的数据。',
+      fieldKindLabel: '类型',
+      fieldReaderLabel: '读取器',
+      readerAuto: '自动判断',
+      btnRegister: '登记',
+      btnDownload: '下载',
+      btnCancel: '取消',
+      btnClose: '知道了',
+      downloadHint: '下载会写进数据根下面的 dataset 目录。超过 1 GB 会先问你确认。',
+      pendingNote: '这一步还没接真实接口。现在由 agent 执行，它会调用下面这个动作：',
+      sizeUnknown: '体积待查',
+      publicMore: '其余公开数据集要先查体积，可以让 agent 报给你。',
     },
     en: {
       appName: 'Hydrology Workbench',
@@ -138,6 +155,23 @@
       sectionOthers: 'Metrics and series',
       emptyAll: 'Empty for now. Ask the agent for one run.',
       unitCalls: 'evaluations',
+      actionAdd: 'Add existing dataset',
+      actionDownload: 'Download public dataset',
+      dialogAddTitle: 'Add an existing dataset',
+      dialogDownloadTitle: 'Download a public dataset',
+      fieldDir: 'Directory',
+      fieldDirHint: 'Use an absolute path. Nothing is copied or moved — only a registry entry is written.',
+      fieldKindLabel: 'Kind',
+      fieldReaderLabel: 'Reader',
+      readerAuto: 'Detect automatically',
+      btnRegister: 'Register',
+      btnDownload: 'Download',
+      btnCancel: 'Cancel',
+      btnClose: 'Got it',
+      downloadHint: 'Files go under the dataset directory of the data root. Anything over 1 GB is confirmed with you first.',
+      pendingNote: 'This is not wired to a real endpoint yet. The agent performs it today by calling:',
+      sizeUnknown: 'size unknown',
+      publicMore: 'Other public datasets need their size checked first — ask the agent.',
     },
   };
 
@@ -237,6 +271,15 @@
     },
   ];
 
+  // 下载页里能选的公开数据集（演示常量）。体积只写实测过的，其余标「体积待查」。
+  var DEMO_PUBLIC = [
+    { id: 'camels_us', size: '1.6 GB', note: '671 个流域 · 日步长 · 1980–2014' },
+    { id: 'caravan', size: '11.7 GiB', note: '全球集合 · 大于 1 GB，下载前会先确认' },
+    { id: 'hysets', size: null, note: '北美流域集合' },
+  ];
+
+  var READER_OPTIONS = ['auto', 'selfmade', 'longterm', 'station', 'camels_us'];
+
   var KIND_KEY = { public: 'kindPublic', selfmade: 'kindSelfmade', station: 'kindStation' };
 
   function kindLabel(t, kind) {
@@ -285,7 +328,7 @@
       '--hyd-warn:var(--dsw-alias-state-warn-primary,#9a6700);--hyd-bad:var(--dsw-alias-state-error-primary,#b42318);' +
       '--hyd-water:#2a8ad8;' +
       'color:var(--hyd-fg);font:13px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;' +
-      'display:flex;flex-direction:column;height:100%;min-height:0;background:var(--hyd-panel);}' +
+      'display:flex;flex-direction:column;height:100%;min-height:0;background:var(--hyd-panel);position:relative;}' +
       '.hyd-head{padding:18px 22px 0;display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap;}' +
       '.hyd-brand{display:flex;align-items:flex-start;gap:12px;min-width:0;flex:1 1 420px;}' +
       '.hyd-logo{width:40px;height:40px;border-radius:12px;flex:none;display:flex;align-items:center;justify-content:center;' +
@@ -353,6 +396,33 @@
       'linear-gradient(180deg,transparent 56%,color-mix(in srgb,var(--hyd-brand) 16%,transparent) 56%);}' +
       '.hyd-thumb .cap{padding:6px 8px;font-size:11px;color:var(--hyd-mut);border-top:1px solid var(--hyd-line);' +
       'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
+      '.hyd-actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;}' +
+      '.hyd-btn{appearance:none;font:inherit;font-size:12px;padding:5px 12px;border-radius:8px;cursor:pointer;' +
+      'border:1px solid var(--hyd-line2);background:var(--hyd-panel);color:var(--hyd-fg);display:inline-flex;' +
+      'align-items:center;gap:6px;white-space:nowrap;}' +
+      '.hyd-btn:hover{border-color:var(--hyd-mut);}' +
+      '.hyd-btn.primary{background:var(--hyd-water);border-color:var(--hyd-water);color:#fff;font-weight:500;}' +
+      '.hyd-btn.primary:hover{filter:brightness(1.06);}' +
+      '.hyd-btn.ghost{background:transparent;}' +
+      '.hyd-modal{position:absolute;inset:0;background:rgba(16,18,24,.32);display:flex;align-items:flex-start;' +
+      'justify-content:center;padding:70px 20px 20px;z-index:20;}' +
+      '.hyd-dialog{width:100%;max-width:430px;background:var(--hyd-panel);border:1px solid var(--hyd-line2);border-radius:13px;' +
+      'box-shadow:0 14px 36px rgba(0,0,0,.20);padding:16px;display:flex;flex-direction:column;gap:12px;}' +
+      '.hyd-dialog h3{margin:0;font-size:14px;font-weight:650;}' +
+      '.hyd-dialog .row{display:flex;flex-direction:column;gap:5px;}' +
+      '.hyd-dialog label{font-size:11.5px;color:var(--hyd-cap);}' +
+      '.hyd-input,.hyd-select{appearance:none;font:inherit;font-size:12px;padding:6px 9px;border-radius:8px;' +
+      'border:1px solid var(--hyd-line2);background:var(--hyd-panel);color:var(--hyd-fg);width:100%;box-sizing:border-box;}' +
+      '.hyd-hint{font-size:11px;color:var(--hyd-cap);line-height:1.6;}' +
+      '.hyd-dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:2px;}' +
+      '.hyd-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:1.6;' +
+      'background:var(--hyd-sunken);border:1px solid var(--hyd-line);border-radius:8px;padding:9px 11px;' +
+      'white-space:pre-wrap;overflow-wrap:anywhere;color:var(--hyd-fg);}' +
+      '.hyd-pubrow{display:flex;align-items:center;gap:10px;border:1px solid var(--hyd-line);border-radius:9px;padding:8px 10px;}' +
+      '.hyd-pubrow .main{flex:1;min-width:0;}' +
+      '.hyd-pubrow b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;}' +
+      '.hyd-pubrow .sub{font-size:11px;color:var(--hyd-mut);margin-top:2px;}' +
+      '.hyd-pubrow .size{font-size:11.5px;color:var(--hyd-fg2);font-variant-numeric:tabular-nums;white-space:nowrap;}' +
       '.hyd-databar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--hyd-line);border-radius:11px;' +
       'padding:8px 13px;background:var(--hyd-sunken);font-size:12px;color:var(--hyd-mut);}' +
       '.hyd-databar .k{color:var(--hyd-cap);}' +
@@ -465,12 +535,169 @@
         );
       }
 
+      // 添加 / 下载的对话框。表单只收参数，真正的动作由 agent 调 hydro_dataset 执行。
+      function DataDialog(props) {
+        var t = props.t;
+        var mode = props.mode;
+        var [dir, setDir] = React.useState('');
+        var [kind, setKind] = React.useState('selfmade');
+        var [reader, setReader] = React.useState('auto');
+        var [pending, setPending] = React.useState(null);
+
+        function pick(event) {
+          return event && event.target ? event.target.value : '';
+        }
+
+        var body;
+        if (pending === 'add') {
+          body = h(
+            Frag,
+            null,
+            h('h3', null, t('dialogAddTitle')),
+            h('div', { className: 'hyd-hint' }, t('pendingNote')),
+            h(
+              'div',
+              { className: 'hyd-code' },
+              'hydro_dataset {\n  action: "register_local",\n  path: ' +
+                JSON.stringify(dir || '<目录绝对路径>') +
+                ',\n  kind: "' +
+                kind +
+                '",\n  reader: "' +
+                reader +
+                '"\n}',
+            ),
+            h('div', { className: 'foot' }, h('button', { type: 'button', className: 'hyd-btn primary', onClick: props.onClose }, t('btnClose'))),
+          );
+        } else if (pending === 'download') {
+          body = h(
+            Frag,
+            null,
+            h('h3', null, t('dialogDownloadTitle')),
+            h('div', { className: 'hyd-hint' }, t('pendingNote')),
+            h('div', { className: 'hyd-code' }, 'hydro_dataset {\n  action: "download",\n  dataset: "<上一步选的 id>"\n}'),
+            h('div', { className: 'foot' }, h('button', { type: 'button', className: 'hyd-btn primary', onClick: props.onClose }, t('btnClose'))),
+          );
+        } else if (mode === 'download') {
+          body = h(
+            Frag,
+            null,
+            h('h3', null, t('dialogDownloadTitle')),
+            h(
+              'div',
+              { className: 'hyd-list' },
+              DEMO_PUBLIC.map(function (item) {
+                return h(
+                  'div',
+                  { className: 'hyd-pubrow', key: item.id },
+                  h(
+                    'div',
+                    { className: 'main' },
+                    h('b', null, item.id),
+                    h('div', { className: 'sub' }, item.note),
+                  ),
+                  h('span', { className: 'size' }, item.size || t('sizeUnknown')),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'hyd-btn',
+                      onClick: function () {
+                        setPending('download');
+                      },
+                    },
+                    t('btnDownload'),
+                  ),
+                );
+              }),
+            ),
+            h('div', { className: 'hyd-hint' }, t('downloadHint')),
+            h('div', { className: 'hyd-hint' }, t('publicMore')),
+            h('div', { className: 'foot' }, h('button', { type: 'button', className: 'hyd-btn ghost', onClick: props.onClose }, t('btnCancel'))),
+          );
+        } else {
+          body = h(
+            Frag,
+            null,
+            h('h3', null, t('dialogAddTitle')),
+            h(
+              'div',
+              { className: 'row' },
+              h('label', null, t('fieldDir')),
+              h('input', {
+                className: 'hyd-input',
+                value: dir,
+                placeholder: '/Users/you/data/CAMELS_US',
+                onChange: function (event) {
+                  setDir(pick(event));
+                },
+              }),
+              h('div', { className: 'hyd-hint' }, t('fieldDirHint')),
+            ),
+            h(
+              'div',
+              { className: 'row' },
+              h('label', null, t('fieldKindLabel')),
+              h(
+                'select',
+                {
+                  className: 'hyd-select',
+                  value: kind,
+                  onChange: function (event) {
+                    setKind(pick(event));
+                  },
+                },
+                ['selfmade', 'public', 'station'].map(function (option) {
+                  return h('option', { key: option, value: option }, kindLabel(t, option));
+                }),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'row' },
+              h('label', null, t('fieldReaderLabel')),
+              h(
+                'select',
+                {
+                  className: 'hyd-select',
+                  value: reader,
+                  onChange: function (event) {
+                    setReader(pick(event));
+                  },
+                },
+                READER_OPTIONS.map(function (option) {
+                  return h('option', { key: option, value: option }, option === 'auto' ? t('readerAuto') : option);
+                }),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'foot' },
+              h('button', { type: 'button', className: 'hyd-btn ghost', onClick: props.onClose }, t('btnCancel')),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-btn primary',
+                  onClick: function () {
+                    setPending('add');
+                  },
+                },
+                t('btnRegister'),
+              ),
+            ),
+          );
+        }
+
+        return h('div', { className: 'hyd-modal' }, h('div', { className: 'hyd-dialog' }, body));
+      }
+
       // 数据页：上面一条「数据根」信息条，下面左表右详情。
       // 左表回答「我有哪些数据」，右详情回答「这一份到底得了什么病、能读到什么」。
       function DataTab(props) {
         var t = props.t;
         var [filter, setFilter] = React.useState('all');
         var [selected, setSelected] = React.useState(DEMO_DATASETS[0].id);
+        var [dialog, setDialog] = React.useState(null);
         var chips = [
           { id: 'all', label: t('navAll') },
           { id: 'public', label: t('navPublic') },
@@ -669,6 +896,32 @@
                 chip.label,
               );
             }),
+            h(
+              'div',
+              { className: 'hyd-actions' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-btn',
+                  onClick: function () {
+                    setDialog('add');
+                  },
+                },
+                '+ ' + t('actionAdd'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-btn primary',
+                  onClick: function () {
+                    setDialog('download');
+                  },
+                },
+                t('actionDownload'),
+              ),
+            ),
           ),
           h(
             'div',
@@ -689,6 +942,15 @@
               ? h('div', { className: 'hyd-empty' }, t('emptyFiltered'))
               : h('div', { className: 'hyd-pane' }, table, detail),
           ),
+          dialog
+            ? h(DataDialog, {
+                t: t,
+                mode: dialog,
+                onClose: function () {
+                  setDialog(null);
+                },
+              })
+            : null,
         );
       }
 
@@ -1030,6 +1292,8 @@
           others: DEMO_OTHERS,
           domains: DEMO_DOMAINS,
         },
+        dialog: DataDialog,
+        publicCatalog: DEMO_PUBLIC,
         kindLabel: function (kind) {
           return kindLabel(translator('zh'), kind);
         },
