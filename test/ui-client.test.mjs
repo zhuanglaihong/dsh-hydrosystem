@@ -616,3 +616,28 @@ test('TC-17-18 真实通道：体积格式化与工具层同口径；无 fetch �
   assert.equal(app.formatBytesText(0), '0 B')
   assert.equal(app.formatBytesText(null), '—')
 })
+
+test('TC-17-19 点确定 = 开一个会话把提示词发出去（面板不自己跑长任务）', () => {
+  const app = loadClient().module.__test
+
+  // 没有会话服务时明确失败，而不是假装已开始。
+  app.setSessionStarter(null)
+  assert.equal(app.startAgentPrompt('看这个目录').ok, false)
+
+  /** @type {string[]} */
+  const sent = []
+  app.setSessionStarter((prompt) => {
+    sent.push(prompt)
+    return { ok: true, mode: 'session' }
+  })
+  const result = app.startAgentPrompt('请帮我下载公开数据集 camels_us')
+  assert.equal(result.ok, true)
+  assert.equal(result.mode, 'session')
+  assert.deepEqual(sent, ['请帮我下载公开数据集 camels_us'])
+
+  // 确认框必须把提示词一并交出去；面板里不该再出现自己发起的下载请求。
+  const source = SOURCE
+  assert.match(source, /props\.handoff\.start\(String\(picked\.prompt/)
+  assert.match(source, /prompt: code \}/)
+  assert.doesNotMatch(source, /apiPost\('\/download'/)
+})

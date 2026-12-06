@@ -121,9 +121,9 @@
       dlDone: '下载完成，已自动登记。',
       dlFailed: '下载失败',
       dlClose: '收起',
-      regBusy: '正在登记…',
-      regDone: '已登记，台账已更新。',
-      regFailed: '登记失败',
+      handoffSent: '已在新会话里交给 agent，过程可以在那个对话里看，也可以随时停止。',
+      handoffDraft: '已打开新会话，提示词填好了，按回车开始。',
+      handoffFailed: '没能打开新会话',
       confirmDownload: '是否现在开始下载？',
       confirmRegister: '是否现在登记？',
       btnConfirm: '确定',
@@ -274,9 +274,9 @@
       dlDone: 'Finished — registered automatically.',
       dlFailed: 'Download failed',
       dlClose: 'Hide',
-      regBusy: 'Registering…',
-      regDone: 'Registered — the ledger is updated.',
-      regFailed: 'Registration failed',
+      handoffSent: 'Handed to the agent in a new conversation — watch it there, and stop it any time.',
+      handoffDraft: 'A new conversation is open with the prompt ready; press Enter to start.',
+      handoffFailed: 'Could not open a new conversation',
       confirmDownload: 'Start the download now?',
       confirmRegister: 'Register it now?',
       btnConfirm: 'Confirm',
@@ -1425,7 +1425,7 @@ function publicAliasOf(value) {
                     className: 'hyd-btn primary',
                     onClick: function () {
                       if (typeof props.onConfirm === 'function') {
-                        props.onConfirm(pending, { dir: dir, picked: picked, kind: kind });
+                        props.onConfirm(pending, { dir: dir, picked: picked, kind: kind, prompt: code });
                       }
                       props.onClose();
                     },
@@ -1662,34 +1662,29 @@ function publicAliasOf(value) {
       }
 
       // 下载进度条：只在有任务时出现。失败原因用中文说人话（宿主原话进控制台）。
-      function DownloadProgress(props) {
-        var t = props.t;
-        var job = props.job;
-        var running = job.status === 'running';
-        var failed = job.status === 'failed';
-        var percent = typeof job.percent === 'number' ? job.percent : null;
-        var message = failed
-          ? (job.error && job.error.message ? job.error.message : t('dlFailed'))
-          : running
-            ? job.message || t('dlRunning')
-            : t('dlDone');
-        return h(
-          'div',
-          { className: 'hyd-progress' + (failed ? ' bad' : running ? '' : ' ok') },
-          h(
-            'div',
-            { className: 'hyd-progress-h' },
-            h('b', null, String(job.dataset || '')),
-            h('span', null, message),
-          ),
-          h(
-            'div',
-            { className: 'hyd-bar' },
-            h('i', { style: { width: (percent === null ? (running ? 8 : 100) : percent) + '%' } }),
-          ),
-          percent !== null && running ? h('span', { className: 'hyd-pct' }, percent + '%') : null,
-        );
+      // ---- 交给 agent 的会话 ----
+      // 面板不自己跑长任务。点「确定」= 新开一个会话，把提示词发出去，由它在对话里
+      // 调工具执行：用户能看见每一步、能看进度、能随时按停止；刷新页面任务也不会
+      // 消失（会话是宿主的持久对象，后台任务不是）。
+      var sessionStarter = null;
+      function setSessionStarter(fn) {
+        sessionStarter = fn;
       }
+      /**
+       * 新开一个会话并把提示词发出去。
+       *
+       * @param {string} prompt
+       * @returns {{ok: boolean, mode?: string, reason?: string}}
+       */
+      function startAgentPrompt(prompt) {
+        if (typeof sessionStarter !== 'function') return { ok: false, reason: 'no-service' };
+        try {
+          return sessionStarter(prompt) || { ok: true };
+        } catch (error) {
+          return { ok: false, reason: errorText(error) };
+        }
+      }
+
 
       // 数据页：上面一条「数据根」信息条，下面左表右详情。
       // 左表回答「我有哪些数据」，右详情回答「这一份到底得了什么病、能读到什么」。
@@ -2010,29 +2005,27 @@ function publicAliasOf(value) {
               orphans,
             ),
             orphans ? h('div', { className: 'hyd-orphan' }, t('orphanHint')) : null,
-            download && download.job ? h(DownloadProgress, { t: t, job: download.job }) : null,
-            props.register && props.register.busy
-              ? h('div', { className: 'hyd-progress' }, h('div', { className: 'hyd-progress-h' }, h('b', null, t('regBusy'))))
-              : props.register && props.register.result
-                ? h(
+            props.handoff && props.handoff.state
+              ? h(
+                  'div',
+                  {
+                    className: 'hyd-progress ' + (props.handoff.state.ok ? 'ok' : 'bad'),
+                  },
+                  h(
                     'div',
-                    {
-                      className:
-                        'hyd-progress ' + (props.register.result.ok ? 'ok' : 'bad'),
-                    },
+                    { className: 'hyd-progress-h' },
                     h(
-                      'div',
-                      { className: 'hyd-progress-h' },
-                      h(
-                        'b',
-                        null,
-                        props.register.result.ok
-                          ? t('regDone')
-                          : t('regFailed') + '：' + String(props.register.result.message || ''),
-                      ),
+                      'b',
+                      null,
+                      props.handoff.state.ok
+                        ? props.handoff.state.mode === 'draft'
+                          ? t('handoffDraft')
+                          : t('handoffSent')
+                        : t('handoffFailed') + '：' + String(props.handoff.state.reason || ''),
                     ),
-                  )
-                : null,
+                  ),
+                )
+              : null,
             source.length === 0 && props.offline
               ? h('div', { className: 'hyd-empty' }, t('panelOffline'))
               : rows.length === 0
@@ -2047,18 +2040,15 @@ function publicAliasOf(value) {
                   setDialog(null);
                 },
                 onConfirm: function (kind, picked) {
-                  // 确认框的「确定」= 真的开始。两条路都走 Host 侧同一份实现：
-                  //   下载 → 后台任务（可看进度）；登记 → register_local 一次调用。
-                  if (kind === 'download' && picked && picked.picked && download) {
-                    download.start(picked.picked);
+                  // 确认框的「确定」= 开一个会话，把这段提示词发出去，由 agent 执行。
+                  // 面板不自己下载、不自己登记：那样用户看不见过程，也没法中途停。
+                  if (!picked || !props.handoff) return;
+                  if (kind === 'download' && picked.picked) {
+                    props.handoff.start(String(picked.prompt || ''), picked.picked);
                     return;
                   }
-                  if (kind === 'add' && picked && picked.dir && props.register) {
-                    props.register.submit({
-                      id: idFromPath(picked.dir),
-                      path: picked.dir,
-                      kind: picked.kind,
-                    });
+                  if (kind === 'add' && picked.dir) {
+                    props.handoff.start(String(picked.prompt || ''), idFromPath(picked.dir));
                   }
                 },
               })
@@ -2254,13 +2244,6 @@ function publicAliasOf(value) {
         return fetch(API_BASE + path, { headers: { accept: 'application/json' } }).then(readBody);
       }
 
-      function apiPost(path, payload) {
-        return fetch(API_BASE + path, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload || {}),
-        }).then(readBody);
-      }
 
       // 名字不能叫 sizeText：模块里已有一个同名函数（公开数据集条目 → 体积文案），
       // 函数声明会被提升，重名会让那个函数整体失效。
@@ -2326,75 +2309,17 @@ function publicAliasOf(value) {
         return { state: state, refresh: refresh };
       }
 
-      // 登记（添加已有数据集）：一次性请求，没有进度可看。
-      function useRegister() {
-        var [busy, setBusy] = React.useState(false);
-        var [result, setResult] = React.useState(null);
-        function submit(payload) {
-          if (!hasFetch()) return Promise.resolve(null);
-          setBusy(true);
-          return apiPost('/register', payload)
-            .then(function (body) {
-              setResult({ ok: true, registered: body.registered, hints: body.hints });
-              setBusy(false);
-              return body;
-            })
-            .catch(function (error) {
-              setResult({ ok: false, message: errorText(error) });
-              setBusy(false);
-              return null;
-            });
+      // 交接状态：点了确定之后，界面只说「已经交给会话」，不再自造进度条——
+      // 进度、日志、取消都在那个会话里，面板照抄一份只会过期。
+      function useAgentHandoff(onStarted) {
+        var [state, setState] = React.useState(null);
+        function start(prompt, label) {
+          var result = startAgentPrompt(prompt);
+          setState({ ok: result.ok, mode: result.mode, label: label || '', reason: result.reason || '' });
+          if (result.ok && typeof onStarted === 'function') onStarted();
+          return result;
         }
-        return { busy: busy, result: result, submit: submit };
-      }
-
-      // 下载任务：起任务 + 每 1.5 秒问一次进度（只在 running 时轮询）。
-      function useDownloadJob(onFinished) {
-        var [job, setJob] = React.useState(null);
-        var [starting, setStarting] = React.useState(false);
-
-        function start(dataset) {
-          if (!hasFetch()) return;
-          setStarting(true);
-          apiPost('/download', { dataset: dataset })
-            .then(function (body) {
-              setJob(body.job || null);
-              setStarting(false);
-            })
-            .catch(function (error) {
-              setJob({ dataset: dataset, status: 'failed', error: { message: errorText(error) } });
-              setStarting(false);
-            });
-        }
-
-        var jobId = job && job.id ? job.id : '';
-        var jobStatus = job && job.status ? job.status : '';
-        React.useEffect(
-          function () {
-            if (jobId === '' || jobStatus !== 'running') return undefined;
-            var alive = true;
-            var timer = setInterval(function () {
-              apiGet('/job?id=' + encodeURIComponent(jobId))
-                .then(function (body) {
-                  if (!alive) return;
-                  setJob(body.job || null);
-                  if (body.job && body.job.status !== 'running' && typeof onFinished === 'function') {
-                    onFinished(body.job);
-                  }
-                })
-                .catch(function () {
-                  /* 进度问不到就等下一次；任务本身在 Host 侧照常跑 */
-                });
-            }, 1500);
-            return function () {
-              alive = false;
-              clearInterval(timer);
-            };
-          },
-          [jobId, jobStatus],
-        );
-
-        return { job: job, start: start, starting: starting };
+        return { state: state, start: start };
       }
 
       // ---- 外壳 ----
@@ -2403,19 +2328,21 @@ function publicAliasOf(value) {
         var [lang, setLang] = React.useState(readLocale);
         var [tab, setTab] = React.useState('data');
         var t = translator(lang);
-        // 快照进面板取一次；下载结束后再取一次（数据是磁盘真状态，不轮询）。
+        // 快照进面板取一次；之后每 10 秒取一次——下载是 agent 在会话里做的，
+        // 面板只能通过「磁盘真状态」知道它什么时候完成，所以这里必须轮询。
         var live = useLiveData();
         var snapshot = live.state.snapshot;
-        var download = useDownloadJob(function () {
+        React.useEffect(function () {
+          var timer = setInterval(function () {
+            void live.refresh();
+          }, 10000);
+          return function () {
+            clearInterval(timer);
+          };
+        }, []);
+        var handoff = useAgentHandoff(function () {
           void live.refresh();
         });
-        var register = useRegister();
-        React.useEffect(
-          function () {
-            if (register.result && register.result.ok) void live.refresh();
-          },
-          [register.result],
-        );
         // 只有静态预览（没有 fetch）才显示演示数据；真实环境里没连上就是空的，
         // 宁可显示「没连上」也不编造数据集。
         var datasets =
@@ -2525,8 +2452,7 @@ function publicAliasOf(value) {
                 t: t,
                 datasets: datasets,
                 snapshot: snapshot,
-                download: download,
-                register: register,
+                handoff: handoff,
                 offline: live.state.error === 'no-fetch' || (!hasFetch()),
               })
             : null,
@@ -2562,6 +2488,60 @@ function publicAliasOf(value) {
 
         // 应用内浏览器：同一服务上的 listDirectory。原生选择框在浏览器访问时会 reject，
         // 这条是跨平台的兜底（host 侧列目录，纯 RPC，不需要任何原生能力）。
+        setSessionStarter(function (prompt) {
+          var uiWorkspace = ctx.get('uiWorkspace');
+          var sessions = ctx.get('sessions');
+          if (!uiWorkspace || typeof uiWorkspace.startSession !== 'function') {
+            return { ok: false, reason: 'no-session' };
+          }
+          var draftOnly = function () {
+            uiWorkspace.startSession(undefined, {
+              prompt: prompt,
+              whenDraftExists: 'append',
+              clearPreviousDraft: false,
+            });
+            return { ok: true, mode: 'draft' };
+          };
+          if (!sessions || typeof sessions.create !== 'function' || typeof sessions.retain !== 'function') {
+            return draftOnly();
+          }
+          // 先建会话并打开对话界面，再把它发出去；发送失败就退化成「提示词已填好」。
+          Promise.resolve(sessions.create({}))
+            .then(function (sessionId) {
+              uiWorkspace.openSession(sessionId);
+              var reference = sessions.retain(sessionId, { source: 'gateway' });
+              return Promise.resolve(reference.ready)
+                .then(function (binding) {
+                  return binding.session.prompt([{ type: 'text', text: prompt }], 'queue');
+                })
+                .then(
+                  function (result) {
+                    if (result && result.ok === false) throw new Error('发送失败');
+                  },
+                )
+                .then(function () {
+                  reference.release();
+                })
+                .catch(function (error) {
+                  try {
+                    reference.release();
+                  } catch {
+                    /* 释放失败无意义 */
+                  }
+                  throw error;
+                });
+            })
+            .catch(function (error) {
+              console.warn('[hydrosystem] 自动发送没成功，改为填进新会话的草稿：', error);
+              try {
+                draftOnly();
+              } catch (fallbackError) {
+                console.warn('[hydrosystem] 连草稿也没打开：', fallbackError);
+              }
+            });
+          return { ok: true, mode: 'session' };
+        });
+
         setDirectoryLister(function (path) {
           var service = null;
           try {
@@ -2645,6 +2625,8 @@ function publicAliasOf(value) {
         },
         dialog: DataDialog,
         apiBase: API_BASE,
+        startAgentPrompt: startAgentPrompt,
+        setSessionStarter: setSessionStarter,
         adaptDataset: adaptDataset,
         formatBytesText: formatBytesText,
         hasFetch: hasFetch,
