@@ -1,0 +1,180 @@
+// 客户端插件（client.js）的契约测试。
+// 没有浏览器：用 vm 造一个最小的 window/document，假 React 只保留 createElement，
+// 然后用假的 ctx.slots 把 apply() 跑一遍，检查注册出来的 key/id 是否成对。
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const CLIENT_FILE = fileURLToPath(new URL('../client.js', import.meta.url));
+const SOURCE = readFileSync(CLIENT_FILE, 'utf8');
+
+/** 按 client.js 的用法造最小宿主环境，返回 { module, warnings, styles } */
+function loadClient() {
+  const warnings = [];
+  const styles = [];
+  let loaded = null;
+
+  const document = {
+    getElementById(id) {
+      return styles.some((style) => style.id === id) ? styles.find((style) => style.id === id) : null;
+    },
+    createElement(tag) {
+      return { tag, id: '', textContent: '' };
+    },
+    head: {
+      appendChild(node) {
+        styles.push(node);
+      },
+    },
+    documentElement: { appendChild() {} },
+  };
+
+  const window = {
+    __ModuleLoader__: {
+      load(entry) {
+        loaded = entry;
+      },
+    },
+  };
+
+  const sandbox = {
+    window,
+    document,
+    navigator: { language: 'zh-CN' },
+    localStorage: { getItem: () => null, setItem() {} },
+    console: { warn: (...args) => warnings.push(args.join(' ')), log() {}, error() {} },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(SOURCE, sandbox, { filename: CLIENT_FILE });
+
+  assert.ok(loaded, 'client.js 必须调用 window.__ModuleLoader__.load');
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+  };
+  const module = loaded.factory((name) => {
+    assert.equal(name, 'react', '客户端只应 require("react")');
+    return React;
+  });
+  return { entry: loaded, module, warnings, styles };
+}
+
+test('TC-17-01 client.js 注册的模块 id 等于包名，且 inject 只有 slots', () => {
+  const { entry, module } = loadClient();
+  assert.equal(entry.id, 'dsh-hydrosystem');
+  assert.equal(module.name, 'dsh-hydrosystem');
+  assert.deepEqual([...module.inject], ['slots']);
+  assert.equal(typeof module.apply, 'function');
+});
+
+test('TC-17-02 样式只插一次，且带固定 id', () => {
+  const { module, styles } = loadClient();
+  const id = module.__test.styleId;
+  assert.equal(styles.filter((style) => style.id === id).length, 1);
+  assert.match(module.__test.css(), /--dsw-alias-bg-layer-1/);
+});
+
+test('TC-17-03 文案：三个模块名齐全，且不含内部路径', () => {
+  const { module } = loadClient();
+  const strings = module.__test.strings.zh;
+  for (const key of ['tabData', 'tabCalib', 'tabArtifacts']) {
+    assert.ok(strings[key], `缺文案 ${key}`);
+  }
+  const all = Object.values(module.__test.strings)
+    .flatMap((dict) => Object.values(dict))
+    .join('\n');
+  assert.doesNotMatch(all, /specs\//);
+  assert.doesNotMatch(all, /\/Users\//);
+});
+
+test('TC-17-04 演示数据形状（骨架期硬编码，接真实路由时本用例同步删除）', () => {
+  const { module } = loadClient();
+  const demo = module.__test.demo;
+  assert.ok(demo.datasets.length >= 2);
+  for (const item of demo.datasets) {
+    for (const field of ['id', 'kind', 'basins', 'range', 'ready']) assert.ok(field in item, `dataset 缺 ${field}`);
+  }
+  assert.ok(demo.calibrations.length >= 2);
+  for (const item of demo.calibrations) {
+    for (const field of ['model', 'basin', 'preset', 'nse', 'calls']) assert.ok(field in item, `calibration 缺 ${field}`);
+  }
+  assert.ok(demo.plots.length >= 3);
+  assert.ok(demo.others.length >= 2);
+});
+
+test('TC-17-05 apply() 注册 main 与 sidebar.panellist，且 key 与侧栏 id 相同', () => {
+  const { module } = loadClient();
+  const panelId = module.__test.panelId;
+
+  const registered = [];
+  const injected = [];
+  const ctx = {
+    slots: {
+      inject(key, run) {
+        injected.push(key);
+        if (typeof run !== 'function') return;
+        const iterator = run();
+        let step = iterator.next();
+        while (!step.done) step = iterator.next();
+      },
+      register(definition) {
+        registered.push(definition);
+        return () => {};
+      },
+    },
+  };
+
+  module.apply(ctx);
+
+  assert.ok(injected.includes('sidebar.panellist'));
+  assert.ok(injected.includes('settings.section'));
+
+  const main = registered.find((item) => item.name === 'main');
+  const sidebar = registered.find((item) => item.name === 'sidebar.panellist');
+  assert.ok(main, '必须注册 main 面板');
+  assert.ok(sidebar, '必须注册侧栏条目');
+  assert.equal(main.key, panelId);
+  assert.equal(sidebar.id, panelId, 'main.key 必须等于 sidebar 条目 id，否则点了侧栏不会开面板');
+  assert.equal(typeof sidebar.label, 'function');
+  assert.equal(typeof main.label, 'function');
+});
+
+test('TC-17-06 slot 全挂时不抛异常（契约变化只 warn）', () => {
+  const { module, warnings } = loadClient();
+  const ctx = {
+    slots: {
+      inject() {
+        throw new Error('slot registry unavailable');
+      },
+      register() {
+        throw new Error('should not reach');
+      },
+    },
+  };
+  assert.doesNotThrow(() => module.apply(ctx));
+  assert.ok(warnings.length >= 1);
+});
+
+test('TC-17-07 注册时抛错只 warn，不影响另一个 slot', () => {
+  const { module, warnings } = loadClient();
+  const registered = [];
+  const ctx = {
+    slots: {
+      inject(key, run) {
+        const iterator = run();
+        let step = iterator.next();
+        while (!step.done) step = iterator.next();
+      },
+      register(definition) {
+        if (definition.name === 'main') throw new Error('main occupied');
+        registered.push(definition);
+        return () => {};
+      },
+    },
+  };
+  assert.doesNotThrow(() => module.apply(ctx));
+  assert.ok(warnings.some((line) => line.includes('sidebar registration failed')));
+  assert.ok(registered.some((item) => item.name === 'settings.section'));
+});

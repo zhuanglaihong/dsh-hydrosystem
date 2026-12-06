@@ -7,12 +7,14 @@
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "src",
+    "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -27,6 +29,9 @@
     },
     "engines": {
       "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+    },
+    "client": {
+      "platform": "web"
     }
   },
   "engines": {
