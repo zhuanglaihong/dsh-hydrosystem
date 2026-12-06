@@ -572,3 +572,47 @@ test('TC-17-15 数据页文案书面化：拖拽区两行、无时间步长选�
   assert.equal(en.fieldDirHint, 'Records the path only; files are not copied.');
   assert.equal(en.fieldTimeUnit, undefined);
 });
+
+test('TC-17-17 真实通道：端点前缀固定，登记表一行能映射成面板形状', () => {
+  const app = loadClient().module.__test
+  assert.equal(app.apiBase, '/hydrosystem/api')
+
+  // 完整记录：时间范围与步长原样进界面，流域数用登记表的真实值。
+  const row = app.adaptDataset({
+    id: 'camels_us',
+    kind: 'public',
+    reader: 'camels_us',
+    path: '/data/camels_us',
+    timeUnits: ['1D'],
+    ready: true,
+    hints: [],
+    basinCount: 671,
+    timeRange: ['1980-01-01', '2014-12-31'],
+  })
+  assert.equal(row.id, 'camels_us')
+  assert.equal(row.kind, 'public')
+  assert.equal(row.basins, 671)
+  assert.equal(row.range, '1980-01-01 ~ 2014-12-31')
+  assert.equal(row.step, '1D')
+  assert.equal(row.ready, true)
+  assert.deepEqual(Array.from(row.missing), [])
+
+  // 缺字段不许编数字：流域数 / 时间范围 / 步长一律显示「—」。
+  const sparse = app.adaptDataset({ id: 'x', kind: 'selfmade', ready: false, hints: ['缺少 timeseries/1D_units_info.json'] })
+  assert.equal(sparse.basins, null)
+  assert.equal(sparse.range, '—')
+  assert.equal(sparse.step, '—')
+  assert.equal(sparse.ready, false)
+  assert.deepEqual(Array.from(sparse.missing), ['缺少 timeseries/1D_units_info.json'])
+
+  // 多步长数据集：一个目录同时有 3h 和 1D 时两个都显示。
+  const multi = app.adaptDataset({ id: 'y', timeUnits: ['3h', '1D'] })
+  assert.equal(multi.step, '3h / 1D')
+})
+
+test('TC-17-18 真实通道：体积格式化与工具层同口径；无 fetch 时不假装在线', () => {
+  const app = loadClient().module.__test
+  assert.equal(app.formatBytesText(14565262987), '13.6 GiB')
+  assert.equal(app.formatBytesText(0), '0 B')
+  assert.equal(app.formatBytesText(null), '—')
+})

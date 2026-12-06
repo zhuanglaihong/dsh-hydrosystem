@@ -247,7 +247,7 @@ function makeInvoker({ config, io, runtime, script }) {
  * @param {{config: any, io: any, onInterpreter?: (python: string) => void}} input
  * @returns {{status: () => Promise<any>, ensure: (opts?: any) => Promise<any>}}
  */
-function createEnvAdapter({ config, io, onInterpreter }) {
+export function createEnvAdapter({ config, io, onInterpreter }) {
   const publish = typeof onInterpreter === 'function' ? onInterpreter : () => {}
   return {
     async status() {

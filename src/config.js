@@ -86,6 +86,13 @@ export const Config = z.object({
   hydroutilsVersion: z.string().default('0.2.0'),
   /** 单次环境安装的超时（毫秒）。 */
   installTimeoutMs: z.natural().default(900_000),
+  /**
+   * 单次公开数据集下载的超时（毫秒，默认 6 小时）。
+   *
+   * 与安装超时分开：CAMELS-US 是 13.6 GiB，按 10 MB/s 也要 20 分钟以上，
+   * 慢网可达数小时；沿用安装的 15 分钟会必然超时并把下载判成失败。
+   */
+  downloadTimeoutMs: z.natural().default(21_600_000),
 
   /** 允许内联数组的最大样本数；超出时要求使用文件路径。 */
   maxInlineSamples: z.natural().default(4096),

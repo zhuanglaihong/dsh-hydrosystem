@@ -1282,7 +1282,7 @@ async function downloadAction(params, deps) {
     source,
     targetPath,
     resume: params.resume !== false,
-  }, { timeoutMs: deps.config.installTimeoutMs ?? 900_000 })
+  }, { timeoutMs: deps.config.downloadTimeoutMs ?? deps.config.installTimeoutMs ?? 900_000 })
   const data = isPlainObject(result?.data) ? result.data : {}
   const durationMs = Date.now() - startedAt
 

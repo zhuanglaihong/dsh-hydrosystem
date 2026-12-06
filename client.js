@@ -25,6 +25,7 @@
       navSelfmade: '自制目录',
       navOther: '其余数据',
       statusEnv: '环境',
+      envPreparing: '准备中',
       envReady: '已就绪',
       domains: '能力域',
       kpiDatasets: '数据集',
@@ -115,6 +116,14 @@
       pendingDownloadLead: '会由 DSH Agent 调用工具执行：下载到目标目录，完成后自动登记。',
       pendingTarget: '目标目录',
       pendingPrompt: '提示词',
+      panelOffline: '面板还没连上宿主：请重启 DSH 后再打开。',
+      dlRunning: '正在下载',
+      dlDone: '下载完成，已自动登记。',
+      dlFailed: '下载失败',
+      dlClose: '收起',
+      regBusy: '正在登记…',
+      regDone: '已登记，台账已更新。',
+      regFailed: '登记失败',
       confirmDownload: '是否现在开始下载？',
       confirmRegister: '是否现在登记？',
       btnConfirm: '确定',
@@ -169,6 +178,7 @@
       navSelfmade: 'Self-made',
       navOther: 'Other data',
       statusEnv: 'Env',
+      envPreparing: 'Preparing',
       envReady: 'Ready',
       domains: 'Domains',
       kpiDatasets: 'Datasets',
@@ -259,6 +269,14 @@
       pendingDownloadLead: 'DSH Agent runs this by calling the plugin tool: it downloads into the target folder and registers the dataset when it finishes.',
       pendingTarget: 'Target folder',
       pendingPrompt: 'Prompt',
+      panelOffline: 'The panel is not connected to the host yet. Restart DSH and reopen it.',
+      dlRunning: 'Downloading',
+      dlDone: 'Finished — registered automatically.',
+      dlFailed: 'Download failed',
+      dlClose: 'Hide',
+      regBusy: 'Registering…',
+      regDone: 'Registered — the ledger is updated.',
+      regFailed: 'Registration failed',
       confirmDownload: 'Start the download now?',
       confirmRegister: 'Register it now?',
       btnConfirm: 'Confirm',
@@ -935,6 +953,14 @@ function publicAliasOf(value) {
       '.hyd-target code{font-size:11px;color:var(--hyd-ink2);word-break:break-all;}' +
       '.hyd-prompt{display:flex;flex-direction:column;gap:5px;margin-top:4px;}' +
       '.hyd-prompt .k{font-size:12px;color:var(--hyd-mut);}' +
+      '.hyd-progress{display:flex;align-items:center;gap:12px;margin:0 0 12px;padding:10px 13px;border:1px solid var(--hyd-line);border-radius:12px;background:#fff;font-size:12.5px;color:var(--hyd-ink2);}' +
+      '.hyd-progress-h{display:flex;gap:8px;align-items:baseline;min-width:210px;}' +
+      '.hyd-progress-h b{color:var(--hyd-ink);font-size:13px;}' +
+      '.hyd-bar{flex:1;height:6px;border-radius:999px;background:#eef1f4;overflow:hidden;}' +
+      '.hyd-bar i{display:block;height:100%;background:var(--hyd-water);border-radius:999px;transition:width .4s ease;}' +
+      '.hyd-progress.ok .hyd-bar i{background:#2fa36b;}' +
+      '.hyd-progress.bad .hyd-bar i{background:#d1495b;}' +
+      '.hyd-pct{font-variant-numeric:tabular-nums;min-width:34px;text-align:right;}' +
       '.hyd-confirm{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:16px;padding-top:13px;border-top:1px solid var(--hyd-line);font-size:12.5px;color:var(--hyd-ink2);}' +
       '.hyd-confirm .acts{display:flex;gap:8px;flex-shrink:0;}' +
       '.hyd-help{display:inline-block;font-size:11px;color:var(--hyd-mut);background:none;border:0;padding:0;cursor:pointer;font-family:inherit;text-decoration:underline;text-underline-offset:2px;}' +
@@ -1153,7 +1179,6 @@ function publicAliasOf(value) {
         var [listing, setListing] = React.useState(null);
         var [busy, setBusy] = React.useState(true);
         var [failed, setFailed] = React.useState(false);
-        var [reason, setReason] = React.useState('');
 
         function load(path) {
           setBusy(true);
@@ -1163,10 +1188,12 @@ function publicAliasOf(value) {
             if (found === null) {
               setFailed(true);
               setListing(null);
-              setReason(next && next.reason ? String(next.reason) : '');
+              // 原因只写控制台：界面不出现英文报错与宿主内部名词。
+              if (typeof console === 'object' && console && typeof console.warn === 'function') {
+                console.warn('[hydrosystem] 列目录失败：', (next && next.reason) || 'unknown');
+              }
             } else {
               setListing(found);
-              setReason('');
             }
             setBusy(false);
           });
@@ -1182,15 +1209,8 @@ function publicAliasOf(value) {
         if (busy) {
           body = h('div', { className: 'hyd-hint' }, t('browseLoading'));
         } else if (failed) {
-          // 把宿主原话留下来：这行是排查「为什么弹不出选择框」的唯一线索。
-          body = h(
-            'div',
-            null,
-            h('div', { className: 'hyd-hint' }, t('browseUnavailable')),
-            props.reason || reason
-              ? h('div', { className: 'hyd-hint hyd-reason' }, String(props.reason || reason))
-              : null,
-          );
+          // 宿主原话只进控制台给开发者看；界面上不出现英文报错与内部名词。
+          body = h('div', { className: 'hyd-hint' }, t('browseUnavailable'));
         } else if (entries.length === 0) {
           body = h('div', { className: 'hyd-hint' }, t('browseEmpty'));
         } else {
@@ -1301,7 +1321,6 @@ function publicAliasOf(value) {
         // 原生选择框拿不到时（浏览器访问 / 未授权）退到应用内浏览器。
         var [browsing, setBrowsing] = React.useState(false);
         // 宿主原话，排查「为什么弹不出系统选择框」用。
-        var [pickReason, setPickReason] = React.useState('');
 
         function pick(event) {
           return event && event.target ? event.target.value : '';
@@ -1399,10 +1418,18 @@ function publicAliasOf(value) {
                 'div',
                 { className: 'acts' },
                 h('button', { type: 'button', className: 'hyd-btn ghost', onClick: props.onClose }, t('btnCancel')),
-                // 真正触发要等宿主通道接上：那时这里会 POST 一次任务并开始显示进度。
                 h(
                   'button',
-                  { type: 'button', className: 'hyd-btn primary', onClick: props.onClose },
+                  {
+                    type: 'button',
+                    className: 'hyd-btn primary',
+                    onClick: function () {
+                      if (typeof props.onConfirm === 'function') {
+                        props.onConfirm(pending, { dir: dir, picked: picked, kind: kind });
+                      }
+                      props.onClose();
+                    },
+                  },
                   t('btnConfirm'),
                 ),
               ),
@@ -1506,7 +1533,6 @@ function publicAliasOf(value) {
                     }
                     // 用户主动取消 ≠ 没有选择框：前者什么都不该弹。
                     if (outcome.status === 'unavailable') {
-                      setPickReason(outcome.reason || '');
                       setBrowsing(true);
                     }
                   });
@@ -1623,7 +1649,6 @@ function publicAliasOf(value) {
           browsing
             ? h(DirectoryBrowser, {
                 t: t,
-                reason: pickReason,
                 onClose: function () {
                   setBrowsing(false);
                 },
@@ -1636,12 +1661,46 @@ function publicAliasOf(value) {
         );
       }
 
+      // 下载进度条：只在有任务时出现。失败原因用中文说人话（宿主原话进控制台）。
+      function DownloadProgress(props) {
+        var t = props.t;
+        var job = props.job;
+        var running = job.status === 'running';
+        var failed = job.status === 'failed';
+        var percent = typeof job.percent === 'number' ? job.percent : null;
+        var message = failed
+          ? (job.error && job.error.message ? job.error.message : t('dlFailed'))
+          : running
+            ? job.message || t('dlRunning')
+            : t('dlDone');
+        return h(
+          'div',
+          { className: 'hyd-progress' + (failed ? ' bad' : running ? '' : ' ok') },
+          h(
+            'div',
+            { className: 'hyd-progress-h' },
+            h('b', null, String(job.dataset || '')),
+            h('span', null, message),
+          ),
+          h(
+            'div',
+            { className: 'hyd-bar' },
+            h('i', { style: { width: (percent === null ? (running ? 8 : 100) : percent) + '%' } }),
+          ),
+          percent !== null && running ? h('span', { className: 'hyd-pct' }, percent + '%') : null,
+        );
+      }
+
       // 数据页：上面一条「数据根」信息条，下面左表右详情。
       // 左表回答「我有哪些数据」，右详情回答「这一份到底得了什么病、能读到什么」。
       function DataTab(props) {
         var t = props.t;
+        // 真实登记表由 App 传下来；只有静态预览（没有 fetch）才用演示数据。
+        var source = Array.isArray(props.datasets) ? props.datasets : DEMO_DATASETS;
+        var snapshot = props.snapshot || null;
+        var download = props.download || null;
         var [filter, setFilter] = React.useState('all');
-        var [selected, setSelected] = React.useState(DEMO_DATASETS[0].id);
+        var [selected, setSelected] = React.useState(source.length > 0 ? source[0].id : '');
         var [dialog, setDialog] = React.useState(null);
         // 显示名：只活在这台机器的 localStorage 里，不动磁盘上的目录名。
         var [names, setNames] = React.useState(readDisplayNames);
@@ -1669,7 +1728,7 @@ function publicAliasOf(value) {
           { id: 'selfmade', label: t('navSelfmade') },
           { id: 'other', label: t('navOther') },
         ];
-        var rows = DEMO_DATASETS.filter(function (item) {
+        var rows = source.filter(function (item) {
           return filter === 'all' ? true : item.kind === filter;
         });
         // 选中的那行被筛选掉时，详情落到第一行，右半边不留空白。
@@ -1679,10 +1738,19 @@ function publicAliasOf(value) {
         }
         if (!current && rows.length > 0) current = rows[0];
 
+        var orphanCount = snapshot && snapshot.dataLayer && snapshot.dataLayer.orphanDirs
+          ? snapshot.dataLayer.orphanDirs.length
+          : 0;
         var orphans =
-          DEMO_DATA_ROOT.orphans > 0
-            ? h('span', { className: 'hyd-tag warn' }, String(DEMO_DATA_ROOT.orphans) + ' ' + t('orphanNote'))
+          orphanCount > 0
+            ? h('span', { className: 'hyd-tag warn' }, String(orphanCount) + ' ' + t('orphanNote'))
             : null;
+        var rootPath =
+          snapshot && snapshot.paths && snapshot.paths.datasetsDir
+            ? snapshot.paths.datasetsDir
+            : DATA_HOME_LABEL;
+        var rootBytes =
+          snapshot && snapshot.dataLayer ? snapshot.dataLayer.datasetDirBytes : null;
 
         var table = h(
           'div',
@@ -1934,17 +2002,42 @@ function publicAliasOf(value) {
               'div',
               { className: 'hyd-databar' },
               h('span', { className: 'k' }, t('dataRoot')),
-              h('span', { className: 'hyd-mono' }, DEMO_DATA_ROOT.path),
+              h('span', { className: 'hyd-mono' }, rootPath),
               h('span', { className: 'sep' }, '·'),
-              h('span', null, t('registered') + ' ', h('b', null, String(DEMO_DATA_ROOT.datasets)), ' ' + t('kpiDatasets')),
+              h('span', null, t('registered') + ' ', h('b', null, String(source.length)), ' ' + t('kpiDatasets')),
               h('span', { className: 'sep' }, '·'),
-              h('span', null, t('diskUsage') + ' ', h('b', null, DEMO_DATA_ROOT.size || t('notMeasured'))),
+              h('span', null, t('diskUsage') + ' ', h('b', null, typeof rootBytes === 'number' ? formatBytesText(rootBytes) : t('notMeasured'))),
               orphans,
             ),
             orphans ? h('div', { className: 'hyd-orphan' }, t('orphanHint')) : null,
-            rows.length === 0
-              ? h('div', { className: 'hyd-empty' }, t('emptyFiltered'))
-              : h('div', { className: 'hyd-pane' }, table, detail),
+            download && download.job ? h(DownloadProgress, { t: t, job: download.job }) : null,
+            props.register && props.register.busy
+              ? h('div', { className: 'hyd-progress' }, h('div', { className: 'hyd-progress-h' }, h('b', null, t('regBusy'))))
+              : props.register && props.register.result
+                ? h(
+                    'div',
+                    {
+                      className:
+                        'hyd-progress ' + (props.register.result.ok ? 'ok' : 'bad'),
+                    },
+                    h(
+                      'div',
+                      { className: 'hyd-progress-h' },
+                      h(
+                        'b',
+                        null,
+                        props.register.result.ok
+                          ? t('regDone')
+                          : t('regFailed') + '：' + String(props.register.result.message || ''),
+                      ),
+                    ),
+                  )
+                : null,
+            source.length === 0 && props.offline
+              ? h('div', { className: 'hyd-empty' }, t('panelOffline'))
+              : rows.length === 0
+                ? h('div', { className: 'hyd-empty' }, t('emptyFiltered'))
+                : h('div', { className: 'hyd-pane' }, table, detail),
           ),
           dialog
             ? h(DataDialog, {
@@ -1952,6 +2045,21 @@ function publicAliasOf(value) {
                 mode: dialog,
                 onClose: function () {
                   setDialog(null);
+                },
+                onConfirm: function (kind, picked) {
+                  // 确认框的「确定」= 真的开始。两条路都走 Host 侧同一份实现：
+                  //   下载 → 后台任务（可看进度）；登记 → register_local 一次调用。
+                  if (kind === 'download' && picked && picked.picked && download) {
+                    download.start(picked.picked);
+                    return;
+                  }
+                  if (kind === 'add' && picked && picked.dir && props.register) {
+                    props.register.submit({
+                      id: idFromPath(picked.dir),
+                      path: picked.dir,
+                      kind: picked.kind,
+                    });
+                  }
                 },
               })
             : null,
@@ -2119,12 +2227,203 @@ function publicAliasOf(value) {
         );
       }
 
+      // ---- 真实数据通道（Host 端点 /hydrosystem/api） ----
+
+      // 面板只读宿主给的三样东西：快照、下载任务、任务进度。业务判断全在 Host 侧
+      // （src/panel/service.js），这里只做显示映射——同一件事不写两遍。
+      var API_BASE = '/hydrosystem/api';
+
+      function hasFetch() {
+        return typeof fetch === 'function';
+      }
+
+      function readBody(response) {
+        return response.json().then(function (body) {
+          if (!response.ok || !body || body.ok !== true) {
+            var message =
+              body && body.error && typeof body.error.message === 'string'
+                ? body.error.message
+                : String(response.status);
+            throw new Error(message);
+          }
+          return body;
+        });
+      }
+
+      function apiGet(path) {
+        return fetch(API_BASE + path, { headers: { accept: 'application/json' } }).then(readBody);
+      }
+
+      function apiPost(path, payload) {
+        return fetch(API_BASE + path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload || {}),
+        }).then(readBody);
+      }
+
+      // 名字不能叫 sizeText：模块里已有一个同名函数（公开数据集条目 → 体积文案），
+      // 函数声明会被提升，重名会让那个函数整体失效。
+      function formatBytesText(bytes) {
+        if (typeof bytes !== 'number' || !isFinite(bytes) || bytes < 0) return '—';
+        var units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+        var value = bytes;
+        var index = 0;
+        while (value >= 1024 && index < units.length - 1) {
+          value = value / 1024;
+          index += 1;
+        }
+        return (index === 0 ? String(value) : value.toFixed(value >= 100 ? 0 : 1)) + ' ' + units[index];
+      }
+
+      // 登记表一行 → 面板需要的形状。缺的字段显示「—」而不是编一个数字。
+      function adaptDataset(item) {
+        var range = '—';
+        if (item && item.timeRange && item.timeRange.length === 2) {
+          range = String(item.timeRange[0]) + ' ~ ' + String(item.timeRange[1]);
+        }
+        var step = '—';
+        if (item && item.timeUnits && item.timeUnits.length > 0) step = item.timeUnits.join(' / ');
+        return {
+          id: String((item && item.id) || ''),
+          name: String((item && item.id) || ''),
+          kind: String((item && item.kind) || 'other'),
+          reader: String((item && item.reader) || ''),
+          dataType: null,
+          path: String((item && item.path) || ''),
+          basins: item && typeof item.basinCount === 'number' ? item.basinCount : null,
+          range: range,
+          step: step,
+          ready: Boolean(item && item.ready === true),
+          missing: item && item.hints && item.hints.length ? item.hints : [],
+          variables: [],
+          basinsSample: [],
+          inspect: null,
+        };
+      }
+
+      // 快照：进面板取一次；下载完成后由调用方再取一次（不轮询，避免无意义流量）。
+      function useLiveData() {
+        var [state, setState] = React.useState({ loading: true, snapshot: null, error: null });
+        function refresh() {
+          if (!hasFetch()) {
+            setState({ loading: false, snapshot: null, error: 'no-fetch' });
+            return Promise.resolve(null);
+          }
+          return apiGet('/snapshot')
+            .then(function (body) {
+              setState({ loading: false, snapshot: body.snapshot, error: null });
+              return body.snapshot;
+            })
+            .catch(function (error) {
+              setState({ loading: false, snapshot: null, error: errorText(error) });
+              return null;
+            });
+        }
+        React.useEffect(function () {
+          void refresh();
+        }, []);
+        return { state: state, refresh: refresh };
+      }
+
+      // 登记（添加已有数据集）：一次性请求，没有进度可看。
+      function useRegister() {
+        var [busy, setBusy] = React.useState(false);
+        var [result, setResult] = React.useState(null);
+        function submit(payload) {
+          if (!hasFetch()) return Promise.resolve(null);
+          setBusy(true);
+          return apiPost('/register', payload)
+            .then(function (body) {
+              setResult({ ok: true, registered: body.registered, hints: body.hints });
+              setBusy(false);
+              return body;
+            })
+            .catch(function (error) {
+              setResult({ ok: false, message: errorText(error) });
+              setBusy(false);
+              return null;
+            });
+        }
+        return { busy: busy, result: result, submit: submit };
+      }
+
+      // 下载任务：起任务 + 每 1.5 秒问一次进度（只在 running 时轮询）。
+      function useDownloadJob(onFinished) {
+        var [job, setJob] = React.useState(null);
+        var [starting, setStarting] = React.useState(false);
+
+        function start(dataset) {
+          if (!hasFetch()) return;
+          setStarting(true);
+          apiPost('/download', { dataset: dataset })
+            .then(function (body) {
+              setJob(body.job || null);
+              setStarting(false);
+            })
+            .catch(function (error) {
+              setJob({ dataset: dataset, status: 'failed', error: { message: errorText(error) } });
+              setStarting(false);
+            });
+        }
+
+        var jobId = job && job.id ? job.id : '';
+        var jobStatus = job && job.status ? job.status : '';
+        React.useEffect(
+          function () {
+            if (jobId === '' || jobStatus !== 'running') return undefined;
+            var alive = true;
+            var timer = setInterval(function () {
+              apiGet('/job?id=' + encodeURIComponent(jobId))
+                .then(function (body) {
+                  if (!alive) return;
+                  setJob(body.job || null);
+                  if (body.job && body.job.status !== 'running' && typeof onFinished === 'function') {
+                    onFinished(body.job);
+                  }
+                })
+                .catch(function () {
+                  /* 进度问不到就等下一次；任务本身在 Host 侧照常跑 */
+                });
+            }, 1500);
+            return function () {
+              alive = false;
+              clearInterval(timer);
+            };
+          },
+          [jobId, jobStatus],
+        );
+
+        return { job: job, start: start, starting: starting };
+      }
+
       // ---- 外壳 ----
 
       function App() {
         var [lang, setLang] = React.useState(readLocale);
         var [tab, setTab] = React.useState('data');
         var t = translator(lang);
+        // 快照进面板取一次；下载结束后再取一次（数据是磁盘真状态，不轮询）。
+        var live = useLiveData();
+        var snapshot = live.state.snapshot;
+        var download = useDownloadJob(function () {
+          void live.refresh();
+        });
+        var register = useRegister();
+        React.useEffect(
+          function () {
+            if (register.result && register.result.ok) void live.refresh();
+          },
+          [register.result],
+        );
+        // 只有静态预览（没有 fetch）才显示演示数据；真实环境里没连上就是空的，
+        // 宁可显示「没连上」也不编造数据集。
+        var datasets =
+          snapshot !== null
+            ? snapshot.datasets.map(adaptDataset)
+            : hasFetch()
+              ? []
+              : DEMO_DATASETS;
 
         var tabs = [
           { id: 'data', label: t('tabData') },
@@ -2133,9 +2432,9 @@ function publicAliasOf(value) {
         ];
 
         var stats = [
-          { value: String(DEMO_DATASETS.length), label: t('kpiDatasets') },
-          { value: String(DEMO_CALIBRATIONS.length), label: t('kpiCalibs') },
-          { value: String(DEMO_PLOTS.length + DEMO_OTHERS.length), label: t('kpiArtifacts') },
+          { value: snapshot !== null ? String(datasets.length) : hasFetch() ? '—' : String(DEMO_DATASETS.length), label: t('kpiDatasets') },
+          { value: snapshot !== null ? String(0) : hasFetch() ? '—' : String(DEMO_CALIBRATIONS.length), label: t('kpiCalibs') },
+          { value: snapshot !== null ? String(snapshot.artifacts.total) : hasFetch() ? '—' : String(DEMO_PLOTS.length + DEMO_OTHERS.length), label: t('kpiArtifacts') },
         ];
 
         function pickLang(next) {
@@ -2181,7 +2480,7 @@ function publicAliasOf(value) {
                 'span',
                 { className: 'hyd-pill' },
                 t('statusEnv'),
-                h('b', null, t('envReady')),
+                h('b', null, !snapshot ? '—' : snapshot.env.ready ? t('envReady') : t('envPreparing')),
                 h(
                   'span',
                   { className: 'hyd-dots', title: t('domains') },
@@ -2221,7 +2520,16 @@ function publicAliasOf(value) {
             }),
           ),
           // 第三层：各模块自己的筛选条 + 内容
-          tab === 'data' ? h(DataTab, { t: t }) : null,
+          tab === 'data'
+            ? h(DataTab, {
+                t: t,
+                datasets: datasets,
+                snapshot: snapshot,
+                download: download,
+                register: register,
+                offline: live.state.error === 'no-fetch' || (!hasFetch()),
+              })
+            : null,
           tab === 'calib' ? h(CalibrationTab, { t: t }) : null,
           tab === 'artifacts' ? h(ArtifactsTab, { t: t }) : null,
         );
@@ -2336,6 +2644,10 @@ function publicAliasOf(value) {
           domains: DEMO_DOMAINS,
         },
         dialog: DataDialog,
+        apiBase: API_BASE,
+        adaptDataset: adaptDataset,
+        formatBytesText: formatBytesText,
+        hasFetch: hasFetch,
         publicCatalog: PUBLIC_DATASETS,
         publicGroups: PUBLIC_GROUPS,
         datasetTypes: DATASET_TYPES,

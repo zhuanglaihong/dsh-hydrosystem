@@ -17,11 +17,14 @@ import { join } from 'node:path'
 import { defaultRoots, normalizeConfig } from './config.normalize.js'
 import { createNodeIo } from './bridge/node-io.js'
 import { startAutoProvision } from './env/provision.js'
+import { createArtifactStore } from './artifacts/store.js'
 import { createDataContext } from './data/context.js'
+import { createPanelService } from './panel/service.js'
+import { registerPanelRoutes } from './panel/routes.js'
 import { registerSkillProvider } from './skills/index.js'
-import { registerHydrodataset } from './packages/hydrodataset/index.js'
+import { makeDatasetInvoker, registerHydrodataset } from './packages/hydrodataset/index.js'
 import { registerHydromodel } from './packages/hydromodel/index.js'
-import { registerHydroutils } from './packages/hydroutils/index.js'
+import { createEnvAdapter, registerHydroutils } from './packages/hydroutils/index.js'
 
 /**
  * 导出 Config 供 Loader 在激活时校验并填充默认值。
@@ -142,6 +145,21 @@ export function apply(ctx, config) {
         )
       }
     }
+
+    // 面板（侧栏 UI）：与工具**共用同一批实现**——环境看 `createEnvAdapter`、
+    // 登记表看 `hydro_dataset list`、下载看同一个 `download` 动作。面板自己不写业务。
+    // 宿主没有 `webServer` 时只 warn，工具照常可用（面板退化为静态骨架）。
+    const panelService = createPanelService({
+      config: resolved,
+      io,
+      env: createEnvAdapter({ config: resolved, io }),
+      data,
+      artifacts: createArtifactStore({ config: resolved, io }),
+      invoke: makeDatasetInvoker({ config: resolved, io }),
+      logger: io.logger,
+    })
+    const panelDisposer = registerPanelRoutes({ ctx, service: panelService, io })
+    if (panelDisposer !== null) disposers.push(panelDisposer, () => panelService.dispose())
 
     return () => {
       // 数据层先标记释放：未完成的启动准备不再继续写盘
