@@ -109,7 +109,7 @@ export const PUBLIC_SIZE_BYTES = Object.freeze({
   hysets: 24_452_493_309,
   bull: 2_228_193_887,
   estreams: 11_507_767_716,
-  simbi: 131_578_043,
+  simbi: 132_031_377,
 })
 
 /** 体积是近似值时（只对 lamah_ice 成立：HydroShare 页面只标 9.3 GB）。 */

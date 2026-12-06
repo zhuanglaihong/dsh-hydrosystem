@@ -447,7 +447,7 @@
     hysets: { bytes: 24452493309, source: 'osf:2023-update' },
     bull: { bytes: 2228193887, source: 'zenodo:10629809' },
     estreams: { bytes: 11507767716, source: 'zenodo:13961394' },
-    simbi: { bytes: 131578043, source: 'dataverse:ird' },
+    simbi: { bytes: 132031377, source: 'dataverse:ird' },
   };
 
   /**

@@ -300,7 +300,7 @@ test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清�
   assert.equal(measured.hysets, 24452493309);
   assert.equal(measured.bull, 2228193887);
   assert.equal(measured.estreams, 11507767716);
-  assert.equal(measured.simbi, 131578043);
+  assert.equal(measured.simbi, 132031377);
   assert.equal(measured.camels_dk, 1546393382);
   assert.equal(measured.camelsh, 4176462827);
   // 近似值必须标出来，别让人以为精确到字节（HydroShare 只写「9.3 GB」）。
