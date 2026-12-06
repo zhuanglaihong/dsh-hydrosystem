@@ -15,39 +15,53 @@
   var STRINGS = {
     zh: {
       appName: '水文工作台',
-      subtitle: '把流域数据、率定与产物放在一处：读数据、算指标、调参、出图，每一步都留痕可复用。',
-      demoTag: '演示数据',
       tabData: '数据',
       tabCalib: '模型率定',
       tabArtifacts: '产物',
       navAll: '全部',
       navPublic: '公开数据集',
       navSelfmade: '自制目录',
-      navConverged: '已收敛',
-      navUnconverged: '未收敛',
-      navPlot: '图',
-      navMetric: '指标',
-      navQc: '质检',
-      navSeries: '序列',
+      navStation: '站点数据',
       statusEnv: '环境',
       envReady: '已就绪',
-      envPreparing: '准备中',
-      envMissing: '未安装',
       domains: '能力域',
       kpiDatasets: '数据集',
       kpiCalibs: '率定',
       kpiArtifacts: '产物',
-      sectionSources: '数据源',
-      sectionSourcesHint: '只登记路径，不复制数据',
-      sectionNote: '登记过的数据目录；来源可以是公开数据集、自制目录或站点数据。未就绪会说明缺哪个文件。',
-      colId: 'id',
+      dataRoot: '数据根',
+      registered: '已登记',
+      diskUsage: '占用',
+      orphanNote: '个目录没登记',
+      orphanHint: '数据根下面还有目录没有登记。登记之后才能读，不然它们只是硬盘上的文件。',
+      kindPublic: '公开数据集',
+      kindSelfmade: '自制目录',
+      kindStation: '站点数据',
+      kindOther: '其他',
+      colDataset: '数据集',
       colKind: '类型',
       colBasins: '流域',
-      colRange: '时间范围',
+      colRange: '时间覆盖',
       colStatus: '状态',
       statusReady: '就绪',
       statusIncomplete: '缺文件',
-      missingPrefix: '缺 ',
+      fieldPath: '路径',
+      fieldReader: '读取器',
+      fieldBasins: '流域数',
+      fieldRange: '时间覆盖',
+      fieldStep: '时间步长',
+      fieldVars: '变量与单位',
+      colVar: '变量',
+      colUnit: '单位',
+      colMissing: '缺测',
+      fieldBasinsList: '流域',
+      fieldInspect: '体检结果',
+      inspectRows: '行数',
+      inspectMissing: '缺测',
+      inspectAnomalies: '异常项',
+      inspectNever: '还没体检过。让 agent 检查一次就会显示行数、缺测和异常项。',
+      fieldMissing: '缺少的文件',
+      missingFix: '补齐后重新检查就能读。自制数据集需要 timeseries/<步长>_units_info.json，以及 attributes.csv 里每个流域同名的 CSV。',
+      emptyFiltered: '这个分类下暂时没有内容。',
       sectionRecords: '率定记录',
       sectionRecordsHint: '按时间倒序',
       fieldPreset: '档位',
@@ -59,45 +73,58 @@
       sectionGallery: '图',
       sectionGalleryHint: '缩略图 · 点开看原图',
       sectionOthers: '指标与序列',
-      emptyFiltered: '这个分类下暂时没有内容。',
       emptyAll: '这里现在是空的。让 agent 做一次就有了。',
       unitCalls: '评估次数',
     },
     en: {
       appName: 'Hydrology Workbench',
-      subtitle: 'Basin data, calibration and artifacts in one place: read, score, tune, plot — every step reusable.',
-      demoTag: 'Demo data',
       tabData: 'Data',
       tabCalib: 'Calibration',
       tabArtifacts: 'Artifacts',
       navAll: 'All',
       navPublic: 'Public',
       navSelfmade: 'Self-made',
-      navConverged: 'Converged',
-      navUnconverged: 'Open',
-      navPlot: 'Plots',
-      navMetric: 'Metrics',
-      navQc: 'Quality',
-      navSeries: 'Series',
+      navStation: 'Station',
       statusEnv: 'Env',
       envReady: 'Ready',
-      envPreparing: 'Preparing',
-      envMissing: 'Missing',
       domains: 'Domains',
       kpiDatasets: 'Datasets',
       kpiCalibs: 'Calibrations',
       kpiArtifacts: 'Artifacts',
-      sectionSources: 'Data sources',
-      sectionSourcesHint: 'Paths only — data stays where it is',
-      sectionNote: 'Registered data directories. A source can be a public dataset, a self-made tree, or station data. Unready rows say which file is missing.',
-      colId: 'id',
+      dataRoot: 'Data root',
+      registered: 'Registered',
+      diskUsage: 'On disk',
+      orphanNote: 'unregistered dirs',
+      orphanHint: 'There are directories under the data root that were never registered. Until then they are just files on disk.',
+      kindPublic: 'Public',
+      kindSelfmade: 'Self-made',
+      kindStation: 'Station',
+      kindOther: 'Other',
+      colDataset: 'Dataset',
       colKind: 'Kind',
       colBasins: 'Basins',
-      colRange: 'Period',
+      colRange: 'Coverage',
       colStatus: 'Status',
       statusReady: 'Ready',
       statusIncomplete: 'Incomplete',
-      missingPrefix: 'missing ',
+      fieldPath: 'Path',
+      fieldReader: 'Reader',
+      fieldBasins: 'Basins',
+      fieldRange: 'Coverage',
+      fieldStep: 'Step',
+      fieldVars: 'Variables and units',
+      colVar: 'Variable',
+      colUnit: 'Unit',
+      colMissing: 'Missing',
+      fieldBasinsList: 'Basins',
+      fieldInspect: 'Health check',
+      inspectRows: 'Rows',
+      inspectMissing: 'Missing',
+      inspectAnomalies: 'Anomalies',
+      inspectNever: 'Not checked yet. Ask the agent to inspect it and rows, gaps and anomalies show up here.',
+      fieldMissing: 'Missing files',
+      missingFix: 'Fill these in and re-check. A self-made dataset needs timeseries/<step>_units_info.json plus one CSV per basin listed in attributes.csv.',
+      emptyFiltered: 'Nothing in this category yet.',
       sectionRecords: 'Calibration runs',
       sectionRecordsHint: 'newest first',
       fieldPreset: 'Preset',
@@ -109,7 +136,6 @@
       sectionGallery: 'Plots',
       sectionGalleryHint: 'thumbnail · click to open',
       sectionOthers: 'Metrics and series',
-      emptyFiltered: 'Nothing in this category yet.',
       emptyAll: 'Empty for now. Ask the agent for one run.',
       unitCalls: 'evaluations',
     },
@@ -142,11 +168,80 @@
 
   // ---------------- 演示数据（骨架阶段；接真实路由后整段删除） ----------------
 
+  // 数据根：真实路径是 <插件静态仓库>/dataset。这里只是把结构演示出来。
+  var DEMO_DATA_ROOT = { path: '~/.dsh/hydrosystem/dataset', datasets: 4, size: '1.6 GB', orphans: 1 };
+
+  // 一条记录对应一次「登记」（hydro_dataset list 的一行），字段与真实返回体同形：
+  // id / kind / reader / path / basins / range / step / ready / missing / variables / basinsSample / inspect。
   var DEMO_DATASETS = [
-    { id: 'camels_us', kind: 'public', basins: 671, range: '1980-01-01 ~ 2014-12-31', ready: true, missing: '' },
-    { id: 'accept-selfmade', kind: 'selfmade', basins: 2, range: '2005-01-01 ~ 2014-12-31', ready: true, missing: '' },
-    { id: 'accept-broken', kind: 'selfmade', basins: 2, range: '—', ready: false, missing: 'timeseries/1D_units_info.json' },
+    {
+      id: 'camels_us',
+      kind: 'public',
+      reader: 'camels_us',
+      path: '~/.dsh/hydrosystem/dataset/camels_us',
+      basins: 671,
+      range: '1980-01-01 ~ 2014-12-31',
+      step: '1D',
+      ready: true,
+      missing: [],
+      variables: [
+        { name: 'streamflow', unit: 'm³/s', missingPct: '8.7%' },
+        { name: 'prcp', unit: 'mm/d', missingPct: '0%' },
+        { name: 'pet', unit: 'mm/d', missingPct: '0%' },
+        { name: 'tmean', unit: '°C', missingPct: '0%' },
+      ],
+      basinsSample: ['01013500', '01022500', '01047000', '01052500', '02235200'],
+      inspect: { rows: '12 784', missing: '8.7%', anomalies: '0' },
+    },
+    {
+      id: 'accept-selfmade',
+      kind: 'selfmade',
+      reader: 'selfmade',
+      path: '~/.dsh/hydrosystem/dataset/accept-selfmade',
+      basins: 2,
+      range: '2005-01-01 ~ 2014-12-31',
+      step: '1D',
+      ready: true,
+      missing: [],
+      variables: [{ name: 'flow', unit: 'mm/d', missingPct: '0%' }],
+      basinsSample: ['acc_mid', 'acc_snow'],
+      inspect: { rows: '3 652', missing: '0%', anomalies: '0' },
+    },
+    {
+      id: 'accept-broken',
+      kind: 'selfmade',
+      reader: 'selfmade',
+      path: '~/.dsh/hydrosystem/dataset/accept-broken',
+      basins: 2,
+      range: '—',
+      step: '1D',
+      ready: false,
+      missing: ['timeseries/1D_units_info.json', 'timeseries/1D/acc_low.csv'],
+      variables: [],
+      basinsSample: [],
+      inspect: null,
+    },
+    {
+      id: 'station-demo',
+      kind: 'station',
+      reader: 'station',
+      path: '~/.dsh/hydrosystem/dataset/station-demo',
+      basins: 3,
+      range: '2016-01-01 ~ 2020-12-31',
+      step: '1h',
+      ready: true,
+      missing: [],
+      variables: [{ name: 'flow', unit: 'm³/s', missingPct: '2.1%' }],
+      basinsSample: ['01013500', '01022500', '01031500'],
+      inspect: { rows: '43 824', missing: '2.1%', anomalies: '3' },
+    },
   ];
+
+  var KIND_KEY = { public: 'kindPublic', selfmade: 'kindSelfmade', station: 'kindStation' };
+
+  function kindLabel(t, kind) {
+    return t(KIND_KEY[kind] || 'kindOther');
+  }
 
   var DEMO_CALIBRATIONS = [
     { model: 'gr4j', basin: '02464000', preset: 'fast', nse: 0.6284, calls: 642, converged: true, params: 'x1 997.3 · x2 -4.60 · x3 89.4', when: '2 小时前' },
@@ -197,8 +292,6 @@
       'background:var(--hyd-water);color:#fff;box-shadow:0 1px 2px rgba(0,0,0,.12);}' +
       '.hyd-brand-txt{min-width:0;}' +
       '.hyd-title{margin:0;font-size:21px;font-weight:700;letter-spacing:.01em;line-height:1.3;display:flex;align-items:center;gap:8px;}' +
-      '.hyd-badge{font-size:10.5px;font-weight:500;color:var(--hyd-mut);border:1px solid var(--hyd-line2);border-radius:999px;padding:1px 7px;}' +
-      '.hyd-subtitle{margin:3px 0 0;font-size:12px;color:var(--hyd-mut);line-height:1.6;max-width:640px;}' +
       '.hyd-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}' +
       '.hyd-seg{display:flex;align-items:center;border:1px solid var(--hyd-line2);border-radius:999px;background:var(--hyd-panel);overflow:hidden;}' +
       '.hyd-seg button{appearance:none;border:0;background:transparent;color:var(--hyd-mut);font:inherit;font-size:12px;' +
@@ -260,6 +353,40 @@
       'linear-gradient(180deg,transparent 56%,color-mix(in srgb,var(--hyd-brand) 16%,transparent) 56%);}' +
       '.hyd-thumb .cap{padding:6px 8px;font-size:11px;color:var(--hyd-mut);border-top:1px solid var(--hyd-line);' +
       'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
+      '.hyd-databar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--hyd-line);border-radius:11px;' +
+      'padding:8px 13px;background:var(--hyd-sunken);font-size:12px;color:var(--hyd-mut);}' +
+      '.hyd-databar .k{color:var(--hyd-cap);}' +
+      '.hyd-databar b{color:var(--hyd-fg);font-weight:600;font-variant-numeric:tabular-nums;}' +
+      '.hyd-databar .sep{color:var(--hyd-line2);}' +
+      '.hyd-orphan{margin-top:-10px;font-size:11.5px;color:var(--hyd-warn);}' +
+      '.hyd-pane{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(258px,1fr);gap:16px;align-items:start;}' +
+      '@media (max-width:760px){.hyd-pane{grid-template-columns:minmax(0,1fr);}}' +
+      '.hyd-tbl{border:1px solid var(--hyd-line);border-radius:11px;overflow:hidden;}' +
+      '.hyd-tbl .hyd-table td{border-bottom:1px solid var(--hyd-line);}' +
+      '.hyd-tbl .hyd-table tr:last-child td{border-bottom:0;}' +
+      '.hyd-tbl .hyd-table tbody tr{cursor:pointer;}' +
+      '.hyd-tbl .hyd-table tr.sel td{background:var(--hyd-sunken);}' +
+      '.hyd-tbl .hyd-table tr.sel td:first-child{box-shadow:inset 2px 0 0 var(--hyd-water);}' +
+      '.hyd-detail{border:1px solid var(--hyd-line);border-radius:11px;padding:13px 14px;display:flex;flex-direction:column;gap:13px;' +
+      'background:var(--hyd-panel);position:sticky;top:0;}' +
+      '.hyd-detail-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}' +
+      '.hyd-detail-h b{font-size:13.5px;}' +
+      '.hyd-fields{display:flex;flex-direction:column;gap:7px;}' +
+      '.hyd-field{display:grid;grid-template-columns:72px minmax(0,1fr);gap:10px;font-size:12px;align-items:baseline;}' +
+      '.hyd-field>span{color:var(--hyd-cap);}' +
+      '.hyd-field .hyd-mono{overflow-wrap:anywhere;}' +
+      '.hyd-mini{width:100%;border-collapse:collapse;font-size:11.5px;}' +
+      '.hyd-mini th{text-align:left;font-weight:500;color:var(--hyd-cap);padding:4px 6px;border-bottom:1px solid var(--hyd-line2);}' +
+      '.hyd-mini td{padding:5px 6px;border-bottom:1px solid var(--hyd-line);color:var(--hyd-fg2);}' +
+      '.hyd-mini tr:last-child td{border-bottom:0;}' +
+      '.hyd-mini .num{text-align:right;font-variant-numeric:tabular-nums;}' +
+      '.hyd-chipset{display:flex;flex-wrap:wrap;gap:5px;}' +
+      '.hyd-bchip{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;padding:2px 7px;' +
+      'border:1px solid var(--hyd-line2);border-radius:6px;color:var(--hyd-fg2);}' +
+      '.hyd-bchip.more{font-family:inherit;color:var(--hyd-cap);border-style:dashed;}' +
+      '.hyd-misslist{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px;}' +
+      '.hyd-misslist li{font-size:11.5px;}' +
+      '.hyd-misslist .hyd-mono{color:var(--hyd-bad);overflow-wrap:anywhere;}' +
       '.hyd-empty{border:1px dashed var(--hyd-line2);border-radius:11px;padding:26px;text-align:center;color:var(--hyd-cap);font-size:12px;}'
     );
   }
@@ -328,18 +455,202 @@
 
       // ---- 数据 ----
 
+      // 一行「字段 → 值」。数据页的详情面板全靠它排版。
+      function Field(props) {
+        return h(
+          'div',
+          { className: 'hyd-field' },
+          h('span', null, props.label),
+          h('div', { className: props.mono ? 'hyd-mono' : '' }, props.value),
+        );
+      }
+
+      // 数据页：上面一条「数据根」信息条，下面左表右详情。
+      // 左表回答「我有哪些数据」，右详情回答「这一份到底得了什么病、能读到什么」。
       function DataTab(props) {
         var t = props.t;
         var [filter, setFilter] = React.useState('all');
+        var [selected, setSelected] = React.useState(DEMO_DATASETS[0].id);
         var chips = [
           { id: 'all', label: t('navAll') },
           { id: 'public', label: t('navPublic') },
           { id: 'selfmade', label: t('navSelfmade') },
+          { id: 'station', label: t('navStation') },
         ];
         var rows = DEMO_DATASETS.filter(function (item) {
           return filter === 'all' ? true : item.kind === filter;
         });
-        return h(Frag,
+        // 选中的那行被筛选掉时，详情落到第一行，右半边不留空白。
+        var current = null;
+        for (var index = 0; index < rows.length; index += 1) {
+          if (rows[index].id === selected) current = rows[index];
+        }
+        if (!current && rows.length > 0) current = rows[0];
+
+        var orphans =
+          DEMO_DATA_ROOT.orphans > 0
+            ? h('span', { className: 'hyd-tag warn' }, String(DEMO_DATA_ROOT.orphans) + ' ' + t('orphanNote'))
+            : null;
+
+        var table = h(
+          'div',
+          { className: 'hyd-tbl' },
+          h(
+            'table',
+            { className: 'hyd-table' },
+            h(
+              'thead',
+              null,
+              h(
+                'tr',
+                null,
+                h('th', null, t('colDataset')),
+                h('th', null, t('colKind')),
+                h('th', null, t('colBasins')),
+                h('th', null, t('colRange')),
+                h('th', null, t('colStatus')),
+              ),
+            ),
+            h(
+              'tbody',
+              null,
+              rows.map(function (item) {
+                return h(
+                  'tr',
+                  {
+                    key: item.id,
+                    className: current && item.id === current.id ? 'sel' : '',
+                    onClick: function () {
+                      setSelected(item.id);
+                    },
+                  },
+                  h('td', null, h('span', { className: 'hyd-mono' }, item.id)),
+                  h('td', null, kindLabel(t, item.kind)),
+                  h('td', { className: 'num' }, String(item.basins)),
+                  h('td', { className: 'num' }, item.range),
+                  h(
+                    'td',
+                    null,
+                    h(StatusTag, { ready: item.ready, label: item.ready ? t('statusReady') : t('statusIncomplete') }),
+                  ),
+                );
+              }),
+            ),
+          ),
+        );
+
+        var detail = current
+          ? h(
+              'div',
+              { className: 'hyd-detail' },
+              h(
+                'div',
+                { className: 'hyd-detail-h' },
+                h('b', null, current.id),
+                h('span', { className: 'hyd-tag' }, kindLabel(t, current.kind)),
+                h(StatusTag, {
+                  ready: current.ready,
+                  label: current.ready ? t('statusReady') : t('statusIncomplete'),
+                }),
+              ),
+              h(
+                'div',
+                { className: 'hyd-fields' },
+                h(Field, { label: t('fieldPath'), value: current.path, mono: true }),
+                h(Field, { label: t('fieldReader'), value: current.reader, mono: true }),
+                h(Field, { label: t('fieldBasins'), value: String(current.basins) }),
+                h(Field, { label: t('fieldRange'), value: current.range }),
+                h(Field, { label: t('fieldStep'), value: current.step }),
+              ),
+              current.variables.length > 0
+                ? h(
+                    'div',
+                    null,
+                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('fieldVars'))),
+                    h(
+                      'table',
+                      { className: 'hyd-mini' },
+                      h(
+                        'thead',
+                        null,
+                        h(
+                          'tr',
+                          null,
+                          h('th', null, t('colVar')),
+                          h('th', null, t('colUnit')),
+                          h('th', { className: 'num' }, t('colMissing')),
+                        ),
+                      ),
+                      h(
+                        'tbody',
+                        null,
+                        current.variables.map(function (variable) {
+                          return h(
+                            'tr',
+                            { key: variable.name },
+                            h('td', null, h('span', { className: 'hyd-mono' }, variable.name)),
+                            h('td', null, variable.unit),
+                            h('td', { className: 'num' }, variable.missingPct),
+                          );
+                        }),
+                      ),
+                    ),
+                  )
+                : null,
+              current.basinsSample.length > 0
+                ? h(
+                    'div',
+                    null,
+                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('fieldBasinsList'))),
+                    h(
+                      'div',
+                      { className: 'hyd-chipset' },
+                      current.basinsSample.map(function (basin) {
+                        return h('span', { key: basin, className: 'hyd-bchip' }, basin);
+                      }),
+                      current.basins > current.basinsSample.length
+                        ? h(
+                            'span',
+                            { className: 'hyd-bchip more' },
+                            '+' + String(current.basins - current.basinsSample.length),
+                          )
+                        : null,
+                    ),
+                  )
+                : null,
+              current.ready
+                ? h(
+                    'div',
+                    null,
+                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('fieldInspect'))),
+                    current.inspect
+                      ? h(
+                          'div',
+                          { className: 'hyd-fields' },
+                          h(Field, { label: t('inspectRows'), value: current.inspect.rows }),
+                          h(Field, { label: t('inspectMissing'), value: current.inspect.missing }),
+                          h(Field, { label: t('inspectAnomalies'), value: current.inspect.anomalies }),
+                        )
+                      : h('div', { className: 'hyd-note' }, t('inspectNever')),
+                  )
+                : h(
+                    'div',
+                    null,
+                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('fieldMissing'))),
+                    h(
+                      'ul',
+                      { className: 'hyd-misslist' },
+                      current.missing.map(function (item) {
+                        return h('li', { key: item }, h('span', { className: 'hyd-mono' }, item));
+                      }),
+                    ),
+                    h('div', { className: 'hyd-note' }, t('missingFix')),
+                  ),
+            )
+          : null;
+
+        return h(
+          Frag,
           null,
           h(
             'div',
@@ -364,49 +675,19 @@
             { className: 'hyd-body' },
             h(
               'div',
-              { className: 'hyd-sec' },
-              h(SectionHead, { title: t('sectionSources'), hint: t('sectionSourcesHint') }),
-              rows.length === 0
-                ? h('div', { className: 'hyd-empty' }, t('emptyFiltered'))
-                : h(
-                    'table',
-                    { className: 'hyd-table' },
-                    h(
-                      'thead',
-                      null,
-                      h(
-                        'tr',
-                        null,
-                        h('th', null, t('colId')),
-                        h('th', null, t('colKind')),
-                        h('th', null, t('colBasins')),
-                        h('th', null, t('colRange')),
-                        h('th', null, t('colStatus')),
-                      ),
-                    ),
-                    h(
-                      'tbody',
-                      null,
-                      rows.map(function (item) {
-                        return h(
-                          'tr',
-                          { key: item.id },
-                          h('td', null, h('span', { className: 'hyd-mono' }, item.id)),
-                          h('td', null, item.kind === 'public' ? t('navPublic') : t('navSelfmade')),
-                          h('td', { className: 'num' }, String(item.basins)),
-                          h('td', { className: 'num' }, item.range),
-                          h(
-                            'td',
-                            null,
-                            h(StatusTag, { ready: item.ready, label: item.ready ? t('statusReady') : t('statusIncomplete') }),
-                            item.missing ? h('span', { className: 'hyd-missing' }, t('missingPrefix') + item.missing) : null,
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
-              h('div', { className: 'hyd-note' }, t('sectionNote')),
+              { className: 'hyd-databar' },
+              h('span', { className: 'k' }, t('dataRoot')),
+              h('span', { className: 'hyd-mono' }, DEMO_DATA_ROOT.path),
+              h('span', { className: 'sep' }, '·'),
+              h('span', null, t('registered') + ' ', h('b', null, String(DEMO_DATA_ROOT.datasets)), ' ' + t('kpiDatasets')),
+              h('span', { className: 'sep' }, '·'),
+              h('span', null, t('diskUsage') + ' ', h('b', null, DEMO_DATA_ROOT.size)),
+              orphans,
             ),
+            orphans ? h('div', { className: 'hyd-orphan' }, t('orphanHint')) : null,
+            rows.length === 0
+              ? h('div', { className: 'hyd-empty' }, t('emptyFiltered'))
+              : h('div', { className: 'hyd-pane' }, table, detail),
           ),
         );
       }
@@ -610,8 +891,7 @@
               h(
                 'div',
                 { className: 'hyd-brand-txt' },
-                h('h1', { className: 'hyd-title' }, t('appName'), h('span', { className: 'hyd-badge' }, t('demoTag'))),
-                h('p', { className: 'hyd-subtitle' }, t('subtitle')),
+                h('h1', { className: 'hyd-title' }, t('appName')),
               ),
             ),
             h(
@@ -750,6 +1030,10 @@
           others: DEMO_OTHERS,
           domains: DEMO_DOMAINS,
         },
+        kindLabel: function (kind) {
+          return kindLabel(translator('zh'), kind);
+        },
+        root: DEMO_DATA_ROOT,
         panelId: PANEL_ID,
         styleId: STYLE_ID,
         css: css,

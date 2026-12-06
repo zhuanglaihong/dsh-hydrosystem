@@ -113,10 +113,19 @@ test('TC-17-03c 图标是水流纹（SVG path），不再用「水」字', () =>
 test('TC-17-04 演示数据形状（骨架期硬编码，接真实路由时本用例同步删除）', () => {
   const { module } = loadClient();
   const demo = module.__test.demo;
-  assert.ok(demo.datasets.length >= 2);
+  assert.ok(demo.datasets.length >= 3);
   for (const item of demo.datasets) {
-    for (const field of ['id', 'kind', 'basins', 'range', 'ready']) assert.ok(field in item, `dataset 缺 ${field}`);
+    const fields = ['id', 'kind', 'reader', 'path', 'basins', 'range', 'step', 'ready', 'missing', 'variables', 'basinsSample'];
+    for (const field of fields) assert.ok(field in item, `dataset 缺 ${field}`);
+    assert.ok(Array.isArray(item.missing), 'missing 必须是数组');
+    assert.ok(Array.isArray(item.variables), 'variables 必须是数组');
+    for (const variable of item.variables) {
+      for (const field of ['name', 'unit', 'missingPct']) assert.ok(field in variable, `变量缺 ${field}`);
+    }
+    if (item.ready !== true) assert.ok(item.missing.length > 0, '未就绪的记录必须写明缺什么');
   }
+  const kinds = new Set(demo.datasets.map((item) => item.kind));
+  for (const kind of ['public', 'selfmade', 'station']) assert.ok(kinds.has(kind), `演示数据缺 ${kind} 类型`);
   assert.ok(demo.calibrations.length >= 2);
   for (const item of demo.calibrations) {
     for (const field of ['model', 'basin', 'preset', 'nse', 'calls']) assert.ok(field in item, `calibration 缺 ${field}`);
@@ -176,6 +185,30 @@ test('TC-17-06 slot 全挂时不抛异常（契约变化只 warn）', () => {
   };
   assert.doesNotThrow(() => module.apply(ctx));
   assert.ok(warnings.length >= 1);
+});
+
+test('TC-17-08 数据页是「信息条 + 左表右详情」结构，页头不再有副标题与演示标签', () => {
+  const { module } = loadClient();
+  const css = module.__test.css();
+  for (const rule of ['.hyd-databar{', '.hyd-pane{', '.hyd-detail{', '.hyd-misslist{', '.hyd-mini{', '.hyd-bchip{']) {
+    assert.ok(css.includes(rule), `样式缺 ${rule}`);
+  }
+  assert.ok(SOURCE.includes("className: 'hyd-databar'"), '必须渲染数据根信息条');
+  assert.ok(SOURCE.includes("className: 'hyd-pane'"), '必须是左右两栏');
+  assert.ok(SOURCE.includes("className: 'hyd-detail'"), '必须有详情面板');
+  assert.doesNotMatch(SOURCE, /hyd-badge|hyd-subtitle/, '页头不再有演示标签与副标题');
+  const { zh } = module.__test.strings;
+  assert.equal(zh.subtitle, undefined);
+  assert.equal(zh.demoTag, undefined);
+});
+
+test('TC-17-09 类型标签把三种 kind 翻成中文，未知回落到「其他」', () => {
+  const { module } = loadClient();
+  const label = module.__test.kindLabel;
+  assert.equal(label('public'), '公开数据集');
+  assert.equal(label('selfmade'), '自制目录');
+  assert.equal(label('station'), '站点数据');
+  assert.equal(label('whatever'), '其他');
 });
 
 test('TC-17-07 注册时抛错只 warn，不影响另一个 slot', () => {
