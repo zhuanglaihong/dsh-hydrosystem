@@ -231,11 +231,17 @@ test('TC-17-09 数据集类型：自动判断（默认）/ 公开 / 自制 / 其
   );
 });
 
-test('TC-17-09b 数据类型：自动判断 + hydrodatasource 的 11 个 reader，各有人话标签', () => {
+test('TC-17-09b 数据类型只留日常会用的 6 项，每项都有人话标签与说明', () => {
   const { module } = loadClient();
   const { zh } = module.__test.strings;
   const ids = Array.from(module.__test.dataTypes, (item) => item.id);
-  assert.equal(ids.length, 12, '自动判断 + 11 个 reader');
+  assert.equal(ids.length, 6, '只留 6 项：自动判断 + 5 种常见布局');
+  assert.deepEqual(ids, ['auto', 'selfmade', 'longterm', 'floodevent', 'station', 'rainfall']);
+  // 界面不再提供站网/GRDC/水库入流/预报/CRD —— 少了就不该留半截选项或文案。
+  for (const gone of ['forecast', 'tghydro', 'gages', 'grdc', 'rsvrinflow', 'crd']) {
+    assert.ok(!ids.includes(gone), `${gone} 不该再出现在下拉里`);
+    assert.equal(zh['helpDt_' + gone], undefined, `${gone} 的说明文案也该删掉`);
+  }
   assert.equal(ids[0], 'auto', '自动判断是默认值且排第一');
   for (const id of ids) {
     const label = module.__test.dataTypeLabel(id);
@@ -342,6 +348,34 @@ test('TC-17-14 下载列表：23 个能下、4 个只给发布页，名字是发
     assert.ok(home[item.id], `${item.id} 必须有发布页链接（下划线挂名字上）`)
   }
 })
+
+test('TC-17-16 待执行确认框：一句话说明 + 目标目录 + 提示词框 + 确定/取消', () => {
+  const { module } = loadClient();
+  const { zh, en } = module.__test.strings;
+  // 一行说清「谁执行、做什么、结果如何」——不再让用户自己把话转给 agent。
+  assert.ok(zh.pendingDownloadLead.includes('DSH Agent'));
+  assert.ok(zh.pendingDownloadLead.includes('下载到目标目录'));
+  assert.ok(zh.pendingDownloadLead.includes('自动登记'));
+  assert.ok(zh.pendingAddLead.includes('数据台账'));
+  // 目录必须带数据集名字（`~/.dsh/hydrosystem/dataset/<id>`），不能只是个根目录。
+  assert.ok(SOURCE.includes("var DATA_HOME_LABEL = '~/.dsh/hydrosystem/dataset'"));
+  assert.ok(SOURCE.includes("DATA_HOME_LABEL + '/' + String(picked"));
+  // 提示词框 + 最后一行「是否现在开始下载？」+ 两个按钮（确定是主按钮）。
+  assert.ok(SOURCE.includes("className: 'hyd-prompt'"));
+  assert.ok(SOURCE.includes("className: 'hyd-confirm'"));
+  assert.ok(SOURCE.includes("pending === 'add' ? t('confirmRegister') : t('confirmDownload')"));
+  const confirmIdx = SOURCE.indexOf("className: 'hyd-confirm'");
+  const seg = SOURCE.slice(confirmIdx, confirmIdx + 700);
+  assert.ok(seg.includes("className: 'hyd-btn ghost'"), '取消是次要按钮');
+  assert.ok(seg.includes("className: 'hyd-btn primary'"), '确定是主按钮');
+  assert.equal(zh.btnConfirm, '确定');
+  assert.equal(zh.btnCancel, '取消');
+  assert.equal(zh.confirmDownload, '是否现在开始下载？');
+  assert.ok(en.confirmDownload.toLowerCase().includes('download'));
+  // 旧文案（让用户自己转发）必须消失。
+  assert.equal(zh.pendingSay, undefined);
+  assert.equal(en.pendingSay, undefined);
+});
 
 test('TC-17-11b 添加已有数据集：可拖拽、也可点开系统目录选择框', async () => {
   const { module } = loadClient();

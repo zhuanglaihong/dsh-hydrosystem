@@ -10,8 +10,14 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
 const LANG = process.argv[2] === 'en' ? 'en' : 'zh';
 // 第三个参数可选 add / download：把对应的对话框一起渲出来。
-const DIALOG = process.argv[3] === 'add' || process.argv[3] === 'download' ? process.argv[3] : null;
-const OUT = new URL(`../.ui-preview/index-${LANG}${DIALOG ? '-' + DIALOG : ''}.html`, import.meta.url);
+// 可选：add / download 渲对话框；confirm / confirm-add 直接渲「待执行确认框」。
+const ARG = process.argv[3] || '';
+const PENDING = ARG === 'confirm' ? 'download' : ARG === 'confirm-add' ? 'add' : null;
+const DIALOG = PENDING ? (PENDING === 'add' ? 'add' : 'download') : ARG === 'add' || ARG === 'download' ? ARG : null;
+const OUT = new URL(
+  `../.ui-preview/index-${LANG}${ARG ? '-' + ARG : ''}.html`,
+  import.meta.url,
+);
 
 const FRAG = Symbol.for('hydrosystem.fragment');
 const React = {
@@ -95,6 +101,12 @@ const overlay = DIALOG
       module.__test.dialog({
         t: module.__test.translator(LANG),
         mode: DIALOG,
+        pending: PENDING,
+        // 预览用一份像样的样例，否则路径与名字是空占位。
+        picked: PENDING === 'download' ? 'camels_us' : null,
+        dir: PENDING === 'add' ? '/Users/you/data/my-basin' : '',
+        id: PENDING === 'add' ? 'my-basin' : '',
+        kind: PENDING === 'add' ? 'selfmade' : 'auto',
         onClose() {},
       }),
     )

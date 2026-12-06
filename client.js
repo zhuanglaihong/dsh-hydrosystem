@@ -111,12 +111,13 @@
       dropDone: '已取到路径',
       dropNameOnly: '拿到的是文件夹名「{name}」，宿主没给绝对路径，请在下面补全前缀。',
       helpHint: '点击查看说明',
-      moreTypes: '更多类型（{n}）',
-      fewerTypes: '收起多余类型',
-      pendingAddLead: '这一步由 agent 执行：它会把该目录登记进数据台账，只记录路径、不搬动文件。把下面这句话发给它即可。',
-      pendingDownloadLead: '这一步由 agent 执行：它会把数据下载到目标目录，完成后自动登记，左侧列表会多出一条。把下面这句话发给它即可。',
+      pendingAddLead: '会由 DSH Agent 调用工具执行：把该目录登记进数据台账，只记录路径、不搬动文件。',
+      pendingDownloadLead: '会由 DSH Agent 调用工具执行：下载到目标目录，完成后自动登记。',
       pendingTarget: '目标目录',
-      pendingSay: '发给 agent 的话',
+      pendingPrompt: '提示词',
+      confirmDownload: '是否现在开始下载？',
+      confirmRegister: '是否现在登记？',
+      btnConfirm: '确定',
       promptAddTemplate: '请把这个目录登记为数据集（{kind}）：{dir}',
       promptDownloadPrefix: '请帮我下载公开数据集 ',
       promptSizeTemplate: '（约 {size}）',
@@ -127,14 +128,8 @@
       dataTypeSelfmade: '自制数据集（attributes + 每流域一个 CSV）',
       dataTypeLongterm: '长序列',
       dataTypeFloodevent: '场次洪水',
-      dataTypeForecast: '预报',
       dataTypeStation: '测站',
-      dataTypeTghydro: 'TG 水文站网',
-      dataTypeGages: 'GAGES',
-      dataTypeGrdc: 'GRDC',
-      dataTypeRsvrinflow: '水库入流',
       dataTypeRainfall: '降雨',
-      dataTypeCrd: 'CRD',
       kindAuto: '自动判断',
       dataTypeAuto: '自动判断',
       detectedAlias: '已认出公开数据集 {id}。',
@@ -150,14 +145,8 @@
       helpDt_selfmade: '通用的自制布局。属性表 + 按流域拆的时序 CSV，最常用。',
       helpDt_longterm: '同自制布局，但允许很长的时间序列（几十年日值），适合长序列研究。',
       helpDt_floodevent: '一场一场洪水分开摆：每场一个目录，起止时间由事件清单给出。',
-      helpDt_forecast: '预报产品：同一时刻有多个预见期，读出来带 lead_step 维度。',
       helpDt_station: '测站台账：站号、坐标、所属河流这类站点信息，配合站点时序读取。',
-      helpDt_tghydro: 'TG 水文站网的河网拓扑：站点 + 上下游关系。',
-      helpDt_gages: 'GAGES-II 站点数据集的布局。',
-      helpDt_grdc: 'GRDC 全球径流数据库的原始文件布局。',
-      helpDt_rsvrinflow: '水库入流：一张宽表，每列一个水库。',
       helpDt_rainfall: '纯降雨数据，没有径流。',
-      helpDt_crd: '中国水库数据（CRD）的布局。',
       btnKnow: '知道了',
       homeLink: '去发布页',
       sizeUnknownProbe: '以发布页为准',
@@ -266,12 +255,13 @@
       dropDone: 'Path captured',
       dropNameOnly: 'Only the folder name「{name}」came through — the host hid the absolute path, so complete it below.',
       helpHint: 'Click for an explanation',
-      moreTypes: 'More types ({n})',
-      fewerTypes: 'Show fewer types',
-      pendingAddLead: 'The agent does this step: it registers the folder in the dataset ledger. Only the path is recorded; files are not moved. Send it the sentence below.',
-      pendingDownloadLead: 'The agent does this step: it downloads into the target folder and registers the dataset automatically, so a new row appears on the left. Send it the sentence below.',
+      pendingAddLead: 'DSH Agent runs this by calling the plugin tool: it registers the folder in the dataset ledger. Only the path is recorded; files are not moved.',
+      pendingDownloadLead: 'DSH Agent runs this by calling the plugin tool: it downloads into the target folder and registers the dataset when it finishes.',
       pendingTarget: 'Target folder',
-      pendingSay: 'Send this to the agent',
+      pendingPrompt: 'Prompt',
+      confirmDownload: 'Start the download now?',
+      confirmRegister: 'Register it now?',
+      btnConfirm: 'Confirm',
       promptAddTemplate: 'Please register this folder as a dataset ({kind}): {dir}',
       promptDownloadPrefix: 'Please download the public dataset ',
       promptSizeTemplate: ' (about {size})',
@@ -282,14 +272,8 @@
       dataTypeSelfmade: 'Self-made (attributes + one CSV per basin)',
       dataTypeLongterm: 'Long-term',
       dataTypeFloodevent: 'Flood event',
-      dataTypeForecast: 'Forecast',
       dataTypeStation: 'Station',
-      dataTypeTghydro: 'TG gauge network',
-      dataTypeGages: 'GAGES',
-      dataTypeGrdc: 'GRDC',
-      dataTypeRsvrinflow: 'Reservoir inflow',
       dataTypeRainfall: 'Rainfall',
-      dataTypeCrd: 'CRD',
       kindAuto: 'Auto',
       dataTypeAuto: 'Auto',
       detectedAlias: 'Recognised as public dataset {id}.',
@@ -305,14 +289,8 @@
       helpDt_selfmade: 'The generic self-made layout: attribute table plus per-basin CSV series.',
       helpDt_longterm: 'Same layout as self-made but for very long series (decades of daily values).',
       helpDt_floodevent: 'One folder per flood event, with an event list giving start and end times.',
-      helpDt_forecast: 'Forecast products: several lead times per timestamp, read with a lead_step dimension.',
       helpDt_station: 'Station tables: gauge id, coordinates, river — used with station time series.',
-      helpDt_tghydro: 'River network topology for TG stations: gauges plus upstream/downstream links.',
-      helpDt_gages: 'Layout of the GAGES-II station dataset.',
-      helpDt_grdc: 'Raw file layout of the GRDC global runoff database.',
-      helpDt_rsvrinflow: 'Reservoir inflow: one wide table, one column per reservoir.',
       helpDt_rainfall: 'Rainfall only, no streamflow.',
-      helpDt_crd: 'Layout of the Chinese Reservoir Dataset (CRD).',
       btnKnow: 'Got it',
       homeLink: 'Release page',
       sizeUnknownProbe: 'see release page',
@@ -612,30 +590,13 @@
     { id: 'selfmade', key: 'dataTypeSelfmade' },
     { id: 'longterm', key: 'dataTypeLongterm' },
     { id: 'floodevent', key: 'dataTypeFloodevent' },
-    { id: 'forecast', key: 'dataTypeForecast' },
     { id: 'station', key: 'dataTypeStation' },
-    { id: 'tghydro', key: 'dataTypeTghydro' },
-    { id: 'gages', key: 'dataTypeGages' },
-    { id: 'grdc', key: 'dataTypeGrdc' },
-    { id: 'rsvrinflow', key: 'dataTypeRsvrinflow' },
     { id: 'rainfall', key: 'dataTypeRainfall' },
-    { id: 'crd', key: 'dataTypeCrd' },
   ];
 
   function fillText(template, vars) {
     return String(template).replace(/\{(\w+)\}/g, function (all, key) {
       return vars && Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : all;
-    });
-  }
-
-  // 下拉默认只列日常会碰到的几种；站网/GRDC/水库入流/预报/CRD 这些收进「更多类型」，
-  // 免得一打开就是十二行。能力一个没少，只是先不吓人。
-  var DATA_TYPES_CORE = ['auto', 'selfmade', 'longterm', 'floodevent', 'station', 'rainfall'];
-
-  function coreDataTypes(showAll) {
-    if (showAll) return DATA_TYPES;
-    return DATA_TYPES.filter(function (item) {
-      return DATA_TYPES_CORE.indexOf(item.id) >= 0;
     });
   }
 
@@ -972,6 +933,10 @@ function publicAliasOf(value) {
       '.hyd-more:hover{color:var(--hyd-brand);}' +
       '.hyd-target{display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--hyd-mut);margin:2px 0 6px;}' +
       '.hyd-target code{font-size:11px;color:var(--hyd-ink2);word-break:break-all;}' +
+      '.hyd-prompt{display:flex;flex-direction:column;gap:5px;margin-top:4px;}' +
+      '.hyd-prompt .k{font-size:12px;color:var(--hyd-mut);}' +
+      '.hyd-confirm{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:16px;padding-top:13px;border-top:1px solid var(--hyd-line);font-size:12.5px;color:var(--hyd-ink2);}' +
+      '.hyd-confirm .acts{display:flex;gap:8px;flex-shrink:0;}' +
       '.hyd-help{display:inline-block;font-size:11px;color:var(--hyd-mut);background:none;border:0;padding:0;cursor:pointer;font-family:inherit;text-decoration:underline;text-underline-offset:2px;}' +
       '.hyd-help:hover{color:var(--hyd-brand);}' +
       '.hyd-modal-sub{z-index:30;background:rgba(15,20,28,.32);}' +
@@ -1320,22 +1285,23 @@ function publicAliasOf(value) {
       function DataDialog(props) {
         var t = props.t;
         var mode = props.mode;
-        var [dir, setDir] = React.useState('');
-        var [id, setId] = React.useState('');
+        // 同样只为静态预览：真实宿主不传这些初值。
+        var [dir, setDir] = React.useState(props.dir || '');
+        var [id, setId] = React.useState(props.id || '');
         var [idTouched, setIdTouched] = React.useState(false);
-        var [kind, setKind] = React.useState('auto');
+        var [kind, setKind] = React.useState(props.kind || 'auto');
         var [dataType, setDataType] = React.useState('auto');
         // 步长由目录自己决定（可能同时有 3h 和 1D），默认不声明 = 工具按实际存在的步长识别。
         var [help, setHelp] = React.useState(null);
         var [detected, setDetected] = React.useState('');
-        var [pending, setPending] = React.useState(null);
+        // `props.pending` 只给静态预览脚本用（真实宿主不传），这样确认框也能截图核对。
+        var [pending, setPending] = React.useState(props.pending || null);
         var [dropped, setDropped] = React.useState(null);
-        var [picked, setPicked] = React.useState(null);
+        var [picked, setPicked] = React.useState(props.picked || null);
         // 原生选择框拿不到时（浏览器访问 / 未授权）退到应用内浏览器。
         var [browsing, setBrowsing] = React.useState(false);
         // 宿主原话，排查「为什么弹不出系统选择框」用。
         var [pickReason, setPickReason] = React.useState('');
-        var [showAllTypes, setShowAllTypes] = React.useState(false);
 
         function pick(event) {
           return event && event.target ? event.target.value : '';
@@ -1419,12 +1385,27 @@ function publicAliasOf(value) {
               h('span', null, t('pendingTarget')),
               h('code', null, pendingTargetDir),
             ),
-            h('div', { className: 'hyd-hint' }, t('pendingSay')),
-            h('div', { className: 'hyd-code' }, code),
             h(
               'div',
-              { className: 'foot' },
-              h('button', { type: 'button', className: 'hyd-btn primary', onClick: props.onClose }, t('btnClose')),
+              { className: 'hyd-prompt' },
+              h('span', { className: 'k' }, t('pendingPrompt')),
+              h('div', { className: 'hyd-code' }, code),
+            ),
+            h(
+              'div',
+              { className: 'hyd-confirm' },
+              h('span', null, pending === 'add' ? t('confirmRegister') : t('confirmDownload')),
+              h(
+                'div',
+                { className: 'acts' },
+                h('button', { type: 'button', className: 'hyd-btn ghost', onClick: props.onClose }, t('btnCancel')),
+                // 真正触发要等宿主通道接上：那时这里会 POST 一次任务并开始显示进度。
+                h(
+                  'button',
+                  { type: 'button', className: 'hyd-btn primary', onClick: props.onClose },
+                  t('btnConfirm'),
+                ),
+              ),
             ),
           );
         } else if (mode === 'download') {
@@ -1610,22 +1591,9 @@ function publicAliasOf(value) {
                         setDataType(pick(event));
                       },
                     },
-                    coreDataTypes(showAllTypes).map(function (option) {
+                    DATA_TYPES.map(function (option) {
                       return h('option', { key: option.id, value: option.id }, t(option.key));
                     }),
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'hyd-more',
-                      onClick: function () {
-                        setShowAllTypes(!showAllTypes);
-                      },
-                    },
-                    showAllTypes
-                      ? t('fewerTypes')
-                      : fillText(t('moreTypes'), { n: DATA_TYPES.length - DATA_TYPES_CORE.length }),
                   ),
                 ),
             h(
