@@ -268,9 +268,12 @@ test('TC-17-10 数据页有两个数据入口：添加已有数据集 / 下载�
 test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清楚', () => {
   const { module } = loadClient();
   assert.equal(typeof module.__test.dialog, 'function');
-  // 表单里写的是 agent 真正会调的动作名，不是编的接口路径。
-  assert.ok(SOURCE.includes('register_local'));
-  assert.ok(SOURCE.includes('action: "download"'));
+  // 界面上不再出现工具名与参数（用户看不懂）；改成一句能直接发给 agent 的人话。
+  assert.ok(!SOURCE.includes('action: "download"'), '对话框里不能再暴露工具动作');
+  // `registerSnippet()` 保留下来给测试核对参数，但界面不再渲染它（见下一条断言之外）。
+  assert.ok(SOURCE.includes('promptAddTemplate'), '登记待执行态要产出人话请求');
+  assert.ok(SOURCE.includes('promptDownloadPrefix'), '下载待执行态要产出人话请求');
+  assert.ok(SOURCE.includes('pendingTarget'), '要写明数据实际落到哪个目录');
   // 下载候选：27 个公开数据集一个不少，且与 src/data/readers.js 的 PUBLIC_READERS 同集合。
   const catalog = module.__test.publicCatalog;
   assert.equal(catalog.length, 27);
@@ -281,7 +284,11 @@ test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清�
   const caravan = catalog.find((item) => item.id === 'caravan');
   assert.equal(caravan.bytes, 12515557400, 'caravan 必须写 Zenodo 实测字节数');
   assert.equal(caravan.auto, true);
-  assert.equal(catalog.filter((item) => item.auto).length, 1, '只有 caravan 能一键下载');
+  assert.equal(
+    Object.keys(module.__test.downloadable).filter((id) => module.__test.downloadable[id] === true).length,
+    23,
+    '23 个平台可解析的数据集都能下载',
+  );
   const camelsUs = catalog.find((item) => item.id === 'camels_us');
   assert.equal(camelsUs.bytes, 14565262987, 'CAMELS-US 用 Zenodo 实测字节数，不是估的分档');
   assert.equal(camelsUs.sizeSource, 'zenodo:15529996', '体积必须带出处，否则无法复核');
@@ -312,6 +319,10 @@ test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清�
   assert.deepEqual(noHome, [], '27 个公开数据集都要给出发布页地址');
   assert.ok(catalog.find((item) => item.id === 'camels_gb').home.startsWith('https://data-package.ceh.ac.uk/'));
   assert.ok(module.__test.strings.zh.sizeUnknownProbe.includes('发布页'));
+  // 三个模块名统一两个字。
+  assert.equal(module.__test.strings.zh.tabData, '数据');
+  assert.equal(module.__test.strings.zh.tabCalib, '模型');
+  assert.equal(module.__test.strings.zh.tabArtifacts, '产物');
 });
 
 test('TC-17-14 下载列表：23 个能下、4 个只给发布页，名字是发布页链接', async () => {

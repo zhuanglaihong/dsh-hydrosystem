@@ -9,6 +9,8 @@
   var PANEL_ID = 'hydrosystem';
   var STYLE_ID = 'hydrosystem-ui';
   var LOCALE_KEY = 'hydrosystem.locale';
+  // 下载落点：宿主的静态仓库下，一个数据集一个子目录（与 register_local 的默认值一致）。
+  var DATA_HOME_LABEL = '~/.dsh/hydrosystem/dataset';
 
   // ---------------- 文案 ----------------
 
@@ -16,7 +18,7 @@
     zh: {
       appName: '水文工作台',
       tabData: '数据',
-      tabCalib: '模型率定',
+      tabCalib: '模型',
       tabArtifacts: '产物',
       navAll: '全部',
       navPublic: '公开数据集',
@@ -89,7 +91,6 @@
       btnCancel: '取消',
       btnClose: '知道了',
       downloadHint: '下载会写进数据根下面的 dataset 目录。超过 1 GB 会先问你确认。',
-      pendingNote: '这一步还没接真实接口。现在由 agent 执行，它会调用下面这个动作：',
       sizeProbe: '下载时探测',
       sizeFrom: '来源',
       sizeProbeHint: '上游没有固定发行地址（现场取或手工下载），体积只能等下载时探测。',
@@ -109,7 +110,17 @@
       dropHint: '或点击此处选择文件夹',
       dropDone: '已取到路径',
       dropNameOnly: '拿到的是文件夹名「{name}」，宿主没给绝对路径，请在下面补全前缀。',
-      helpBtn: '这是什么？',
+      helpHint: '点击查看说明',
+      moreTypes: '更多类型（{n}）',
+      fewerTypes: '收起多余类型',
+      pendingAddLead: '这一步由 agent 执行：它会把该目录登记进数据台账，只记录路径、不搬动文件。把下面这句话发给它即可。',
+      pendingDownloadLead: '这一步由 agent 执行：它会把数据下载到目标目录，完成后自动登记，左侧列表会多出一条。把下面这句话发给它即可。',
+      pendingTarget: '目标目录',
+      pendingSay: '发给 agent 的话',
+      promptAddTemplate: '请把这个目录登记为数据集（{kind}）：{dir}',
+      promptDownloadPrefix: '请帮我下载公开数据集 ',
+      promptSizeTemplate: '（约 {size}）',
+      promptDownloadTail: '：先告诉我体积和预计耗时，我确认后再开始；下载完成后自动登记到数据台账。',
       helpDatasetType: '公开数据集＝上游已经发布、有固定格式的现成数据集（CAMELS、Caravan 这类）。自制数据集＝你自己按「attributes.csv + 每个流域一个 CSV」摆出来的目录。其余数据＝测站、场次洪水、预报、属性表这类静态数据，各自有一套现成格式。',
       helpDataType: '数据类型说的是「这份数据长什么样、该怎么读」，对应上游现成的读取器：长序列、场次洪水、测站、降雨……选错会读不出来或读成空。',
       publicNoType: '公开数据集自带格式，不用选数据类型。',
@@ -162,7 +173,7 @@
     en: {
       appName: 'Hydrology Workbench',
       tabData: 'Data',
-      tabCalib: 'Calibration',
+      tabCalib: 'Model',
       tabArtifacts: 'Artifacts',
       navAll: 'All',
       navPublic: 'Public',
@@ -235,7 +246,6 @@
       btnCancel: 'Cancel',
       btnClose: 'Got it',
       downloadHint: 'Files go under the dataset directory of the data root. Anything over 1 GB is confirmed with you first.',
-      pendingNote: 'This is not wired to a real endpoint yet. The agent performs it today by calling:',
       sizeProbe: 'probed at download',
       sizeFrom: 'Source',
       sizeProbeHint: 'Upstream publishes no fixed release URL (fetched live or downloaded by hand), so the size is only known at download time.',
@@ -255,7 +265,17 @@
       dropHint: 'or click here to choose a folder',
       dropDone: 'Path captured',
       dropNameOnly: 'Only the folder name「{name}」came through — the host hid the absolute path, so complete it below.',
-      helpBtn: 'What is this?',
+      helpHint: 'Click for an explanation',
+      moreTypes: 'More types ({n})',
+      fewerTypes: 'Show fewer types',
+      pendingAddLead: 'The agent does this step: it registers the folder in the dataset ledger. Only the path is recorded; files are not moved. Send it the sentence below.',
+      pendingDownloadLead: 'The agent does this step: it downloads into the target folder and registers the dataset automatically, so a new row appears on the left. Send it the sentence below.',
+      pendingTarget: 'Target folder',
+      pendingSay: 'Send this to the agent',
+      promptAddTemplate: 'Please register this folder as a dataset ({kind}): {dir}',
+      promptDownloadPrefix: 'Please download the public dataset ',
+      promptSizeTemplate: ' (about {size})',
+      promptDownloadTail: ' — tell me the size and the expected duration first, wait for my go-ahead, and register it in the dataset ledger when it finishes.',
       helpDatasetType: 'Public dataset: a published collection with a fixed layout (CAMELS, Caravan and friends). Self-made: a folder you assembled as attributes.csv plus one CSV per basin. Other data: stations, flood events, forecasts, attribute tables — each with its own laid-out format.',
       helpDataType: 'The data type says what the data looks like and how it must be read; it maps to an upstream reader — long-term, flood event, station, rainfall and so on. Picking the wrong one yields nothing or an empty dataset.',
       publicNoType: 'Public datasets carry their own layout, so no data type is needed.',
@@ -602,6 +622,23 @@
     { id: 'crd', key: 'dataTypeCrd' },
   ];
 
+  function fillText(template, vars) {
+    return String(template).replace(/\{(\w+)\}/g, function (all, key) {
+      return vars && Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : all;
+    });
+  }
+
+  // 下拉默认只列日常会碰到的几种；站网/GRDC/水库入流/预报/CRD 这些收进「更多类型」，
+  // 免得一打开就是十二行。能力一个没少，只是先不吓人。
+  var DATA_TYPES_CORE = ['auto', 'selfmade', 'longterm', 'floodevent', 'station', 'rainfall'];
+
+  function coreDataTypes(showAll) {
+    if (showAll) return DATA_TYPES;
+    return DATA_TYPES.filter(function (item) {
+      return DATA_TYPES_CORE.indexOf(item.id) >= 0;
+    });
+  }
+
   function dataTypeLabel(t, id) {
     for (var index = 0; index < DATA_TYPES.length; index += 1) {
       if (DATA_TYPES[index].id === id) return t(DATA_TYPES[index].key);
@@ -929,6 +966,12 @@ function publicAliasOf(value) {
       '.hyd-drop:hover .sub{text-decoration:underline;}' +
       // 「这是什么？」挂在标签正下方，做成下划线链接（不放折叠块里，避免和行内控件抢空间）。
       '.hyd-dialog .row .lab{display:flex;flex-direction:column;align-items:flex-start;gap:2px;}' +
+      '.hyd-label{font-size:12px;color:var(--hyd-mut);background:none;border:0;padding:0;cursor:pointer;font-family:inherit;text-decoration:underline;text-underline-offset:3px;text-decoration-style:dashed;}' +
+      '.hyd-label:hover{color:var(--hyd-brand);text-decoration-style:solid;}' +
+      '.hyd-more{margin-top:2px;font-size:11px;color:var(--hyd-mut);background:none;border:0;padding:0;cursor:pointer;font-family:inherit;text-decoration:underline;text-underline-offset:2px;align-self:flex-start;}' +
+      '.hyd-more:hover{color:var(--hyd-brand);}' +
+      '.hyd-target{display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--hyd-mut);margin:2px 0 6px;}' +
+      '.hyd-target code{font-size:11px;color:var(--hyd-ink2);word-break:break-all;}' +
       '.hyd-help{display:inline-block;font-size:11px;color:var(--hyd-mut);background:none;border:0;padding:0;cursor:pointer;font-family:inherit;text-decoration:underline;text-underline-offset:2px;}' +
       '.hyd-help:hover{color:var(--hyd-brand);}' +
       '.hyd-modal-sub{z-index:30;background:rgba(15,20,28,.32);}' +
@@ -1292,6 +1335,7 @@ function publicAliasOf(value) {
         var [browsing, setBrowsing] = React.useState(false);
         // 宿主原话，排查「为什么弹不出系统选择框」用。
         var [pickReason, setPickReason] = React.useState('');
+        var [showAllTypes, setShowAllTypes] = React.useState(false);
 
         function pick(event) {
           return event && event.target ? event.target.value : '';
@@ -1341,20 +1385,41 @@ function publicAliasOf(value) {
 
         var body;
         if (pending) {
+          // 用户看不懂工具名与参数，所以这里只说人话：一句可以直接发给 agent 的请求。
+          // 真正的动作名（register_local / download）由 agent 自己挑，界面不暴露。
+          var pickedEntry = picked ? PUBLIC_BY_ID[picked] || null : null;
+          var pendingTargetDir =
+            pending === 'add'
+              ? dir || '—'
+              : DATA_HOME_LABEL + '/' + String(picked || '<数据集 id>');
           var code;
           if (pending === 'add') {
-            // 公开数据集的 reader 必须留空（插件按 id 认），写上去反而会被拒，
-            // 所以这里按类型决定写不写——片段要和真实工具参数一致，不能糊。
-            // 步长不在这里让用户选：工具会读目录里实际存在的 timeseries/<步长>/。
-            code = registerSnippet({ id: id, dir: dir, kind: kind, dataType: dataType });
+            code = fillText(t('promptAddTemplate'), { kind: kindLabel(t, kind), dir: dir || '—' });
           } else {
-            code = 'hydro_dataset {\n  action: "download",\n  dataset: ' + JSON.stringify(String(picked || '<数据集 id>')) + '\n}';
+            code =
+              t('promptDownloadPrefix') +
+              String(picked || '') +
+              fillText(t('promptSizeTemplate'), {
+                size: pickedEntry && pickedEntry.bytes ? sizeText(pickedEntry) : t('sizeUnknownProbe'),
+              }) +
+              t('promptDownloadTail');
           }
           body = h(
             Frag,
             null,
             h('h3', null, pending === 'add' ? t('dialogAddTitle') : t('dialogDownloadTitle')),
-            h('div', { className: 'hyd-hint' }, t('pendingNote')),
+            h(
+              'div',
+              { className: 'hyd-hint' },
+              pending === 'add' ? t('pendingAddLead') : t('pendingDownloadLead'),
+            ),
+            h(
+              'div',
+              { className: 'hyd-target' },
+              h('span', null, t('pendingTarget')),
+              h('code', null, pendingTargetDir),
+            ),
+            h('div', { className: 'hyd-hint' }, t('pendingSay')),
             h('div', { className: 'hyd-code' }, code),
             h(
               'div',
@@ -1492,11 +1557,15 @@ function publicAliasOf(value) {
               h(
                 'div',
                 { className: 'lab' },
-                h('label', null, t('fieldDatasetTypeLabel')),
                 h(
                   'button',
-                  { type: 'button', className: 'hyd-help', onClick: function () { setHelp('datasetType'); } },
-                  t('helpBtn'),
+                  {
+                    type: 'button',
+                    className: 'hyd-label',
+                    title: t('helpHint'),
+                    onClick: function () { setHelp('datasetType'); },
+                  },
+                  t('fieldDatasetTypeLabel'),
                 ),
               ),
               h(
@@ -1521,11 +1590,15 @@ function publicAliasOf(value) {
                   h(
                     'div',
                     { className: 'lab' },
-                    h('label', null, t('fieldDataTypeLabel')),
                     h(
                       'button',
-                      { type: 'button', className: 'hyd-help', onClick: function () { setHelp('dataType'); } },
-                      t('helpBtn'),
+                      {
+                        type: 'button',
+                        className: 'hyd-label',
+                        title: t('helpHint'),
+                        onClick: function () { setHelp('dataType'); },
+                      },
+                      t('fieldDataTypeLabel'),
                     ),
                   ),
                   h(
@@ -1537,9 +1610,22 @@ function publicAliasOf(value) {
                         setDataType(pick(event));
                       },
                     },
-                    DATA_TYPES.map(function (option) {
+                    coreDataTypes(showAllTypes).map(function (option) {
                       return h('option', { key: option.id, value: option.id }, t(option.key));
                     }),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'hyd-more',
+                      onClick: function () {
+                        setShowAllTypes(!showAllTypes);
+                      },
+                    },
+                    showAllTypes
+                      ? t('fewerTypes')
+                      : fillText(t('moreTypes'), { n: DATA_TYPES.length - DATA_TYPES_CORE.length }),
                   ),
                 ),
             h(
