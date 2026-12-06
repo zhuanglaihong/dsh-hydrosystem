@@ -101,10 +101,18 @@ rev1 把它放在 `stateRoot/datasets/`（插件空间，卸载即消失）是�
 {
   action: 'download',
   dataset: string,
-  downloaded: { path, bytes, files, durationMs },
-  registered: { /* 同 register_local */ },
+  downloaded: {
+    path, bytes, files, durationMs,
+    zipPath,        // 下载目录（_download）或 null；压缩包通常已解压并删除
+    resumedFrom, skipped,
+    archives,       // 本次下载的压缩包个数
+    extractedFiles, // 解压出的文件数
+  },
+  registered: { /* 同 register_local；下载成功后自动登记，未确认时 null */ },
   requiresUserConsent: boolean,
   estimatedBytes: number | null,
+  largeDownload: boolean,
+  resumeSupported: boolean,
   hints: string[],
 }
 
@@ -248,7 +256,7 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | R4 | `id` 不匹配 `^[a-z0-9][a-z0-9._-]{0,63}$` → `INVALID_INPUT`（不静默规范化，避免两个不同输入撞成同一个 id） |
 | R5 | `remove` 只删登记表，不删数据；未登记的 id → `INVALID_INPUT` |
 | R6 | `download` 在 `confirm !== true` 时**不执行下载**，返回 `INVALID_INPUT` + 体积估算 + 许可提示（下载前必须用户确认） |
-| R7 | `download` 对非 caravan 的 id → `INVALID_INPUT`，message 说明 CAMELS 类需 aqua-fetch 在外部下载后用 `register_local` 登记 |
+| R7 | `download` 只对 `data/public-sources.js` 里 `DOWNLOADABLE_IDS`（23 个）成立；**4 个没有机器可读清单的（camels_cl / camels_fr / camels_se / camels_col）** → `INVALID_INPUT`，message 给出发布页并要求改用 `register_local` 登记（绝不假装能下） |
 | R8 | `create_template` 的 `path` 已存在 → `INVALID_INPUT`（不覆盖） |
 | R9 | `list` 在登记表目录不存在时返回 `items:[], total:0`，不抛错 |
 | R10 | `list` 遇到损坏 JSON → 跳过 + `skippedCorrupt++` + hints 含文件名 |
@@ -260,7 +268,9 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | R17 | **读取前的目录就绪预检**（rev4，真机事故）：`dataset_ops._construct_reader()` 对 `reader ∈ {selfmade, longterm}` 先跑 `_assert_layout_ready()`，缺件 → `INVALID_INPUT` + `details.missing` + hint（指向 `create_template`/`status`）。依据：未就绪数据集上 `hydro_series` 只会返回 `Error: StopIteration:`——上游 `set_data_source_describe()` 用 `next(...)` 找 units info，找不到就抛裸异常，用户完全无法定位 |
 | R22 | `download` 的体积必须来自上游真身；≥1 GiB 时 `largeDownload:true` 并要求把体积与预计耗时原样告知用户（见 §2.9） |
 | R23 | 断点续传由插件实现（Range + `.part`）：已完整 → 不联网；忽略 Range（200）→ 从头写而非追加；不完整 → `UPSTREAM_ERROR` 可重试且保留分片 |
-| R24 | 构造自带下载器的 reader（`caravan`）前必须确认目录已就绪，否则 `INVALID_INPUT` + 指路 `download`，不得因"看一眼"触发 GB 级下载 |
+| R24 | 构造自带下载器的 reader（`caravan`）前必须确认目录已就绪，否则 `INVALID_INPUT` + 指路 `download`，不得因"看一眼"触发 GB 级下载（`NETWORK_TOUCHING_READERS`） |
+| R25 | `download` 成功后**必须自动登记**（`registerLocalAction({action:'register_local', id, path})`），且登记前 `mkdir -p` 目标目录：否则用户会遇到「下完了但台账里没有」或「路径不存在」这种误导性错误 |
+| R26 | 下载走 `python/public_download.py`（标准库）：按平台公开 API 取清单（zenodo/figshare/dataverse/hydroshare/osf/direct）、HTTP Range 续传、解压后剥单层顶层目录、拒绝 `..` 与绝对路径成员、默认删压缩包省磁盘 |
 | R15b | **`status` 必须回 `supportedActions`**（`{catalog, series}`）：模型不该靠"调一次、看报错"反推这个数据集能干什么。表来自 `src/data/readers.js` 的 `actionsForReader()`，与 Python 侧 `_require_object_ids_support()` 必须一致（`grdc`/`crd`/`rsvrinflow` 没有 `read_object_ids`；`grdc`/`crd`/`rsvrinflow`/`station`/`forecast` 不走 `read_ts`） |
 
 ## 4. 错误与 hints
@@ -308,7 +318,8 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 | TC-11-17 | path 不存在（新建） | `create_template {path, timeUnit:'1D', basins:['b1','b2']}` | 创建 `attributes/attributes.csv`（表头 `basin_id,area` + 2 行）、`timeseries/1D/` 与 `timeseries/1D_units_info.json`；`rows:2` |
 | TC-11-18 | path 已存在 | `create_template` | `INVALID_INPUT` |
 | TC-11-19 | caravan，`confirm` 未给 | `download {dataset:'caravan'}` | `INVALID_INPUT` + `estimatedBytes` + 「需确认」；**无任何网络调用**（fake run 断言调用次数 0） |
-| TC-11-20 | `dataset:'camels_us'` | `download` | `INVALID_INPUT` + hint 提到 aqua-fetch |
+| TC-11-20 | `dataset:'camels_cl'` | `download` | `INVALID_INPUT` + hint 指向发布页与 `register_local` |
+| TC-11-23c | 23 个可下载 id 全量 / 4 个不可下载 id | `download` | 前者都返回 `requiresUserConsent:true`，后者全部 `INVALID_INPUT`（清单与 `public-sources.js` 同源断言） |
 | TC-11-21 | 登记表目录不可写（fake io 抛 EACCES） | `register_local` | `INTERNAL` |
 | TC-11-22 | schema 一致性 | 把 TC-11-01/09/12/17 的真实返回喂 `output.schema` | 全部通过（防 schema 与 logic 脱节） |
 
@@ -332,7 +343,7 @@ rev2 曾按「公开数据集走 `open_dataset`、自制/外部走直接构造�
 
 ## 7. 未决问题
 
-- Q1：`download` 首版只支持 caravan。CAMELS 系列经 aqua-fetch 在外部下载后 `register_local`。若用户希望插件内一键下载 CAMELS，P9 再做（要处理 aqua-fetch 的 API 与 10–20 GB 体积）。
+- Q1（已决）：`download` 不再依赖上游 `download_data_source`，改为自建 `public_download.py`，覆盖 23 个平台可解析的数据集；余 4 个只有论文/申请入口的给发布页。
 - Q2：**已决定并实现**——`basinCount` 只读 `attributes.csv` 行数（O(1)），`timeRange` 只读每个步长目录里**第一个** CSV 的首末行（O(1) 文件），不逐文件遍历；671 basin 的 CAMELS 也只是一次小 IO。代价是范围是"近似"（其他流域可能多几天），hint 里已如实说明。
 - Q3：登记表要不要支持 `fingerprint`（内容指纹）用于"数据变了"的提示？首版不做（成本高、收益低），靠 `status` 的 `updatedAt` 与用户自查。
 

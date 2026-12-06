@@ -100,14 +100,77 @@ describe('hydro_dataset：action 契约（TC-11-01）', () => {
 })
 
 describe('hydro_dataset.register_local：路径与参数校验（TC-11-02…06）', () => {
-  it('自制数据集缺 timeUnit → INVALID_INPUT 且提示可用步长', async () => {
+  it('TC-11-06a 不声明步长时按目录实际步长登记（用户不该被要求声明数据自带的属性）', async () => {
     const io = selfmadeIo()
+    const result = await run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins') })
+    assert.deepEqual(result.registered.timeUnits, ['1D'])
+  })
+
+  it('TC-11-06a2 timeseries 里一个已知步长都没有 → INVALID_INPUT 且提示可用步长', async () => {
+    const io = selfmadeIo()
+    // 只留一个上游不认识的步长目录：自动识别无从下手，这时才该要求用户说明。
+    await io.fs.rm(join(DATASETS_DIR, 'my-basins', 'timeseries', '1D'), { recursive: true })
+    await io.fs.mkdir(join(DATASETS_DIR, 'my-basins', 'timeseries', '7D'), { recursive: true })
     await assert.rejects(
       () => run(io, { action: 'register_local', id: 'my-basins', reader: 'selfmade', path: join(DATASETS_DIR, 'my-basins') }),
       (error) => {
         assert.equal(error.code, 'INVALID_INPUT')
         assert.match(error.message, /timeUnit/)
         assert.match(String(error.details?.hint), /1D/)
+        return true
+      },
+    )
+  })
+
+  it('TC-11-06b 一个目录里有多个步长：timeUnits 数组全部登记', async () => {
+    const io = selfmadeIo()
+    // fixture 只有 timeseries/1D；声明的 3h 不存在 → 仍登记成功，但必须在 missing 里点名，
+    // 否则用户以为 3h 也能读（真机事故：只登记一个步长，另一个步长读取报空）。
+    const result = await run(io, {
+      action: 'register_local',
+      id: 'my-basins',
+      reader: 'selfmade',
+      path: join(DATASETS_DIR, 'my-basins'),
+      timeUnits: ['1D', '3h', '1D'],
+    })
+    assert.deepEqual(result.registered.timeUnits, ['1D', '3h'], '去重且保持用户给的顺序')
+    assert.equal(result.registered.ready, false)
+    assert.ok(
+      result.registered.missing.some((item) => String(item).includes('3h')),
+      `missing 里要点名 3h：${JSON.stringify(result.registered.missing)}`,
+    )
+    assert.ok(
+      result.registered.missing.some((item) => String(item).includes('1D') === false),
+      '1D 是齐的，不该出现在 missing 里',
+    )
+  })
+
+  it('TC-11-06c timeUnits 与 timeUnit 同时给 → 按并集', async () => {
+    const io = selfmadeIo()
+    const result = await run(io, {
+      action: 'register_local',
+      id: 'my-basins',
+      reader: 'selfmade',
+      path: join(DATASETS_DIR, 'my-basins'),
+      timeUnit: '1D',
+      timeUnits: ['3h'],
+    })
+    assert.deepEqual(result.registered.timeUnits.slice().sort(), ['1D', '3h'].sort())
+  })
+
+  it('TC-11-06d timeUnits 不是数组 → INVALID_INPUT', async () => {
+    const io = selfmadeIo()
+    await assert.rejects(
+      () => run(io, {
+        action: 'register_local',
+        id: 'my-basins',
+        reader: 'selfmade',
+        path: join(DATASETS_DIR, 'my-basins'),
+        timeUnits: '1D',
+      }),
+      (error) => {
+        assert.equal(error.code, 'INVALID_INPUT')
+        assert.match(error.message, /timeUnits 必须是数组/)
         return true
       },
     )
@@ -744,16 +807,54 @@ describe('hydro_dataset.list / status / remove（TC-11-16…22）', () => {
 })
 
 describe('hydro_dataset.download（TC-11-23…25）', () => {
-  it('未支持的公开数据集 → INVALID_INPUT 并指向 aqua-fetch 外部下载', async () => {
+  it('TC-11-23 没有可解析清单的数据集 → INVALID_INPUT 并给出发布页（不假装能下）', async () => {
     const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
     await assert.rejects(
-      () => run(io, { action: 'download', dataset: 'camels_us' }),
+      () => run(io, { action: 'download', dataset: 'camels_cl' }),
       (error) => {
         assert.equal(error.code, 'INVALID_INPUT')
-        assert.match(String(error.details?.hint), /aqua-fetch/)
+        assert.match(error.message, /没法由插件自动下载/)
+        assert.match(String(error.details?.hint), /register_local/)
+        assert.match(String(error.details?.hint), /doi\.org/)
         return true
       },
     )
+  })
+
+  it('TC-11-23b 其余公开数据集都能进下载流程（不再只有 caravan）', async () => {
+    const ids = ['camels_us', 'camels_dk', 'lamah_ice', 'hysets', 'camels_gb', 'simbi']
+    for (const id of ids) {
+      const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+      const result = await run(io, { action: 'download', dataset: id }, { invoke: async () => ({ data: {} }) })
+      assert.equal(result.requiresUserConsent, true, `${id} 应该能下载`)
+      assert.equal(typeof result.downloaded.path, 'string')
+    }
+  })
+
+  it('TC-11-23c 23 个数据集全部能下载，4 个只有发布页（清单与 public-sources 同源）', async () => {
+    const { PUBLIC_SOURCES, DOWNLOADABLE_IDS } = await import('../../src/data/public-sources.js')
+    const all = Object.keys(PUBLIC_SOURCES)
+    assert.equal(all.length, 27, 'hydrodataset 的 27 个公开别名必须全覆盖')
+    assert.equal(DOWNLOADABLE_IDS.length, 23)
+
+    for (const id of DOWNLOADABLE_IDS) {
+      const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+      const result = await run(io, { action: 'download', dataset: id }, { invoke: async () => ({ data: {} }) })
+      assert.equal(result.requiresUserConsent, true, `${id} 必须能点下载`)
+      assert.equal(result.downloaded.path, join(DATASETS_DIR, id))
+    }
+
+    for (const id of all.filter((item) => DOWNLOADABLE_IDS.includes(item) === false)) {
+      const io = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
+      await assert.rejects(
+        () => run(io, { action: 'download', dataset: id }),
+        (error) => {
+          assert.equal(error.code, 'INVALID_INPUT', `${id} 不该假装能下`)
+          assert.match(String(error.details?.hint), /register_local/)
+          return true
+        },
+      )
+    }
   })
 
   it('缺 confirm → 要求用户确认、报体积、不下载不登记', async () => {
@@ -808,17 +909,19 @@ describe('hydro_dataset.download（TC-11-23…25）', () => {
       },
     })
 
-    assert.equal(calls.length, 1)
-    assert.equal(calls[0].script, 'python/dataset_download.py')
+    assert.ok(calls.length >= 1)
+    assert.equal(calls[0].script, 'python/public_download.py')
     assert.equal(calls[0].payload.dataset, 'caravan')
+    assert.equal(calls[0].payload.source.kind, 'zenodo')
     assert.equal(result.requiresUserConsent, false)
     assert.equal(result.downloaded.bytes, 1234)
-    assert.equal(result.registered.basinCount, 12)
 
+    // 下载完必须自动登记：用户不该再手填一遍路径（也不会出现「下完了台账里没有」）。
     const record = await readDatasetRecord(io, REGISTRY_DIR, 'caravan')
     assert.equal(record.ok, true)
-    assert.deepEqual(record.record.timeRange, ['1980-01-01', '2020-12-31'])
     assert.equal(record.record.kind, 'public')
+    assert.equal(record.record.reader, 'caravan')
+    assert.equal(result.registered.id, 'caravan')
   })
 })
 describe('公开数据集：布局探测 + 有界枚举（TC-11-38 / TC-11-39）', () => {

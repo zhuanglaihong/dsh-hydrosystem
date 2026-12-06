@@ -314,7 +314,25 @@ test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清�
   assert.ok(module.__test.strings.zh.sizeUnknownProbe.includes('发布页'));
 });
 
-test('TC-17-11b 添加已有数据集：可拖拽、也可点开系统目录选择框', () => {
+test('TC-17-14 下载列表：23 个能下、4 个只给发布页，名字是发布页链接', async () => {
+  const { module: app } = loadClient()
+  const catalog = app.__test.publicDatasets || app.__test.publicCatalog || []
+  assert.equal(catalog.length, 27, '公开数据集必须全量列出')
+
+  const home = app.__test.publicHome
+  const downloadable = app.__test.downloadable
+  assert.ok(downloadable, '__test 要暴露可下载清单，供测试与界面同源')
+  const ids = Object.keys(downloadable).filter((id) => downloadable[id] === true)
+  assert.equal(ids.length, 23, '23 个平台可解析的数据集都要能点下载')
+  for (const id of ['camels_cl', 'camels_fr', 'camels_se', 'camels_col']) {
+    assert.equal(downloadable[id], undefined, `${id} 上游没有机器可读清单，不能放假按钮`)
+  }
+  for (const item of catalog) {
+    assert.ok(home[item.id], `${item.id} 必须有发布页链接（下划线挂名字上）`)
+  }
+})
+
+test('TC-17-11b 添加已有数据集：可拖拽、也可点开系统目录选择框', async () => {
   const { module } = loadClient();
   const { zh } = module.__test.strings;
   assert.ok(SOURCE.includes("className: 'hyd-drop'"), '要有拖拽区');
@@ -324,13 +342,59 @@ test('TC-17-11b 添加已有数据集：可拖拽、也可点开系统目录选�
   assert.ok(SOURCE.includes('openDirectoryPicker'), '拖拽区点击要能打开目录选择框');
   assert.ok(SOURCE.includes("ctx.get('uiWorkspace')"), '绑定宿主的 uiWorkspace.pickDirectory');
   assert.ok(zh.dropPick.includes('选文件夹'));
-  // 宿主没有这个服务时必须是「什么都不发生」，不能假装选中了一个目录。
+  // 三态：picked / cancelled / unavailable —— 只有「没有选择框」才退到应用内浏览器。
   module.__test.setDirectoryPicker(null);
-  return module.__test.openDirectoryPicker().then((value) => {
-    assert.equal(value, null);
-    module.__test.setDirectoryPicker(() => Promise.resolve('/tmp/x'));
-    return module.__test.openDirectoryPicker().then((picked) => assert.equal(picked, '/tmp/x'));
+  const noService = await module.__test.openDirectoryPicker();
+  assert.equal(noService.status, 'unavailable');
+  module.__test.setDirectoryPicker(() => Promise.reject(new Error('directory picker failed: unavailable')));
+  return module.__test
+    .openDirectoryPicker()
+    .then((outcome) => {
+      // 原生选择框在纯浏览器访问时是 reject，不是「用户取消」——必须弹应用内浏览器兜底。
+      assert.equal(outcome.status, 'unavailable');
+      module.__test.setDirectoryPicker(() => Promise.resolve(null));
+      return module.__test.openDirectoryPicker();
+    })
+    .then((outcome) => {
+      assert.equal(outcome.status, 'cancelled', '用户主动取消不该再弹浏览器');
+      module.__test.setDirectoryPicker(() => Promise.resolve('/tmp/x'));
+      return module.__test.openDirectoryPicker();
+    })
+    .then((outcome) => {
+      assert.equal(outcome.status, 'picked');
+      assert.equal(outcome.path, '/tmp/x');
+    });
+});
+
+test('TC-17-11e 应用内目录浏览器：原生选择框不可用时也能浏览并选中', () => {
+  const { module } = loadClient();
+  const { zh } = module.__test.strings;
+  // 浏览器靠 uiWorkspace.listDirectory（host 侧 RPC），不依赖任何原生能力。
+  assert.ok(SOURCE.includes('listDirectory'), '要用 uiWorkspace.listDirectory 列目录');
+  assert.ok(SOURCE.includes('function DirectoryBrowser'), '要有应用内目录浏览器组件');
+  assert.ok(zh.browseUnavailable.includes('填完整路径'), '列不了目录时要给手填兜底');
+  assert.ok(zh.browsePickThis.includes('这个文件夹'));
+  const calls = [];
+  module.__test.setDirectoryLister((path) => {
+    calls.push(path);
+    return Promise.resolve({
+      path: path || '/Users/me',
+      home: '/Users/me',
+      crumbs: [{ name: 'me', path: '/Users/me' }],
+      entries: [{ name: 'data', path: '/Users/me/data' }],
+    });
   });
+  return module.__test.browseDirectory(undefined).then((listing) => {
+    assert.equal(listing.path, '/Users/me');
+    assert.equal(listing.entries[0].name, 'data');
+    assert.equal(calls.length, 1);
+    module.__test.setDirectoryLister(() => Promise.reject(new Error('nope')));
+    return module.__test.browseDirectory('/x');
+  }).then((listing) => {
+    assert.equal(listing, null, '列目录失败要返回 null，界面显示手填提示而不是转圈');
+    module.__test.setDirectoryLister(null);
+    return module.__test.browseDirectory('/y');
+  }).then((listing) => assert.equal(listing, null));
 });
 
 test('TC-17-11c 目录 → 数据集 id：自动起名，认出公开数据集别名', () => {
@@ -354,16 +418,21 @@ test('TC-17-11d 登记片段与真实工具参数逐条对齐（register_local �
   assert.ok(pub.includes('path: "/data/CAMELS_US"'));
   assert.ok(!pub.includes('reader:'), '公开数据集的 reader 必须留空');
   assert.ok(!pub.includes('kind:'), 'register_local 没有 kind 参数，写上去会被拒');
-  // 自动判断：落到通用自制布局，并且必须带步长（selfmade 需要 timeUnit）。
-  const auto = registerSnippet({ id: 'acc', dir: '/data/acc', kind: 'auto', dataType: 'auto', timeUnit: '1D' });
+  // 自动判断：落到通用自制布局；步长不选就不写，由工具按目录里实际有的步长识别。
+  const auto = registerSnippet({ id: 'acc', dir: '/data/acc', kind: 'auto', dataType: 'auto' });
   assert.ok(auto.includes('reader: "selfmade"'));
-  assert.ok(auto.includes('timeUnit: "1D"'), 'selfmade 必须带 timeUnit，否则登记直接报 INVALID_INPUT');
+  assert.ok(!auto.includes('timeUnit'), '不选步长时不该替用户编一个（工具会按目录识别）');
+  // 用户明确只登记其中几个步长时才写进去。
+  const narrowed = registerSnippet({ id: 'acc', dir: '/data/acc', kind: 'auto', dataType: 'selfmade', timeUnits: ['1D', '3h'] });
+  assert.ok(narrowed.includes('timeUnits: ["1D","3h"]'));
+  const single = registerSnippet({ id: 'acc', dir: '/data/acc', kind: 'auto', dataType: 'selfmade', timeUnits: ['1D'] });
+  assert.ok(single.includes('timeUnit: "1D"'));
   // 具体类型：读什么写什么；不需要步长的 reader 不写 timeUnit。
-  const station = registerSnippet({ id: 'st', dir: '/data/st', kind: 'other', dataType: 'station', timeUnit: '1D' });
+  const station = registerSnippet({ id: 'st', dir: '/data/st', kind: 'other', dataType: 'station' });
   assert.ok(station.includes('reader: "station"'));
   assert.ok(!station.includes('timeUnit:'), 'station 不需要步长，写上是噪音');
   // 选了「自动判断」但目录名本身是公开数据集：仍然不能写 reader。
-  const autoPublic = registerSnippet({ id: 'camels_us', dir: '/data/CAMELS_US', kind: 'auto', dataType: 'auto', timeUnit: '1D' });
+  const autoPublic = registerSnippet({ id: 'camels_us', dir: '/data/CAMELS_US', kind: 'auto', dataType: 'auto' });
   assert.ok(!autoPublic.includes('reader:'), '目录名命中公开别名时也不该写 reader');
   assert.ok(!autoPublic.includes('timeUnit:'));
   // 步长枚举与上游一致，只有这五种。

@@ -36,6 +36,12 @@ import {
 } from '../../../data/readers.js'
 import { probeDatasetRoot } from '../../../data/layout-probe.js'
 import {
+  PUBLIC_SIZE_APPROX,
+  PUBLIC_SIZE_BYTES,
+  downloadability,
+  sourceOf,
+} from '../../../data/public-sources.js'
+import {
   DATASET_ID_PATTERN,
   invalidDatasetIdReason,
   listDatasetRecords,
@@ -79,26 +85,11 @@ export const DATASET_CONCURRENCY = Object.freeze({
   remove: false,
 })
 
-/** `caravan` 是唯一能自动下载的别名（上游 `Caravan.__init__` 自带下载）。 */
-const AUTO_DOWNLOAD_READERS = Object.freeze(['caravan'])
-
 /**
- * 下载体积预估（字节）。**必须来自上游真身，不能凭印象。**
- *
- * `hydrodataset 0.3.0` 的 `Caravan` reader 把 URL 固化成
- * `https://zenodo.org/record/7944025/files/Caravan.zip`（源码注释写明「下载的是 0.3 版，
- * 1.6 版尚未接入」）。该文件在 Zenodo API 上的真实大小是 **12,515,557,400 字节（≈11.7 GiB）**，
- * 2026-12-03 实测。
- *
- * 历史上这里写的是 `400 * 1024 * 1024`（400 MB），比真身小 30 倍 —— 那会让用户以为
- * 「几百兆，随手点一下」，实际要下十几个 GB。这类数字必须现场查，不能估。
- *
- * 同批实测参考：Caravan 1.6 的 netCDF 包 24.78 GB、CSV 包 28.95 GB；上游文档分档：
- * CAMELS-CL/COL < 1 GB，CAMELS-AUS/BR 1–5 GB，CAMELS-US/LamaH-CE 10–20 GB，HYSETS > 30 GB。
+ * 构造这些 reader 会触网（`Caravan.__init__` 发现数据不在盘上就自己开始下载），
+ * 所以枚举流域数那种「顺手扫一眼」必须跳过——登记不该变成偷偷下 11.7 GiB。
  */
-const DOWNLOAD_ESTIMATE_BYTES = Object.freeze({
-  caravan: 12_515_557_400,
-})
+const NETWORK_TOUCHING_READERS = Object.freeze(['caravan'])
 
 /**
  * 「大文件」红线：超过这个体积必须在回复里**显式告诉用户**体积与预计耗时。
@@ -294,10 +285,15 @@ async function registerLocalAction(params, deps) {
   /** @type {string[]|null} */
   let timeUnits = null
   if (publicAlias !== true) {
-    const needsUnit = READERS_REQUIRING_TIME_UNIT.includes(reader)
-    if (needsUnit === true || (typeof params.timeUnit === 'string' && params.timeUnit !== '')) {
-      const unit = assertTimeUnit(params.timeUnit, reader)
-      timeUnits = [unit]
+    const requested = requestedTimeUnits(params)
+    if (requested.length > 0) {
+      timeUnits = requested.map((unit) => assertTimeUnit(unit, reader))
+    } else {
+      // 没指定就看目录：`timeseries/` 下有什么步长就登记什么，一个都没有才报错。
+      // 此前是无条件要求用户声明，但步长本来就是数据集自带的属性（可能同时有 3h 和 1D）。
+      const detected = await detectTimeUnits(deps.io, path)
+      if (detected.length > 0) timeUnits = detected
+      else if (READERS_REQUIRING_TIME_UNIT.includes(reader) === true) assertTimeUnit(undefined, reader)
     }
   }
 
@@ -369,7 +365,7 @@ async function registerLocalAction(params, deps) {
 
   // `caravan` 族构造 reader 会触发下载/触网（R21：不联网），阶段 B 对它们一律跳过。
   if (publicAlias === true && layoutVerified === true && scannedBasinCount === null
-      && AUTO_DOWNLOAD_READERS.includes(reader) === false) {
+      && NETWORK_TOUCHING_READERS.includes(reader) === false) {
     const budgetMs = Math.min(30_000, Math.max(5_000, Math.floor((deps.config.installTimeoutMs ?? 60_000) / 3)))
     if (typeof deps.invoke !== 'function') {
       hints.push('没有 Python 调用通道，本次没有枚举流域（basinCount 记为 null）。')
@@ -434,10 +430,6 @@ async function registerLocalAction(params, deps) {
     hints.push(`已登记 ${id}（reader=${reader}，时间步长 ${timeUnits[0]}）；目录 ${path} 只被记录，未被复制。`)
   } else {
     hints.push(`已登记 ${id}（reader=${reader}）；目录 ${path} 只被记录，未被复制。`)
-  }
-  if (params.timeUnit === undefined && READERS_REQUIRING_TIME_UNIT.includes(reader)) {
-    // assertTimeUnit 已经拦下这种情况，这里只是防御性说明
-    hints.push('未提供 timeUnit。')
   }
 
   return {
@@ -646,6 +638,23 @@ async function checkReadiness(io, { path, reader, publicAlias, timeUnits }) {
   }
   if (missing.length > 0) return { ready: false, missing, hints }
   return { ready: true, missing, hints }
+}
+
+/**
+ * 数据集目录里真实存在的时间步长。用户不该被要求声明「这个目录是什么步长」：
+ * `timeseries/3h` 与 `timeseries/1D` 并存是常态，目录本身已经给出答案。
+ */
+async function detectTimeUnits(io, path) {
+  let entries
+  try {
+    entries = await io.fs.readdir(join(path, 'timeseries'))
+  } catch {
+    return []
+  }
+  const names = (Array.isArray(entries) ? entries : []).map((entry) =>
+    typeof entry === 'string' ? entry : entry && typeof entry.name === 'string' ? entry.name : '',
+  )
+  return TIME_UNITS.filter((unit) => names.includes(unit))
 }
 
 /**
@@ -1200,21 +1209,25 @@ async function downloadAction(params, deps) {
     throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'download 必须提供 dataset（要下载的公开数据集 id）。')
   }
   const id = assertDatasetId(datasetId.trim())
-
-  if (AUTO_DOWNLOAD_READERS.includes(id) !== true) {
+  const source = sourceOf(id)
+  const can = downloadability(id)
+  if (can.downloadable !== true) {
     throw new HydroToolError(
       ERROR_CODES.INVALID_INPUT,
-      `数据集 ${id} 不支持自动下载（首版只支持 caravan）。`,
+      `${id} 没法由插件自动下载：${can.why ?? '没有可解析的文件清单。'}`,
       {
         details: {
-          hint: 'CAMELS 等数据集请先用 aqua-fetch 在外部下载，再用 {action:"register_local"} 登记目录——'
-            + '下载体积从数百 MB 到数 GB，且受各数据集许可约束。',
+          hint: can.home
+            ? `去发布页手动下载，然后用 {action:"register_local"} 登记目录：${can.home}`
+            : '请手动下载后用 {action:"register_local"} 登记目录。',
+          home: can.home,
         },
       },
     )
   }
 
-  const estimatedBytes = DOWNLOAD_ESTIMATE_BYTES[id] ?? null
+  const estimatedBytes = PUBLIC_SIZE_BYTES[id] ?? null
+  const approxSize = PUBLIC_SIZE_APPROX[id] === true
   const targetPath = join(deps.config.datasetsDir, id)
   const largeDownload = estimatedBytes !== null && estimatedBytes >= LARGE_DOWNLOAD_BYTES
   if (params.confirm !== true) {
@@ -1229,6 +1242,8 @@ async function downloadAction(params, deps) {
         zipPath: null,
         resumedFrom: 0,
         skipped: false,
+        archives: 0,
+        extractedFiles: 0,
       },
       registered: null,
       requiresUserConsent: true,
@@ -1236,10 +1251,12 @@ async function downloadAction(params, deps) {
       largeDownload,
       resumeSupported: true,
       hints: [
-        `下载 ${id} 约 ${formatBytes(estimatedBytes ?? 0)}，且受该数据集许可约束：`
-        + '请先向用户确认，再带 confirm:true 调用。',
+        estimatedBytes === null
+          ? `下载 ${id} 前查不到稳定体积（发布页没给机器可读的文件大小）：请先向用户说明「以下载时为准」。`
+          : `下载 ${id} 约 ${formatBytes(estimatedBytes)}${approxSize ? '（近似值）' : ''}，`
+            + '且受该数据集许可约束：请先向用户确认，再带 confirm:true 调用。',
         ...(largeDownload
-          ? [`这个体积（${formatBytes(estimatedBytes)}）**必须原样告诉用户**，`
+          ? [`这个体积（${formatBytes(estimatedBytes ?? 0)}）**必须原样告诉用户**，`
             + '并说明预计耗时（按 10 MB/s 约 '
             + `${Math.max(1, Math.round((estimatedBytes ?? 0) / (10 * 1024 * 1024) / 60))} 分钟起，`
             + '实际取决于网络），不要替用户决定。']
@@ -1258,36 +1275,21 @@ async function downloadAction(params, deps) {
   }
 
   const startedAt = Date.now()
-  // resume:插件自己按 Range 断点续传（上游下载器会把整个 zip 读进内存，11.7 GiB 会 OOM，
-  // 且大小不符就删文件重下）。压缩包补齐后仍交给上游解压，避免复制上游的目录布局知识。
-  const resume = params.resume === true
-  const result = await deps.invoke('python/dataset_download.py', {
+  // 自己下载：上游把整个 zip 读进内存（11.7 GiB 会 OOM），且大小不符就删文件重下。
+  // `public_download.py` 按各平台公开 API 解析清单 + Range 续传 + 解压 + 剥顶层目录。
+  const result = await deps.invoke('python/public_download.py', {
     dataset: id,
+    source,
     targetPath,
-    resume,
+    resume: params.resume !== false,
   }, { timeoutMs: deps.config.installTimeoutMs ?? 900_000 })
   const data = isPlainObject(result?.data) ? result.data : {}
   const durationMs = Date.now() - startedAt
 
-  const nowIso = new Date(deps.io.now()).toISOString()
-  const record = {
-    schemaVersion: 1,
-    id,
-    kind: 'public',
-    reader: id,
-    path: targetPath,
-    timeUnits: null,
-    variables: null,
-    basinCount: typeof data.basinCount === 'number' ? data.basinCount : null,
-    timeRange: Array.isArray(data.timeRange) ? data.timeRange.map(String) : null,
-    license: typeof data.license === 'string' ? data.license : null,
-    preparedAt: nowIso,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  }
-  await writeRegistryRecord(deps, record)
-
-  const downloadInfo = isPlainObject(data.download) ? data.download : null
+  // 下载完立刻按真实目录登记一次：用户不用再手填路径，也不会出现「下完了但台账里没有」。
+  // 先确保目录在（Python 正常会建；空包/中断时若不建，登记会报「路径不存在」这种误导性错误）。
+  await deps.io.fs.mkdir(targetPath, { recursive: true })
+  const registration = await registerLocalAction({ action: 'register_local', id, path: targetPath }, deps)
 
   return {
     action: 'download',
@@ -1298,36 +1300,41 @@ async function downloadAction(params, deps) {
       bytes: typeof data.bytes === 'number' ? data.bytes : 0,
       files: typeof data.files === 'number' ? data.files : 0,
       durationMs,
-      zipPath: typeof downloadInfo?.zipPath === 'string' ? downloadInfo.zipPath : null,
-      resumedFrom: typeof downloadInfo?.resumedFrom === 'number' ? downloadInfo.resumedFrom : 0,
-      skipped: downloadInfo?.skipped === true,
+      zipPath: typeof data.downloadDir === 'string' ? data.downloadDir : null,
+      resumedFrom: 0,
+      skipped: false,
+      archives: typeof data.archives === 'number' ? data.archives : 0,
+      extractedFiles: typeof data.extractedFiles === 'number' ? data.extractedFiles : 0,
     },
-    registered: {
-      id,
-      kind: 'public',
-      reader: id,
-      path: targetPath,
-      timeUnits: null,
-      ready: true,
-      // 下载路径由插件自己决定（<datasetsDir>/<id>），不存在"用户给错层级"的问题
-      resolvedFrom: null,
-      resolvedHow: 'as-given',
-      layoutVerified: false,
-      basinCount: record.basinCount,
-      timeRange: record.timeRange,
-      variables: null,
-      missing: [],
-    },
+    registered: registration.registered,
     requiresUserConsent: false,
     estimatedBytes,
     largeDownload,
-    hints: ['下载完成并已登记。'],
+    hints: [
+      '下载完成，已按真实目录自动登记。',
+      ...(registryHints(registration)),
+    ],
   }
 }
 
-/* ------------------------------------------------------------------ *
- * 校验与错误
- * ------------------------------------------------------------------ */
+/**
+ * 登记结果里的就绪提示。下载完可能仍然「未就绪」（例如发布包层级与 reader 不匹配），
+ * 这种情况必须原样说出来，不能因为"下载成功"就宣布可用。
+ *
+ * @param {Record<string, any>} registration
+ * @returns {string[]}
+ */
+function registryHints(registration) {
+  const registered = isPlainObject(registration?.registered) ? registration.registered : {}
+  const hints = []
+  if (registered.ready === false) {
+    const missing = Array.isArray(registered.missing) ? registered.missing : []
+    hints.push(`目录已登记但还没就绪，缺：${missing.join('、') || '未知项'}。`)
+  }
+  return hints
+}
+
+/* ------------------------------------------------------------------ */
 
 /**
  * @param {unknown} raw
@@ -1353,6 +1360,41 @@ function assertDatasetId(raw) {
   const reason = invalidDatasetIdReason(raw)
   if (reason !== null) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, reason)
   return /** @type {string} */ (raw)
+}
+
+/**
+ * @param {unknown} raw
+ * @param {string} reader
+ * @returns {string}
+ */
+/**
+ * 把 `timeUnit` / `timeUnits` 两种写法归一成数组。
+ *
+ * 为什么两种都收：`timeUnit` 是早期单值写法（大量脚本与测试在用），`timeUnits` 才是真实情况——
+ * 一个数据集目录下可以同时有 `timeseries/3h/` 和 `timeseries/1D/`，只登记一个会让另一个读不出来。
+ *
+ * @param {Record<string, any>} params
+ * @returns {string[]}
+ */
+function requestedTimeUnits(params) {
+  /** @type {string[]} */
+  const units = []
+  const push = (value) => {
+    if (typeof value !== 'string' || value.trim() === '') return
+    const unit = value.trim()
+    if (units.includes(unit) !== true) units.push(unit)
+  }
+  if (Array.isArray(params.timeUnits)) {
+    for (const item of params.timeUnits) push(item)
+  } else if (params.timeUnits !== undefined && params.timeUnits !== null) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      'timeUnits 必须是数组。',
+      { details: { hint: `例如 ["3h","1D"]；可选值：${[...TIME_UNITS].join(' / ')}` } },
+    )
+  }
+  push(params.timeUnit)
+  return units
 }
 
 /**

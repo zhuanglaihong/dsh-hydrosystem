@@ -291,6 +291,16 @@ const DOWNLOAD_BRANCH = {
           required: true,
           description: 'true 表示压缩包已完整、本次没有下载，只做了校验与解压。',
         },
+        archives: {
+          type: 'integer',
+          required: true,
+          description: '本次下载的压缩包个数（下载后默认解压并删除压缩包以省磁盘）。',
+        },
+        extractedFiles: {
+          type: 'integer',
+          required: true,
+          description: '从压缩包里解压出的文件数；没有压缩包时为 0。',
+        },
       },
     },
     registered: {
@@ -376,7 +386,14 @@ export function createDatasetToolDefinition(deps) {
       timeUnit: {
         type: 'string',
         enum: [...TIME_UNITS],
-        description: `时间步长（注意大小写：${TIME_UNITS.join(' / ')}）。selfmade/longterm/floodevent 必填。`,
+        description: `时间步长（注意大小写：${TIME_UNITS.join(' / ')}）。selfmade/longterm/floodevent 必填；`
+          + '一个目录下有多个步长时改用 timeUnits。',
+      },
+      timeUnits: {
+        type: 'array',
+        items: { type: 'string', enum: [...TIME_UNITS] },
+        description: '时间步长列表（同一数据集包含多个步长时用，如 ["3h","1D"]）。'
+          + `可选值：${TIME_UNITS.join(' / ')}。与 timeUnit 同时给时按并集处理。`,
       },
       basins: {
         type: 'array',

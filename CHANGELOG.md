@@ -13,7 +13,8 @@
 - 数据页改成「数据根信息条 + 左表右详情」；右上角两个入口：**添加已有数据集**与**下载公开数据集**（超过 1 GB 会先确认）。这两个动作现在还没接接口，对话框会把 agent 真正要调的动作原样写出来（参数名与 `hydro_dataset` 一致）。
 - 下载对话框列出全部 **27 个公开数据集**（按 CAMELS / CAMELSH / Caravan / LamaH / 其他分组），体积全部取自发布页的**实测字节数**（`node scripts/probe-dataset-sizes.mjs` 可复跑）：21 个查到精确值（CAMELS-US 13.6 GiB、LamaH-CE 15.2 GiB、HYSETS 22.8 GiB、GRDC-Caravan 15.3 GiB、EStreams 10.7 GiB…），1 个只能拿到近似值（LamaH-Ice 用 HydroShare 页面标的 9.3 GB，显示成 `≈`），剩 6 个上游只给论文、没有体积接口（CAMELS-CL / CAMELS-COL / CAMELS-FR / CAMELS-GB / CAMELS-SE / CAMELSH-KR），界面写「以发布页为准」。悬停可看来源记录号。
 - 体积这次是真的查过了：**21 个精确字节数、1 个近似（LamaH-Ice 页面只标 9.3 GB）、剩 6 个上游没有体积接口**（CAMELS-CL / COL / FR / GB / SE / CAMELSH-KR，显示「以发布页为准」并给链接）。`node scripts/probe-dataset-sizes.mjs` 可复跑（Zenodo 需带 UA、dataverse 用 Range 读 `content-range`、GEUS 的文件 id 会漂所以按 persistentId 现列）。
-- **每个公开数据集都给了「去发布页」链接**。现在插件能一键下载的只有 caravan（上游 `hydrodataset` 自己也只对少数数据集实现了 `download_data_source`），其余 26 个原本是一句「需外部下载」的死标签，点了没有任何出路；现在可以直接跳到 Zenodo / figshare / HydroShare / OSF / CEH 的发布页自行下载，回来再用「添加已有数据集」登记。
+- **27 个公开数据集里 23 个现在能一键下载，下载完整后自动登记**（以前只有 caravan）。不再依赖上游的下载器——`hydrodataset` 只给 5 个类实现了 `download_data_source`，其它一律「请自己下」。插件改为直接读各平台的公开 API 取文件清单：Zenodo（21 个）、figshare（CAMELS-NZ）、dataverse（CAMELS-DK、SIMBI）、HydroShare（LamaH-Ice）、OSF（HYSETS）、CEH 直链（CAMELS-GB）。下载支持**断点续传**（HTTP Range），压缩包解压后自动剥掉单层顶层目录、删压缩包省磁盘，结束后立刻按真实目录 `register_local`——不会出现「下完了但台账里没有」。剩下 4 个（CAMELS-CL / FR / SE / COL）上游只给论文或申请入口、机器无法下载，界面上照给发布页链接但不放假按钮。
+- **发布页链接挂到数据集名字上**（下划线形式），右侧统一只留「下载」按钮，不再把两种动作混在一列里比。
 - 添加对话框两条路并存：**把文件夹拖进来**，或者**点一下弹系统目录选择框**（走宿主的 `uiWorkspace.pickDirectory`）。修掉一个真 bug：以前是在插件加载时把该服务取一次存下来，而那时服务可能还没就绪，存到的 `undefined` 让点击静默失败；现在**每次点击时现取**，拿不到就退回拖拽/手填，不假装弹出过。
 - **不再让用户填数据集名字**：id 自动从目录名生成（目录里带公开数据集别名如 `CAMELS_US` 时直接认出来并给一句提示）。要改名就点数据列表里的**显示名**——只改这台机器上的叫法，存在 localStorage，磁盘上的文件夹名一个字节都不动。
 - 数据集类型多了**自动判断**并作为默认项（拿不准就不必先选）；数据类型也有自动判断（落到通用自制布局 `attributes/ + timeseries/<步长>/`）。选了需要步长的类型时会多出一个**时间步长**下拉（1h/3h/1D/8D/1M）。

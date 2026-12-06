@@ -79,7 +79,7 @@
       dialogAddTitle: '添加已有数据集',
       dialogDownloadTitle: '下载公开数据集',
       fieldDir: '目录路径',
-      fieldDirHint: '只登记，不复制也不移动。登记时插件会自己上溯到真正的数据集根——拖 CAMELS 的某个子目录也能定位。',
+      fieldDirHint: '只登记，不搬文件。',
       fieldId: '数据集 id',
       fieldIdHint: '这份数据以后就叫这个名字：读它、算指标、画图都用它。公开数据集必须用它自己的名字。',
       fieldDatasetTypeLabel: '数据集类型',
@@ -101,18 +101,18 @@
       groupOther: '其他',
       caravanNote: '全球集合 · 上游固化的下载地址',
       autoDownload: '可一键下载',
-      externalOnly: '需外部下载',
+      externalOnly: '需手工下载',
+      externalWhy: '上游只给论文或申请入口，机器下不了；点名字去发布页。',
       downloadIntro: '共 27 个公开数据集，体积都是发布页上的真实值。现在只有 caravan 能在这里一键下载；其余 26 个请从「去发布页」下好后，再用「添加已有数据集」登记目录。',
       externalHint: '外部下载（例如用 aqua-fetch）之后，回到数据页点「添加已有数据集」把目录登记进来。',
       dropTitle: '把数据文件夹拖进来',
-      dropHint: '拖进来，或者点一下这里选文件夹。宿主没给出绝对路径时，把路径粘到下面的输入框。',
+      dropHint: '拖进来，或点一下选文件夹。',
       dropDone: '已取到路径',
       dropNameOnly: '拿到的是文件夹名「{name}」，宿主没给绝对路径，请在下面补全前缀。',
       helpBtn: '这是什么？',
       helpDatasetType: '公开数据集＝上游已经发布、有固定格式的现成数据集（CAMELS、Caravan 这类）。自制数据集＝你自己按「attributes.csv + 每个流域一个 CSV」摆出来的目录。其余数据＝测站、场次洪水、预报、属性表这类静态数据，各自有一套现成格式。',
       fieldDatasetTypeHint: '决定插件用什么方式去认这个目录。',
       helpDataType: '数据类型说的是「这份数据长什么样、该怎么读」，对应上游现成的读取器：长序列、场次洪水、测站、降雨……选错会读不出来或读成空。',
-      fieldDataTypeHint: '认不出来时按目录结构猜一个最接近的。',
       publicNoType: '公开数据集自带格式，不用选数据类型。',
       dataTypeSelfmade: '自制数据集（attributes + 每流域一个 CSV）',
       dataTypeLongterm: '长序列',
@@ -127,9 +127,9 @@
       dataTypeCrd: 'CRD',
       kindAuto: '自动判断',
       dataTypeAuto: '自动判断',
-      detectedAlias: '已认出这是公开数据集 {id}，会用它的名字登记。',
+      detectedAlias: '已认出公开数据集 {id}。',
       fieldTimeUnit: '时间步长',
-      fieldTimeUnitHint: '数据文件里没写步长时才要选；1D 是最常见的日值。',
+      fieldTimeUnitHint: '不选就按目录里实际有的步长识别；要只登记其中几个时才点。',
       helpTitleDatasetType: '数据集类型是什么？',
       helpIntroDatasetType: '决定这份数据「从哪来」。选不定就留自动判断——插件会按目录结构认。',
       helpKind_auto: '不知道从哪来、也懒得挑时用。插件先看目录名是不是公开数据集，再看目录骨架猜一个最接近的类型。',
@@ -156,6 +156,12 @@
       renameHint: '点名字可改显示名，只影响这里，不动真实文件夹。',
       colName: '名称',
       dropPick: '点这里选文件夹…',
+      browseTitle: '选择文件夹',
+      browseHome: '主目录',
+      browseLoading: '正在列目录…',
+      browseEmpty: '这个目录下没有子文件夹。',
+      browseUnavailable: '这台机器无法列目录，请在下面直接填完整路径。',
+      browsePickThis: '选择这个文件夹',
     },
     en: {
       appName: 'Hydrology Workbench',
@@ -223,7 +229,7 @@
       dialogAddTitle: 'Add an existing dataset',
       dialogDownloadTitle: 'Download a public dataset',
       fieldDir: 'Directory',
-      fieldDirHint: 'Nothing is copied or moved. On registration the plugin walks up to the real dataset root — dropping a CAMELS subfolder still works.',
+      fieldDirHint: 'Registers in place; nothing is moved.',
       fieldId: 'Dataset id',
       fieldIdHint: 'This name is how you refer to the data later: reading, metrics and plots all use it. Public datasets must keep their own name.',
       fieldDatasetTypeLabel: 'Dataset type',
@@ -245,18 +251,18 @@
       groupOther: 'Others',
       caravanNote: 'Global collection · download URL pinned upstream',
       autoDownload: 'One-click',
-      externalOnly: 'Download outside',
+      externalOnly: 'Manual only',
+      externalWhy: 'Upstream only offers a paper or request page, so it cannot be fetched automatically.',
       downloadIntro: 'All 27 public datasets are listed. Only caravan can be downloaded here today; the other 26 need to be fetched outside and then registered as a directory.',
       externalHint: 'Fetch it outside (e.g. with aqua-fetch), then register the folder with "Add existing dataset".',
       dropTitle: 'Drop a data folder here',
-      dropHint: 'Drop a folder here, or click to pick one. If the host hides the absolute path, paste it below.',
+      dropHint: 'Drop it here, or click to pick a folder.',
       dropDone: 'Path captured',
       dropNameOnly: 'Only the folder name「{name}」came through — the host hid the absolute path, so complete it below.',
       helpBtn: 'What is this?',
       helpDatasetType: 'Public dataset: a published collection with a fixed layout (CAMELS, Caravan and friends). Self-made: a folder you assembled as attributes.csv plus one CSV per basin. Other data: stations, flood events, forecasts, attribute tables — each with its own laid-out format.',
       fieldDatasetTypeHint: 'Decides how the plugin recognises this folder.',
       helpDataType: 'The data type says what the data looks like and how it must be read; it maps to an upstream reader — long-term, flood event, station, rainfall and so on. Picking the wrong one yields nothing or an empty dataset.',
-      fieldDataTypeHint: 'When unsure, pick the closest layout; the plugin also sniffs the folder.',
       publicNoType: 'Public datasets carry their own layout, so no data type is needed.',
       dataTypeSelfmade: 'Self-made (attributes + one CSV per basin)',
       dataTypeLongterm: 'Long-term',
@@ -271,9 +277,9 @@
       dataTypeCrd: 'CRD',
       kindAuto: 'Auto',
       dataTypeAuto: 'Auto',
-      detectedAlias: 'Recognised as the public dataset {id}; it will be registered under that name.',
+      detectedAlias: 'Recognised as public dataset {id}.',
       fieldTimeUnit: 'Time step',
-      fieldTimeUnitHint: 'Only needed when the files do not declare it; 1D is the usual daily series.',
+      fieldTimeUnitHint: 'Leave empty to use whatever steps the folder actually has; click to narrow down.',
       helpTitleDatasetType: 'What is a dataset type?',
       helpIntroDatasetType: 'It tells where the data came from. Leave it on Auto and the plugin reads the folder structure instead.',
       helpKind_auto: 'Use when you are not sure. The plugin first checks whether the folder name is a public dataset, then sniffs the layout.',
@@ -300,6 +306,12 @@
       renameHint: 'Click a name to rename it for display only — the folder on disk is untouched.',
       colName: 'Name',
       dropPick: 'Or pick a folder…',
+      browseTitle: 'Pick a folder',
+      browseHome: 'Home',
+      browseLoading: 'Listing…',
+      browseEmpty: 'No subfolders here.',
+      browseUnavailable: 'Cannot list folders on this machine — type the full path below.',
+      browsePickThis: 'Use this folder',
     },
   };
 
@@ -436,6 +448,22 @@
     bull: { bytes: 2228193887, source: 'zenodo:10629809' },
     estreams: { bytes: 11507767716, source: 'zenodo:13961394' },
     simbi: { bytes: 131578043, source: 'dataverse:ird' },
+  };
+
+  /**
+   * 能由插件自己下载的公开数据集（23 个）。
+   *
+   * 剩下 4 个（camels_cl / camels_fr / camels_se / camels_col）上游只有论文页、
+   * 申请入口或空文件清单，机器下不了——界面上照给发布页链接，但右边不放假按钮。
+   *
+   * 与 `src/data/public-sources.js` 的 `PUBLIC_SOURCES` 必须一致（那边是权威）。
+   */
+  var DOWNLOADABLE = {
+    camels_us: true, camels_aus: true, camels_br: true, camels_ch: true, camels_de: true,
+    camels_dk: true, camels_fi: true, camels_ind: true, camels_lux: true, camels_nz: true,
+    camels_pe: true, camels_gb: true, camelsh: true, camelsh_kr: true, caravan: true,
+    caravan_dk: true, grdc_caravan: true, lamah_ce: true, lamah_ice: true, hysets: true,
+    bull: true, estreams: true, simbi: true,
   };
 
   // 发布页地址：查不到体积的那些，也要让人能自己去下。这是「上游只给了论文、
@@ -614,13 +642,64 @@
 
   // 打开系统目录选择框：宿主提供 uiWorkspace.pickDirectory 时才有；没有就返回 null。
   var directoryPicker = null;
+  var directoryLister = null;
   function setDirectoryPicker(fn) {
     directoryPicker = typeof fn === 'function' ? fn : null;
   }
+  function setDirectoryLister(fn) {
+    directoryLister = typeof fn === 'function' ? fn : null;
+  }
+
+  /**
+   * 打开目录选择。返回三态而不是 `string|null`：原生选择框「用户点了取消」和
+   * 「这台机器压根没有原生选择框」是两件事——前者不该再弹应用内浏览器，后者必须弹。
+   *
+   * @returns {Promise<{status: 'picked'|'cancelled'|'unavailable', path?: string}>}
+   */
   function openDirectoryPicker() {
-    if (!directoryPicker) return Promise.resolve(null);
+    if (!directoryPicker) return Promise.resolve({ status: 'unavailable' });
+    var pending;
     try {
-      return Promise.resolve(directoryPicker());
+      pending = Promise.resolve(directoryPicker());
+    } catch (error) {
+      return Promise.resolve({ status: 'unavailable' });
+    }
+    return pending.then(
+      function (picked) {
+        return typeof picked === 'string' && picked !== ''
+          ? { status: 'picked', path: picked }
+          : { status: 'cancelled' };
+      },
+      function () {
+        return { status: 'unavailable' };
+      },
+    );
+  }
+
+  /**
+   * 列一层目录（应用内浏览器的数据来源）。宿主没给 listDirectory 时返回 null，
+   * 界面据此显示「这台机器只能手填路径」，而不是转圈。
+   *
+   * @param {string} [path]
+   * @returns {Promise<{path: string, home: string, crumbs: Array<{name: string, path: string}>, entries: Array<{name: string, path: string, hidden: boolean}>}|null>}
+   */
+  function browseDirectory(path) {
+    if (!directoryLister) return Promise.resolve(null);
+    try {
+      return Promise.resolve(directoryLister(path)).then(
+        function (listing) {
+          if (!listing || typeof listing.path !== 'string') return null;
+          return {
+            path: listing.path,
+            home: typeof listing.home === 'string' ? listing.home : listing.path,
+            crumbs: Array.isArray(listing.crumbs) ? listing.crumbs : [],
+            entries: Array.isArray(listing.entries) ? listing.entries : [],
+          };
+        },
+        function () {
+          return null;
+        },
+      );
     } catch (error) {
       return Promise.resolve(null);
     }
@@ -678,7 +757,12 @@ function publicAliasOf(value) {
       lines[lines.length - 1] = lines[lines.length - 1] + ',';
       var needsUnit = TIME_UNIT_READERS.indexOf(reader) !== -1;
       lines.push('  reader: ' + JSON.stringify(reader) + (needsUnit ? ',' : ''));
-      if (needsUnit) lines.push('  timeUnit: ' + JSON.stringify((input && input.timeUnit) || '1D'));
+      if (needsUnit) {
+        var units = (input && input.timeUnits) || [];
+        // 不选 = 让工具按目录里真实存在的步长识别，不替用户编一个。
+        if (units.length === 1) lines.push('  timeUnit: ' + JSON.stringify(units[0]));
+        else if (units.length > 1) lines.push('  timeUnits: ' + JSON.stringify(units));
+      }
     }
     lines.push('}');
     return lines.join('\n');
@@ -839,6 +923,9 @@ function publicAliasOf(value) {
       '.hyd-drop:hover{border-color:var(--hyd-brand);}' +
       '.hyd-drop:hover .pick{text-decoration:underline;}' +
       '.hyd-dialog .row .lab{display:flex;align-items:center;gap:6px;}' +
+      '.hyd-units{display:flex;flex-wrap:wrap;gap:6px;}' +
+      '.hyd-unit{font:inherit;font-size:11.5px;padding:3px 9px;border-radius:999px;border:1px solid var(--hyd-line2);background:var(--hyd-panel);color:var(--hyd-ink2);cursor:pointer;}' +
+      '.hyd-unit.on{background:var(--hyd-ink);border-color:var(--hyd-ink);color:var(--hyd-panel);font-weight:600;}' +
       '.hyd-help{display:inline-block;font-size:11px;color:var(--hyd-mut);background:none;border:0;border-bottom:1px dotted var(--hyd-line2);padding:0;cursor:pointer;font-family:inherit;}' +
       '.hyd-help:hover{color:var(--hyd-brand);}' +
       '.hyd-modal-sub{z-index:30;background:rgba(15,20,28,.32);}' +
@@ -853,6 +940,17 @@ function publicAliasOf(value) {
       '.hyd-helpdlg-item .chip{font-size:11px;font-weight:600;padding:3px 8px;border-radius:7px;background:var(--hyd-brand-soft);color:var(--hyd-brand);text-align:center;}' +
       '.hyd-helpdlg-item p{margin:0;font-size:12px;line-height:1.65;color:var(--hyd-ink2);}' +
       '.hyd-helpdlg-foot{display:flex;justify-content:flex-end;margin-top:16px;}' +
+      '.hyd-browse{width:min(560px,100%);max-height:min(72vh,620px);display:flex;flex-direction:column;}' +
+      '.hyd-crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:0 0 10px;font-size:12px;}' +
+      '.hyd-crumb{border:none;background:transparent;color:var(--hyd-mutt);font:inherit;padding:2px 4px;border-radius:6px;cursor:pointer;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+      '.hyd-crumb:hover{background:var(--hyd-sunken);color:var(--hyd-ink);}' +
+      '.hyd-browse-list{flex:1;min-height:140px;max-height:min(52vh,420px);overflow:auto;border:1px solid var(--hyd-line);border-radius:12px;background:var(--hyd-sunken);padding:4px;display:flex;flex-direction:column;gap:2px;}' +
+      '.hyd-browserow{display:flex;align-items:center;gap:10px;width:100%;border:none;background:transparent;font:inherit;font-size:13px;color:var(--hyd-ink);text-align:left;padding:8px 10px;border-radius:9px;cursor:pointer;}' +
+      '.hyd-browserow:hover{background:var(--hyd-card);}' +
+      '.hyd-browserow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+      '.hyd-browserow .chev{color:var(--hyd-mutt);font-size:15px;line-height:1;}' +
+      '.hyd-browsefoot{display:flex;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--hyd-line);}' +
+      '.hyd-browsefoot code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--hyd-mutt);}' +
       '.sub-row{display:flex;align-items:center;gap:8px;margin-top:8px;}' +
       '.sub-row label{font-size:11px;color:var(--hyd-mut);min-width:56px;}' +
       '.sub-row .hyd-select{flex:1;}' +
@@ -869,6 +967,8 @@ function publicAliasOf(value) {
       '.hyd-adv summary{font-size:11.5px;color:var(--hyd-fg2);cursor:pointer;}' +
       '.hyd-pubrow .main{flex:1;min-width:0;}' +
       '.hyd-pubrow b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;}' +
+      '.hyd-pubrow .hyd-dlink{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;font-weight:700;color:inherit;text-decoration:underline;text-decoration-color:var(--hyd-line2);text-underline-offset:2px;}' +
+      '.hyd-pubrow .hyd-dlink:hover{color:var(--hyd-brand);}' +
       '.hyd-pubrow .sub{font-size:11px;color:var(--hyd-mut);margin-top:2px;}' +
       '.hyd-pubrow .size{font-size:11.5px;color:var(--hyd-fg2);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:help;}' +
       '.hyd-pubrow .size.probe{color:var(--hyd-mut);}' +
@@ -1033,6 +1133,135 @@ function publicAliasOf(value) {
         );
       }
 
+      /**
+       * 应用内目录浏览器。为什么要它：宿主原生选择框是 host 侧能力，纯浏览器访问
+       * （或没授权）时 promise 直接 reject——界面上就等于「点了没反应」。这里用
+       * `uiWorkspace.listDirectory` 自己列目录，任何宿主都能用。
+       */
+      function DirectoryBrowser(props) {
+        var t = props.t;
+        var onPick = props.onPick;
+        var onClose = props.onClose;
+        var [listing, setListing] = React.useState(null);
+        var [busy, setBusy] = React.useState(true);
+        var [failed, setFailed] = React.useState(false);
+
+        function load(path) {
+          setBusy(true);
+          setFailed(false);
+          browseDirectory(path).then(function (next) {
+            if (next === null) {
+              setFailed(true);
+              setListing(null);
+            } else {
+              setListing(next);
+            }
+            setBusy(false);
+          });
+        }
+
+        React.useEffect(function () {
+          load(null);
+        }, []);
+
+        var crumbs = listing ? listing.crumbs || [] : [];
+        var entries = listing ? listing.entries || [] : [];
+        var body;
+        if (busy) {
+          body = h('div', { className: 'hyd-hint' }, t('browseLoading'));
+        } else if (failed) {
+          body = h('div', { className: 'hyd-hint' }, t('browseUnavailable'));
+        } else if (entries.length === 0) {
+          body = h('div', { className: 'hyd-hint' }, t('browseEmpty'));
+        } else {
+          body = h(
+            'div',
+            { className: 'hyd-browse-list' },
+            entries.map(function (entry) {
+              return h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-browserow',
+                  key: entry.path || entry.name,
+                  onClick: function () {
+                    load(entry.path);
+                  },
+                },
+                h('span', { className: 'nm' }, entry.name),
+                h('span', { className: 'chev' }, '›'),
+              );
+            }),
+          );
+        }
+
+        return h(
+          'div',
+          { className: 'hyd-modal hyd-modal-sub', onClick: onClose },
+          h(
+            'div',
+            {
+              className: 'hyd-helpdlg hyd-browse',
+              onClick: function (event) {
+                if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+              },
+            },
+            h(
+              'div',
+              { className: 'hyd-helpdlg-h' },
+              h('h3', null, t('browseTitle')),
+              h('button', { type: 'button', className: 'hyd-x', onClick: onClose }, '×'),
+            ),
+            h(
+              'div',
+              { className: 'hyd-crumbs' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-crumb',
+                  onClick: function () {
+                    if (listing) load(listing.home);
+                  },
+                },
+                t('browseHome'),
+              ),
+              crumbs.map(function (crumb) {
+                return h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'hyd-crumb',
+                    key: crumb.path || crumb.name,
+                    onClick: function () {
+                      load(crumb.path);
+                    },
+                  },
+                  crumb.name,
+                );
+              }),
+            ),
+            body,
+            h(
+              'div',
+              { className: 'hyd-browsefoot' },
+              h('code', null, listing ? listing.path : ''),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-btn primary',
+                  onClick: function () {
+                    if (listing) onPick(listing.path);
+                  },
+                },
+                t('browsePickThis'),
+              ),
+            ),
+          ),
+        );
+      }
+
       function DataDialog(props) {
         var t = props.t;
         var mode = props.mode;
@@ -1041,12 +1270,15 @@ function publicAliasOf(value) {
         var [idTouched, setIdTouched] = React.useState(false);
         var [kind, setKind] = React.useState('auto');
         var [dataType, setDataType] = React.useState('auto');
-        var [timeUnit, setTimeUnit] = React.useState('1D');
+        // 步长由目录自己决定（可能同时有 3h 和 1D），默认不声明 = 工具按实际存在的步长识别。
+        var [timeUnits, setTimeUnits] = React.useState([]);
         var [help, setHelp] = React.useState(null);
         var [detected, setDetected] = React.useState('');
         var [pending, setPending] = React.useState(null);
         var [dropped, setDropped] = React.useState(null);
         var [picked, setPicked] = React.useState(null);
+        // 原生选择框拿不到时（浏览器访问 / 未授权）退到应用内浏览器。
+        var [browsing, setBrowsing] = React.useState(false);
 
         function pick(event) {
           return event && event.target ? event.target.value : '';
@@ -1100,7 +1332,7 @@ function publicAliasOf(value) {
           if (pending === 'add') {
             // 公开数据集的 reader 必须留空（插件按 id 认），写上去反而会被拒，
             // 所以这里按类型决定写不写——片段要和真实工具参数一致，不能糊。
-            code = registerSnippet({ id: id, dir: dir, kind: kind, dataType: dataType, timeUnit: timeUnit });
+            code = registerSnippet({ id: id, dir: dir, kind: kind, dataType: dataType, timeUnits: timeUnits });
           } else {
             code = 'hydro_dataset {\n  action: "download",\n  dataset: ' + JSON.stringify(String(picked || '<数据集 id>')) + '\n}';
           }
@@ -1137,7 +1369,19 @@ function publicAliasOf(value) {
                   h(
                     'div',
                     { className: 'main' },
-                    h('b', null, item.id),
+                    item.home
+                      ? h(
+                          'a',
+                          {
+                            className: 'hyd-dlink',
+                            href: item.home,
+                            target: '_blank',
+                            rel: 'noreferrer',
+                            title: t('homeLink'),
+                          },
+                          item.id,
+                        )
+                      : h('b', null, item.id),
                     item.noteKey ? h('div', { className: 'sub' }, t(item.noteKey)) : null,
                   ),
                   h(
@@ -1148,7 +1392,7 @@ function publicAliasOf(value) {
                     },
                     item.bytes ? sizeText(item) : t('sizeUnknownProbe'),
                   ),
-                  item.auto === true
+                  DOWNLOADABLE[item.id] === true
                     ? h(
                         'button',
                         {
@@ -1161,17 +1405,7 @@ function publicAliasOf(value) {
                         },
                         t('btnDownload'),
                       )
-                    : h(
-                        'span',
-                        { className: 'tag' },
-                        item.home
-                          ? h(
-                              'a',
-                              { href: item.home, target: '_blank', rel: 'noreferrer' },
-                              t('homeLink'),
-                            )
-                          : t('externalOnly'),
-                      ),
+                    : h('span', { className: 'tag', title: t('externalWhy') }, t('externalOnly')),
                 ),
               );
             });
@@ -1205,8 +1439,13 @@ function publicAliasOf(value) {
                 },
                 onDrop: onDrop,
                 onClick: function () {
-                  openDirectoryPicker().then(function (pickedPath) {
-                    adoptPath(pickedPath);
+                  openDirectoryPicker().then(function (outcome) {
+                    if (outcome.status === 'picked') {
+                      adoptPath(outcome.path);
+                      return;
+                    }
+                    // 用户主动取消 ≠ 没有选择框：前者什么都不该弹。
+                    if (outcome.status === 'unavailable') setBrowsing(true);
                   });
                 },
               },
@@ -1221,7 +1460,7 @@ function publicAliasOf(value) {
               h('input', {
                 className: 'hyd-input',
                 value: dir,
-                placeholder: '/Users/you/data/CAMELS_US',
+                placeholder: '/Users/you/data/my-basin',
                 onChange: function (event) {
                   setDir(pick(event));
                 },
@@ -1257,7 +1496,6 @@ function publicAliasOf(value) {
                   return h('option', { key: option.id, value: option.id }, t(option.key));
                 }),
               ),
-              h('div', { className: 'hyd-hint' }, t('fieldDatasetTypeHint')),
             ),
             kind === 'public'
               ? h('div', { className: 'row' }, h('div', { className: 'hyd-hint' }, t('publicNoType')))
@@ -1287,22 +1525,34 @@ function publicAliasOf(value) {
                       return h('option', { key: option.id, value: option.id }, t(option.key));
                     }),
                   ),
-                  h('div', { className: 'hyd-hint' }, t('fieldDataTypeHint')),
                   h(
                     'div',
                     { className: 'sub-row' },
                     h('label', null, t('fieldTimeUnit')),
                     h(
-                      'select',
-                      {
-                        className: 'hyd-select',
-                        value: timeUnit,
-                        onChange: function (event) {
-                          setTimeUnit(pick(event));
-                        },
-                      },
+                      'div',
+                      { className: 'hyd-units' },
                       TIME_UNITS.map(function (unit) {
-                        return h('option', { key: unit, value: unit }, unit);
+                        var on = timeUnits.indexOf(unit) !== -1;
+                        return h(
+                          'button',
+                          {
+                            key: unit,
+                            type: 'button',
+                            className: 'hyd-unit' + (on ? ' on' : ''),
+                            onClick: function () {
+                              setTimeUnits(function (previous) {
+                                // 全不选是合法状态 = 交给工具按目录实际步长识别。
+                                return previous.indexOf(unit) !== -1
+                                  ? previous.filter(function (item) {
+                                      return item !== unit;
+                                    })
+                                  : previous.concat([unit]);
+                              });
+                            },
+                          },
+                          unit,
+                        );
                       }),
                     ),
                   ),
@@ -1332,6 +1582,18 @@ function publicAliasOf(value) {
           { className: 'hyd-modal' },
           h('div', { className: 'hyd-dialog' }, body),
           help ? h(HelpDialog, { topic: help, t: t, onClose: function () { setHelp(null); } }) : null,
+          browsing
+            ? h(DirectoryBrowser, {
+                t: t,
+                onClose: function () {
+                  setBrowsing(false);
+                },
+                onPick: function (value) {
+                  setBrowsing(false);
+                  adoptPath(value);
+                },
+              })
+            : null,
         );
       }
 
@@ -1951,6 +2213,24 @@ function publicAliasOf(value) {
           }
         });
 
+        // 应用内浏览器：同一服务上的 listDirectory。原生选择框在浏览器访问时会 reject，
+        // 这条是跨平台的兜底（host 侧列目录，纯 RPC，不需要任何原生能力）。
+        setDirectoryLister(function (path) {
+          var service = null;
+          try {
+            service = typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : null;
+            if (!service) service = ctx.uiWorkspace;
+          } catch (error) {
+            service = null;
+          }
+          if (!service || typeof service.listDirectory !== 'function') return Promise.resolve(null);
+          try {
+            return Promise.resolve(service.listDirectory(path));
+          } catch (error) {
+            return Promise.resolve(null);
+          }
+        });
+
         // 主面板 + 侧栏条目必须成对注册，且 main 的 key 等于侧栏条目 id。
         try {
           ctx.slots.inject('sidebar.panellist', function* () {
@@ -2028,6 +2308,8 @@ function publicAliasOf(value) {
         helpTopics: ['datasetType', 'dataType'],
         timeUnits: TIME_UNITS.slice(),
         publicHome: PUBLIC_HOME,
+        downloadable: DOWNLOADABLE,
+        publicDatasets: PUBLIC_DATASETS,
         sizeText: sizeText,
         idFromPath: idFromPath,
         publicAliasOf: publicAliasOf,
@@ -2035,6 +2317,8 @@ function publicAliasOf(value) {
         saveDisplayNames: saveDisplayNames,
         setDirectoryPicker: setDirectoryPicker,
         openDirectoryPicker: openDirectoryPicker,
+        setDirectoryLister: setDirectoryLister,
+        browseDirectory: browseDirectory,
         kindLabel: function (kind) {
           return kindLabel(translator('zh'), kind);
         },
