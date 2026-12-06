@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import vm from 'node:vm';
+import { PUBLIC_READERS } from '../src/data/readers.js';
 
 const CLIENT_FILE = fileURLToPath(new URL('../client.js', import.meta.url));
 const SOURCE = readFileSync(CLIENT_FILE, 'utf8');
@@ -227,14 +228,37 @@ test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清�
   assert.equal(typeof module.__test.dialog, 'function');
   // 表单里写的是 agent 真正会调的动作名，不是编的接口路径。
   assert.ok(SOURCE.includes('register_local'));
-  assert.ok(SOURCE.includes("action: \"download\""));
-  // 下载候选：体积已知的写体积，未知的必须标「待查」，不能留空骗人。
+  assert.ok(SOURCE.includes('action: "download"'));
+  // 下载候选：27 个公开数据集一个不少，且与 src/data/readers.js 的 PUBLIC_READERS 同集合。
   const catalog = module.__test.publicCatalog;
-  assert.ok(catalog.some((item) => item.id === 'camels_us' && item.size === '1.6 GB'));
+  assert.equal(catalog.length, 27);
+  // 跨 realm：vm 里的数组原型与这里不同，先搬成普通数组再比。
+  const ids = Array.from(catalog, (item) => item.id).sort();
+  assert.deepEqual(ids, [...PUBLIC_READERS].sort());
+  // 体积：只有实测/上游文档分档才写，其余必须 null（显示「体积待查」）。
   const caravan = catalog.find((item) => item.id === 'caravan');
-  assert.ok(caravan && caravan.size === '11.7 GiB', 'caravan 体积必须照实写');
-  assert.ok(catalog.some((item) => item.size === null), '未实测体积的必须留 null');
+  assert.equal(caravan.bytes, 12515557400, 'caravan 必须写 Zenodo 实测字节数');
+  assert.equal(caravan.auto, true);
+  assert.equal(catalog.filter((item) => item.auto).length, 1, '只有 caravan 能一键下载');
+  const camelsUs = catalog.find((item) => item.id === 'camels_us');
+  assert.equal(camelsUs.size, '10–20 GB', 'CAMELS-US 是上游文档分档，不是 1.6 GB');
+  assert.equal(catalog.find((item) => item.id === 'hysets').size, '> 30 GB');
+  assert.ok(catalog.filter((item) => item.size === null).length >= 15, '没实测的必须留 null');
   assert.equal(module.__test.strings.zh.sizeUnknown, '体积待查');
+});
+
+test('TC-17-11b 添加已有数据集：可拖拽、类型默认自动、读取器收进高级并解释', () => {
+  const { module } = loadClient();
+  const { zh } = module.__test.strings;
+  assert.ok(SOURCE.includes("className: 'hyd-drop'"), '要有拖拽区');
+  assert.ok(SOURCE.includes('onDrop: onDrop'));
+  assert.ok(SOURCE.includes('getPathForFile'), '新 Electron 要走 webUtils.getPathForFile');
+  assert.equal(zh.kindAuto, '自动判断');
+  assert.ok(zh.fieldReaderHint.includes('哪套规则'), '必须用人话解释读取器');
+  assert.equal(zh.advReader, '读取器是什么？');
+  const readers = module.__test.readerOptions;
+  assert.equal(readers[0].id, 'auto', '默认必须是自动判断');
+  for (const option of readers) assert.ok(zh[option.key], `读取器 ${option.id} 缺人话标签`);
 });
 
 test('TC-17-12 对话框的遮罩、输入框、代码块样式齐全', () => {
