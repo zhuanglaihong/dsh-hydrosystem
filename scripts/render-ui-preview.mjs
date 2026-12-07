@@ -20,8 +20,10 @@ const DIALOG = PENDING ? (PENDING === 'add' ? 'add' : 'download') : ARG === 'add
 //   formula       模型页（公式视图）——用于核对公式排版
 //   artifacts     产物页（含图片预览）
 //   wizard        率定向导
-const TABS = new Set(['models', 'formula', 'artifacts', 'wizard']);
+const TABS = new Set(['models', 'formula', 'flow', 'artifacts', 'wizard']);
 const TAB = TABS.has(ARG) ? ARG : null;
+// 真实侧边栏不是 900px；要量窄屏表现就改这个（默认按侧栏常见宽度 520）。
+const WIDTH = Number(process.env.PREVIEW_WIDTH || 520);
 const OUT = new URL(
   `../.ui-preview/index-${LANG}${ARG ? '-' + ARG : ''}.html`,
   import.meta.url,
@@ -148,9 +150,9 @@ const PREVIEW_SNAPSHOT = {
     { id: 'job-1', dataset: 'camels_us', model: 'gr4j', basins: ['01013500', '01052500'], preset: 'fast', status: 'running', elapsedSeconds: 42 },
   ],
 };
-const tabNode = TAB === 'models' || TAB === 'formula'
+const tabNode = TAB === 'models' || TAB === 'formula' || TAB === 'flow'
   ? module.__test.CalibrationTab({
-      shapeView: TAB === 'formula' ? 'formula' : 'flow',
+      shapeView: TAB === 'flow' ? 'flow' : 'formula',
       t: module.__test.translator(LANG),
       catalog: null,
       datasets: module.__test.demo.datasets,
@@ -186,7 +188,11 @@ const wizardNode = TAB === 'wizard'
       onSubmit: () => Promise.resolve(),
     })
   : null;
-const body = TAB === 'wizard' ? renderNode(wizardNode) : TAB ? renderNode(tabNode) : renderNode(render({}));
+// 预览要和生产一样外面套 .hyd-root：所有 --hyd-* token 都定义在它上面，
+// 少了它颜色全是继承来的黑色、边框直接失效，量出来的宽度也没有意义。
+const body = TAB
+  ? '<div class="hyd-root">' + renderNode(TAB === 'wizard' ? wizardNode : tabNode) + '</div>'
+  : renderNode(render({}));
 const overlay = DIALOG
   ? renderNode(
       module.__test.dialog({
@@ -215,7 +221,7 @@ const html = `<!doctype html>
   --dsw-alias-state-warn-primary:#9a6700; --dsw-alias-state-error-primary:#b42318;
 }
 html,body{margin:0;padding:0;background:#eef0f3;font-family:-apple-system,"PingFang SC",system-ui,sans-serif;}
-#frame{width:900px;height:820px;margin:0;background:#fff;overflow:hidden;display:flex;}
+#frame{width:${WIDTH}px;height:820px;margin:0;background:#fff;overflow:hidden;display:flex;}
 #frame > *{flex:1;min-width:0;}
 #stage{position:relative;flex:1;min-width:0;display:flex;}
 </style>

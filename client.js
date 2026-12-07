@@ -1322,36 +1322,47 @@ function publicAliasOf(value) {
       '.hyd-sec-h em{font-style:normal;font-size:11.5px;color:var(--hyd-cap);min-width:0;overflow:hidden;' +
       'text-overflow:ellipsis;white-space:nowrap;}' +
       '.hyd-sec-h .hyd-btn{margin-left:auto;flex:0 0 auto;}' +
-      '.hyd-shape-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;}' +
-      '.hyd-seg-inline{border-radius:8px;}' +
+      '.hyd-shape-h{display:flex;align-items:center;gap:0;margin-bottom:10px;}' +
+      '.hyd-seg-inline{display:flex;width:100%;border-radius:9px;overflow:hidden;}' +
+      '.hyd-seg-inline .hyd-seg-item{flex:1 1 0;width:50%;text-align:center;padding:7px 10px;}' +
       '.hyd-seg-item{border:0;background:transparent;padding:3px 10px;font-size:12px;color:var(--hyd-mut);cursor:pointer;}' +
       '.hyd-seg-item.on{background:var(--hyd-fg);color:var(--hyd-panel);font-weight:500;}' +
       '.hyd-seg-item:disabled{opacity:.45;cursor:default;}' +
-      '.hyd-chain{display:flex;flex-direction:column;align-items:stretch;gap:0;}' +
-      '.hyd-node{display:flex;align-items:center;flex-wrap:wrap;gap:7px;width:100%;text-align:left;cursor:pointer;' +
-      'border:1px solid var(--hyd-line2);background:var(--hyd-panel);border-radius:9px;padding:8px 10px;' +
-      'font-size:12.5px;color:var(--hyd-fg);font-family:inherit;}' +
-      '.hyd-node:hover{border-color:var(--hyd-line);}' +
-      '.hyd-node.on{border-color:var(--hyd-fg);}' +
-      '.hyd-node-dot{width:7px;height:7px;border-radius:50%;background:var(--hyd-fg);flex:0 0 auto;opacity:.55;}' +
-      '.hyd-node-label{font-weight:500;}' +
-      '.hyd-node .hyd-mono{color:var(--hyd-mut);font-size:11px;}' +
-      '.hyd-node-chev{margin-left:auto;color:var(--hyd-mut);font-size:12px;}' +
-      '.hyd-node-body{flex:1 0 100%;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hyd-line2);' +
-      'color:var(--hyd-ink2);font-size:12px;line-height:1.55;font-weight:400;}' +
-      '.hyd-link{width:1px;height:12px;margin-left:15px;background:var(--hyd-line2);position:relative;}' +
-      '.hyd-link::after{content:"";position:absolute;left:-2.5px;bottom:-1px;width:6px;height:6px;' +
-      'border-right:1px solid var(--hyd-line2);border-bottom:1px solid var(--hyd-line2);' +
-      'transform:rotate(45deg);}' +
-      '.hyd-formulas{display:flex;flex-direction:column;gap:9px;}' +
-      '.hyd-formula{border-left:2px solid var(--hyd-line2);padding:1px 0 1px 10px;}' +
-      '.hyd-formula-h{display:flex;align-items:center;gap:7px;font-size:12.5px;}' +
-      '.hyd-formula-n{width:16px;height:16px;flex:0 0 auto;border-radius:50%;background:var(--hyd-sunken);' +
-      'color:var(--hyd-mut);font-size:10px;display:inline-flex;align-items:center;justify-content:center;}' +
-      '.hyd-formula-h .hyd-mono{color:var(--hyd-mut);font-size:11px;}' +
-      '.hyd-formula-body{margin:4px 0 0;padding:6px 8px;background:var(--hyd-sunken);border-radius:7px;' +
-      'font-family:var(--hyd-mono-font,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;' +
-      'line-height:1.6;white-space:pre-wrap;word-break:break-word;color:var(--hyd-fg);overflow-x:auto;}' +
+      '.hyd-formulas{display:flex;flex-direction:column;gap:16px;}' +
+      '.hyd-formula{padding:0 0 0 11px;border-left:2px solid var(--hyd-line2);}' +
+      '.hyd-formula-h{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--hyd-mut);margin-bottom:6px;}' +
+      '.hyd-formula-h b{font-weight:600;color:var(--hyd-fg);font-size:12.5px;}' +
+      '.hyd-formula-n{width:15px;height:15px;flex:0 0 auto;border-radius:50%;background:var(--hyd-sunken);' +
+      'color:var(--hyd-mut);font-size:10px;display:inline-flex;align-items:center;justify-content:center;' +
+      'font-variant-numeric:tabular-nums;}' +
+      '.hyd-formula-h .hyd-mono{color:var(--hyd-cap);font-size:11px;}' +
+      '.hyd-formula-body{display:flex;flex-direction:column;gap:3px;}' +
+      '.hyd-formula-line{font-family:"Times New Roman","Nimbus Roman No9 L",Georgia,"Songti SC",serif;' +
+      'font-size:11.8px;line-height:1.95;color:var(--hyd-fg);letter-spacing:0;' +
+      'padding-left:1.25em;text-indent:-1.25em;overflow-wrap:break-word;}' +
+      '.hyd-formula-line sup{font-size:.72em;line-height:0;vertical-align:.48em;letter-spacing:0;}' +
+      '.hyd-formula-line sub{font-size:.72em;line-height:0;vertical-align:-.26em;letter-spacing:0;}' +
+      '.hyd-var{font-style:normal;font-weight:650;color:var(--hyd-water);}' +
+      '.hyd-flowchart{display:block;width:100%;height:auto;}' +
+      '.hyd-flowchart text{fill:var(--hyd-fg);font-size:12px;font-family:inherit;}' +
+      '.hyd-flowchart text.sub{fill:var(--hyd-mut);font-size:10.8px;}' +
+      '.hyd-flowchart rect{fill:var(--hyd-panel);stroke:var(--hyd-line2);stroke-width:1.2;}' +
+      '.hyd-flowchart .kind-in rect{fill:var(--hyd-sunken);}' +
+      '.hyd-flowchart .kind-store rect{fill:var(--hyd-sunken);}' +
+      '.hyd-flowchart .kind-ext rect{fill:transparent;stroke-dasharray:4 3;}' +
+      '.hyd-flowchart .kind-out rect{fill:var(--hyd-fg);stroke:var(--hyd-fg);}' +
+      '.hyd-flowchart .kind-out text{fill:var(--hyd-panel);}' +
+      '.hyd-flowchart .kind-out text.sub{fill:var(--hyd-panel);opacity:.85;}' +
+      '.hyd-flowchart .node{cursor:default;}' +
+      '.hyd-flowchart .node[data-note="1"]{cursor:pointer;}' +
+      '.hyd-flowchart .node[data-note="1"]:hover rect{stroke:var(--hyd-mut);}' +
+      '.hyd-flowchart .node.on rect{stroke:var(--hyd-brand);stroke-width:1.8;}' +
+      '.hyd-flowchart .edge{fill:none;stroke:var(--hyd-line2);stroke-width:1.2;}' +
+      '.hyd-flowchart .edge-mark{fill:var(--hyd-line2);stroke:none;}' +
+      '.hyd-flowchart .edge-bg{fill:var(--hyd-panel);stroke:none;}' +
+      '.hyd-flowchart .edge-label{fill:var(--hyd-mut);font-size:10.5px;}' +
+      '.hyd-flownote{margin-top:9px;padding:8px 10px;border:1px solid var(--hyd-line2);border-radius:9px;' +
+      'background:var(--hyd-sunken);font-size:12px;line-height:1.6;color:var(--hyd-fg2);}' +
       '.hyd-previews{display:flex;flex-direction:column;gap:10px;}' +
       '.hyd-preview{display:block;border:1px solid var(--hyd-line2);border-radius:9px;overflow:hidden;' +
       'background:var(--hyd-sunken);text-decoration:none;color:var(--hyd-mut);}' +
@@ -1510,7 +1521,7 @@ function publicAliasOf(value) {
       '.hyd-tbl .hyd-table tbody tr{cursor:pointer;}' +
       '.hyd-tbl .hyd-table tr.sel td{background:var(--hyd-sunken);}' +
       '.hyd-tbl .hyd-table tr.sel td:first-child{box-shadow:inset 2px 0 0 var(--hyd-water);}' +
-      '.hyd-detail{border:1px solid var(--hyd-line);border-radius:11px;padding:13px 14px;display:flex;flex-direction:column;gap:13px;' +
+      '.hyd-detail{border:1px solid var(--hyd-line);border-radius:11px;padding:12px 11px;display:flex;flex-direction:column;gap:12px;' +
       'background:var(--hyd-panel);position:sticky;top:0;}' +
       '.hyd-detail-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}' +
       '.hyd-detail-h b{font-size:13.5px;}' +
@@ -1534,13 +1545,8 @@ function publicAliasOf(value) {
       '.hyd-empty{border:1px dashed var(--hyd-line2);border-radius:11px;padding:26px;text-align:center;color:var(--hyd-cap);font-size:12px;}'
       + '.hyd-card.on{border-color:var(--hyd-fg);background:var(--hyd-sunken);}' +
       '.hyd-bchip.on{background:var(--hyd-fg);border-color:var(--hyd-fg);color:var(--hyd-panel);font-weight:500;}' +
-      // 结构示意图：只是一条模块链，窄屏自动折行；箭头与方框都用 token 上色，跟随主题。
-      '.hyd-shape{display:flex;flex-direction:column;gap:7px;}' +
-      '.hyd-flow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}' +
-      '.hyd-flow-sub{margin-top:-1px;}' +
-      '.hyd-box{border:1px solid var(--hyd-line2);border-radius:8px;padding:5px 9px;font-size:11.5px;color:var(--hyd-fg);background:var(--hyd-sunken);white-space:nowrap;}' +
-      '.hyd-box.sub{color:var(--hyd-mut);border-style:dashed;background:transparent;}' +
-      '.hyd-arrow{color:var(--hyd-cap);font-size:11px;}' +
+      // 结构示意图：公式逐行排版 + SVG 流动图；颜色全部走 token，跟随主题。
+      '.hyd-shape{display:flex;flex-direction:column;gap:9px;}' +
       '.hyd-dialog-wide{max-width:620px;max-height:min(86vh,760px);overflow:auto;}' +
       '.hyd-dialog-h{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;}' +
       '.hyd-dialog-h h3{margin:0;font-size:14px;}'
@@ -2878,6 +2884,7 @@ function publicAliasOf(value) {
         slow: '慢水库：深层慢速出流，ks 是消退系数，管基流。',
         storage: '蓄水：流域内的有效蓄水，K 是它与降水的分配关系。',
         river: '河网演进：需要主河道长度，水流沿河道平移并衰减，比坡面汇流更慢。',
+        pr: '总产流：产流水箱的直接降水（Pn − Ps）加上底部渗漏（Perc），下一步按 90% / 10% 分给两条单位线。',
         runoff: '模型在最后一个时间步的输出就是它：径流（mm/d）。面板与产物里的模拟流量都由它换算得到。',
       };
 
@@ -3454,10 +3461,378 @@ function publicAliasOf(value) {
       ;
 
       /**
-       * 模型结构示意：两种视图，左右切换。
+       * GR4J 的流动图：产流 → 单位线 → 汇流水箱 → 出口，90% / 10% 两条支路。
        *
-       * - 图示：竖向工作流，每个模块可点开看「它在算什么、吃哪个参数」；
-       * - 公式：按计算顺序从上到下的公式行（参数名与代码一致）。
+       * 坐标是显式给的（不是自动排版）——只有这样才能把 90%/10% 的分叉、
+       * 直排支路和地下水交换放在不打架的位置。其余模型先走 autoFlow 的线性流程。
+       */
+      var MODEL_FLOWS = {
+        gr4j: {
+          // 画布按右侧详情栏的实际宽度定（约 182px），所以用户坐标就按 ~184 排，
+          // 缩放到 1:1 左右——字不会被压小，也不会横向滚动。
+          width: 184,
+          height: 412,
+          nodes: [
+            { id: 'p', kind: 'in', x: 4, y: 4, w: 80, h: 32, label: '降水 P', note: 'rain' },
+            { id: 'e', kind: 'in', x: 100, y: 4, w: 80, h: 32, label: '蒸散 E', note: 'et' },
+            { id: 'net', kind: 'proc', x: 22, y: 56, w: 140, h: 34, label: '净雨 / 净蒸散', sub: 'Pn · En' },
+            { id: 's', kind: 'store', x: 22, y: 110, w: 140, h: 40, label: '产流水箱 S', sub: '容量 x1', note: 'prod' },
+            { id: 'pr', kind: 'proc', x: 22, y: 170, w: 140, h: 36, label: '总产流 Pr', sub: 'Perc + (Pn − Ps)', note: 'pr' },
+            { id: 'uh1', kind: 'proc', x: 2, y: 230, w: 84, h: 40, label: 'UH1', sub: '90% · x4 天', note: 'uh' },
+            { id: 'uh2', kind: 'proc', x: 94, y: 230, w: 84, h: 40, label: 'UH2', sub: '10% · 2·x4 天', note: 'uh' },
+            { id: 'r', kind: 'store', x: 2, y: 294, w: 80, h: 50, label: '汇流水箱 R', sub: '容量 x3', note: 'route' },
+            { id: 'f', kind: 'ext', x: 94, y: 298, w: 80, h: 40, label: '地下水交换', sub: 'x2 · 由 R 算', note: 'exchange' },
+            { id: 'q', kind: 'out', x: 22, y: 368, w: 140, h: 34, label: '径流 Q（出口）', note: 'runoff' },
+          ],
+          edges: [
+            { points: [[44, 36], [44, 46], [74, 46], [74, 56]] },
+            { points: [[140, 36], [140, 46], [110, 46], [110, 56]] },
+            { points: [[92, 90], [92, 110]] },
+            { points: [[92, 150], [92, 170]], label: 'Ps / Perc' },
+            { points: [[92, 206], [92, 218], [44, 218], [44, 230]], label: '90%' },
+            { points: [[92, 206], [92, 218], [136, 218], [136, 230]], label: '10%' },
+            { points: [[44, 270], [44, 294]] },
+            { points: [[176, 270], [176, 385], [162, 385]] },
+            { points: [[42, 344], [42, 368]] },
+            { points: [[84, 318], [94, 318]], dashed: true },
+          ],
+        },
+      };
+
+      /**
+       * 没有显式流动图的模型：按模块链画一条竖向流程（每格可点开看解释）。
+       *
+       * @param {{main?: Array<{key?: string, label?: string, params?: string[]}>}} shape
+       */
+      function autoFlow(shape) {
+        var items = shape && Array.isArray(shape.main) ? shape.main : [];
+        var width = 380;
+        var boxWidth = 300;
+        var boxHeight = 46;
+        var gap = 30;
+        var pad = 14;
+        var nodes = [];
+        var edges = [];
+        items.forEach(function (item, index) {
+          var y = pad + index * (boxHeight + gap);
+          nodes.push({
+            id: 'm' + String(index),
+            kind: index === 0 ? 'in' : index === items.length - 1 ? 'out' : 'proc',
+            x: (width - boxWidth) / 2,
+            y: y,
+            w: boxWidth,
+            h: boxHeight,
+            label: String(item.label || ''),
+            sub: Array.isArray(item.params) && item.params.length > 0 ? item.params.join(' · ') : null,
+            note: item.key || null,
+          });
+          if (index > 0) {
+            edges.push({ points: [[width / 2, nodes[index - 1].y + boxHeight], [width / 2, y]] });
+          }
+        });
+        return {
+          width: width,
+          height: pad * 2 + items.length * boxHeight + Math.max(0, items.length - 1) * gap,
+          nodes: nodes,
+          edges: edges,
+        };
+      }
+
+      function flowRounded(value) {
+        return Math.round(value * 100) / 100;
+      }
+
+      /** 折线末端的箭头：按最后一段的方向画一个实心三角。 */
+      function flowArrow(from, to, key) {
+        var dx = to[0] - from[0];
+        var dy = to[1] - from[1];
+        var length = Math.sqrt(dx * dx + dy * dy) || 1;
+        var ux = dx / length;
+        var uy = dy / length;
+        var size = 7;
+        var half = 3.6;
+        var bx = to[0] - ux * size;
+        var by = to[1] - uy * size;
+        var points = [
+          [to[0], to[1]],
+          [bx - uy * half, by + ux * half],
+          [bx + uy * half, by - ux * half],
+        ]
+          .map(function (point) { return flowRounded(point[0]) + ',' + flowRounded(point[1]); })
+          .join(' ');
+        return h('polygon', { key: key, className: 'edge-mark', points: points });
+      }
+
+      /** 估算一段标签的像素宽（中文字宽约等于 1.7 个西文字符），只用于给标签垫底板。 */
+      function flowLabelWidth(text) {
+        var chars = String(text === null || text === undefined ? '' : text).split('');
+        var width = 0;
+        for (var i = 0; i < chars.length; i += 1) {
+          width += chars[i].charCodeAt(0) > 127 ? 10.5 : 6.2;
+        }
+        return width;
+      }
+
+      /**
+       * 一条带箭头的折线。标签放在最长的一段上：横段垫底板写上边，竖段贴在右边。
+       */
+      function flowEdge(edge, index) {
+        var points = Array.isArray(edge.points) ? edge.points : [];
+        if (points.length < 2) return [];
+        var d = points
+          .map(function (point, i) {
+            return (i === 0 ? 'M' : 'L') + flowRounded(point[0]) + ' ' + flowRounded(point[1]);
+          })
+          .join(' ');
+        var children = [
+          h('path', {
+            key: 'e' + String(index),
+            className: 'edge',
+            d: d,
+            strokeDasharray: edge.dashed ? '4 3' : undefined,
+          }),
+          flowArrow(points[points.length - 2], points[points.length - 1], 'a' + String(index)),
+        ];
+        if (!edge.label) return children;
+        var best = 0;
+        var bestSpan = -1;
+        for (var i = 0; i + 1 < points.length; i += 1) {
+          var span = Math.abs(points[i + 1][0] - points[i][0]) + Math.abs(points[i + 1][1] - points[i][1]);
+          if (span > bestSpan) {
+            bestSpan = span;
+            best = i;
+          }
+        }
+        var a = points[best];
+        var b = points[best + 1];
+        var horizontal = Math.abs(b[1] - a[1]) < 1;
+        var mx = (a[0] + b[0]) / 2;
+        var my = (a[1] + b[1]) / 2;
+        var text = String(edge.label);
+        if (horizontal) {
+          children.push(
+            h('rect', {
+              key: 'bg' + String(index),
+              className: 'edge-bg',
+              x: flowRounded(mx - flowLabelWidth(text) / 2 - 3),
+              y: flowRounded(my - 15),
+              width: flowRounded(flowLabelWidth(text) + 6),
+              height: 14,
+              rx: 3,
+            }),
+          );
+        }
+        children.push(
+          h('text', {
+            key: 'lt' + String(index),
+            className: 'edge-label',
+            x: flowRounded(horizontal ? mx : mx + 6),
+            y: flowRounded(horizontal ? my - 4 : my + 4),
+            textAnchor: horizontal ? 'middle' : 'start',
+          }, text),
+        );
+        return children;
+      }
+
+      /**
+       * 流动图（SVG）。模块是可点的分组，点开把解释显示在图下方。
+       *
+       * @param {{flow: object, open?: {id: string, note: string}|null, label?: string, onToggle: Function}} props
+       */
+      function FlowChart(props) {
+        var flow = props.flow;
+        if (!flow) return null;
+        var open = props.open || null;
+        var children = [];
+        (flow.edges || []).forEach(function (edge, index) {
+          children = children.concat(flowEdge(edge, index));
+        });
+        (flow.nodes || []).forEach(function (node, index) {
+          var isOpen = !!open && open.id === node.id;
+          var note = node.note || null;
+          var groupProps = {
+            key: 'n' + String(index),
+            className: 'node kind-' + String(node.kind || 'proc') + (isOpen ? ' on' : ''),
+            'data-note': note ? '1' : '0',
+          };
+          if (note) {
+            groupProps.onClick = function () {
+              props.onToggle(isOpen ? null : { id: String(node.id), note: String(note) });
+            };
+          }
+          var cx = node.x + node.w / 2;
+          var cy = node.y + node.h / 2;
+          var lines = node.sub
+            ? [
+                h('tspan', { key: 'l', x: cx, y: flowRounded(cy - 2) }, String(node.label || '')),
+                h('tspan', { key: 's', className: 'sub', x: cx, y: flowRounded(cy + 14) }, String(node.sub)),
+              ]
+            : [h('tspan', { key: 'l', x: cx, y: flowRounded(cy + 4) }, String(node.label || ''))];
+          children.push(
+            h('g', groupProps,
+              h('rect', {
+                x: node.x,
+                y: node.y,
+                width: node.w,
+                height: node.h,
+                rx: node.kind === 'in' ? 17 : 9,
+              }),
+              h('text', { textAnchor: 'middle' }, lines),
+            ),
+          );
+        });
+        return h('svg', {
+          className: 'hyd-flowchart',
+          viewBox: '0 0 ' + String(flow.width) + ' ' + String(flow.height),
+          role: 'img',
+          'aria-label': String(props.label || ''),
+        }, children);
+      }
+
+      /** 把公式按行拆开：一行一条规则，不再让浏览器在表达式中间硬折。 */
+      function formulaLines(text) {
+        return String(text === null || text === undefined ? '' : text)
+          .split('\n')
+          .filter(function (line) { return line.trim().length > 0; });
+      }
+
+      /**
+       * 把一行公式切成「文字 / 参数名 / 上标」三种片段。
+       *
+       * 只做三件确定性的事：x1..x6 标成参数色、a^b 抬成上标、其余原样。
+       * 不做完整排版——零构建环境下，够用的变换比半成品排版引擎可靠。
+       *
+       * @param {string} text
+       * @returns {Array<{type: string, value: string}>}
+       */
+      function mathTokens(text) {
+        var src = String(text === null || text === undefined ? '' : text);
+        var tokens = [];
+        var buffer = '';
+        var isWord = function (ch) { return ch !== '' && /[A-Za-z0-9_]/.test(ch); };
+        var flush = function () {
+          if (buffer.length > 0) {
+            tokens.push({ type: 'text', value: buffer });
+            buffer = '';
+          }
+        };
+        var readGroup = function (start, open, close) {
+          var depth = 0;
+          for (var i = start; i < src.length; i += 1) {
+            if (src[i] === open) depth += 1;
+            else if (src[i] === close) {
+              depth -= 1;
+              if (depth === 0) return { inner: src.slice(start + 1, i), end: i + 1 };
+            }
+          }
+          return null;
+        };
+        var i = 0;
+        while (i < src.length) {
+          var ch = src[i];
+          if (ch === '^' && i + 1 < src.length) {
+            var next = src[i + 1];
+            var group = null;
+            if (next === '(') group = readGroup(i + 1, '(', ')');
+            else if (next === '{') group = readGroup(i + 1, '{', '}');
+            if (group) {
+              flush();
+              tokens.push({ type: 'sup', value: group.inner });
+              i = group.end;
+              continue;
+            }
+            var stop = i + 1;
+            while (stop < src.length && /\S/.test(src[stop])) stop += 1;
+            flush();
+            tokens.push({ type: 'sup', value: src.slice(i + 1, stop) });
+            i = stop;
+            continue;
+          }
+          if (ch === '_' && i + 1 < src.length) {
+            // 下标：`_{...}` / `_(...)` 成组，或 `_t` 这种单字符（后面不能再接词字符）。
+            var subNext = src[i + 1];
+            var subGroup = null;
+            if (subNext === '(') subGroup = readGroup(i + 1, '(', ')');
+            else if (subNext === '{') subGroup = readGroup(i + 1, '{', '}');
+            if (subGroup) {
+              flush();
+              tokens.push({ type: 'sub', value: subGroup.inner });
+              i = subGroup.end;
+              continue;
+            }
+            if (!isWord(src[i + 2] || '')) {
+              flush();
+              tokens.push({ type: 'sub', value: subNext });
+              i += 2;
+              continue;
+            }
+          }
+          if (ch === 'x' && /[1-6]/.test(src[i + 1] || '')) {
+            var before = i > 0 ? src[i - 1] : '';
+            var after = src[i + 2] || '';
+            if (!isWord(before) && !isWord(after)) {
+              flush();
+              tokens.push({ type: 'var', value: src.slice(i, i + 2) });
+              i += 2;
+              continue;
+            }
+          }
+          buffer += ch;
+          i += 1;
+        }
+        flush();
+        return tokens;
+      }
+
+      /**
+       * 把一条规则再切短：除号另起一行，逗号/分号处断开。
+       *
+       * 176px 宽的详情栏放不下 `Ps = … ÷ …` 这种长式子；主动在语义边界断开，
+       * 比让浏览器在 `tanh(` 中间折开好读得多。
+       *
+       * @param {string} line
+       * @returns {string[]}
+       */
+      function splitFormulaLine(line) {
+        var text = String(line === null || line === undefined ? '' : line).trim();
+        if (text.length === 0) return [];
+        var pieces = text.split(/(?<=[，；])/);
+        var out = [];
+        pieces.forEach(function (piece) {
+          var part = piece.trim();
+          if (part.length === 0) return;
+          var at = part.indexOf(' ÷ ');
+          if (at > 0) {
+            out.push(part.slice(0, at).trim());
+            out.push('÷ ' + part.slice(at + 3).trim());
+          } else {
+            out.push(part);
+          }
+        });
+        // 行尾的逗号/分号只是断行标记，留在公式里会显得像句读错误。
+        return out.map(function (item) {
+          return item.replace(/[，；,;]\s*$/, '').trim();
+        });
+      }
+
+      /** 在运算符后插零宽空格：真要折行时折在运算符处，不折在数字中间。 */
+      function softBreaks(text) {
+        return String(text === null || text === undefined ? '' : text)
+          .replace(/([+\u2212\u00b7\u00d7\u00f7=,])(\s|(?=[^\s]))/g, '$1\u200b$2');
+      }
+
+      function formulaChildren(line) {
+        return mathTokens(line).map(function (token, index) {
+          var key = 't' + String(index);
+          if (token.type === 'var') return h('em', { key: key, className: 'hyd-var' }, token.value);
+          if (token.type === 'sup') return h('sup', { key: key }, token.value);
+          if (token.type === 'sub') return h('sub', { key: key }, token.value);
+          return softBreaks(token.value);
+        });
+      }
+
+      /**
+       * 模型结构示意：公式 / 流动图两个视图，各占一半宽度，公式在前（默认）。
        *
        * @param {{t: Function, model: string, initialView?: string}} props
        */
@@ -3465,34 +3840,39 @@ function publicAliasOf(value) {
         var t = props.t;
         var model = String(props.model || '');
         var shape = MODEL_SHAPES[model] || null;
-        var formulas = MODEL_FORMULAS[model] || null;
-        var [view, setView] = React.useState(props.initialView === 'formula' ? 'formula' : 'flow');
-        var [open, setOpen] = React.useState(null);
         if (!shape) return null;
-        var formulaCount = formulas && Array.isArray(formulas.steps) ? formulas.steps.length : 0;
+        var formulas = MODEL_FORMULAS[model] || null;
+        var steps = formulas && Array.isArray(formulas.steps) ? formulas.steps : [];
+        var [view, setView] = React.useState(props.initialView === 'flow' ? 'flow' : 'formula');
+        var [open, setOpen] = React.useState(null);
+        var flow = MODEL_FLOWS[model] || autoFlow(shape);
+        var note = open && open.note ? MODULE_NOTES[open.note] : null;
         return h(
           'div',
           { className: 'hyd-shape' },
           h(
             'div',
             { className: 'hyd-shape-h' },
-            h('div', { className: 'hyd-seg hyd-seg-inline' },
-              h('button', {
-                type: 'button',
-                className: 'hyd-seg-item' + (view === 'flow' ? ' on' : ''),
-                onClick: function () { setView('flow'); },
-              }, t('shapeFlow')),
+            h(
+              'div',
+              { className: 'hyd-seg hyd-seg-inline', role: 'group' },
               h('button', {
                 type: 'button',
                 className: 'hyd-seg-item' + (view === 'formula' ? ' on' : ''),
-                disabled: formulaCount === 0,
+                title: t('shapeFormulaHint'),
+                disabled: steps.length === 0,
                 onClick: function () { setView('formula'); },
               }, t('shapeFormula')),
+              h('button', {
+                type: 'button',
+                className: 'hyd-seg-item' + (view === 'flow' ? ' on' : ''),
+                title: t('shapeFlowHint'),
+                onClick: function () { setView('flow'); },
+              }, t('shapeFlow')),
             ),
-            h('span', { className: 'hyd-note dim' }, view === 'flow' ? t('shapeFlowHint') : t('shapeFormulaHint')),
           ),
           view === 'formula'
-            ? h('div', { className: 'hyd-formulas' }, (formulas && Array.isArray(formulas.steps) ? formulas.steps : []).map(function (step, index) {
+            ? h('div', { className: 'hyd-formulas' }, steps.map(function (step, index) {
                 return h(
                   'div',
                   { className: 'hyd-formula', key: 'step-' + String(index) },
@@ -3503,41 +3883,23 @@ function publicAliasOf(value) {
                       ? h('span', { className: 'hyd-mono' }, step.vars.join(' '))
                       : null,
                   ),
-                  h('pre', { className: 'hyd-formula-body' }, String(step.formula || '')),
+                  h('div', { className: 'hyd-formula-body' },
+                    formulaLines(step.formula)
+                      .reduce(function (acc, line) { return acc.concat(splitFormulaLine(line)); }, [])
+                      .map(function (line, lineIndex) {
+                        return h('div', { className: 'hyd-formula-line', key: 'l' + String(lineIndex) },
+                          formulaChildren(line));
+                      }),
+                  ),
                   step.note ? h('div', { className: 'hyd-note dim' }, String(step.note)) : null,
                 );
               }))
             : h(
                 'div',
-                { className: 'hyd-chain' },
-                shape.main.map(function (item, index) {
-                  var isOpen = open === item.key + ':' + String(index);
-                  var note = MODULE_NOTES[item.key] || null;
-                  return h(
-                    Frag,
-                    { key: 'mod-' + String(index) },
-                    index > 0 ? h('div', { className: 'hyd-link', 'aria-hidden': 'true' }) : null,
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'hyd-node' + (isOpen ? ' on' : ''),
-                        onClick: function () { setOpen(isOpen ? null : item.key + ':' + String(index)); },
-                      },
-                      h('span', { className: 'hyd-node-dot', 'aria-hidden': 'true' }),
-                      h('span', { className: 'hyd-node-label' }, item.label),
-                      Array.isArray(item.params) && item.params.length > 0
-                        ? h('span', { className: 'hyd-mono' }, item.params.join(' '))
-                        : null,
-                      h('span', { className: 'hyd-node-chev', 'aria-hidden': 'true' }, isOpen ? '−' : '+'),
-                      isOpen && note
-                        ? h('span', { className: 'hyd-node-body' }, note)
-                        : null,
-                    ),
-                  );
-                }),
+                null,
+                h(FlowChart, { flow: flow, open: open, label: t('shapeFlow'), onToggle: setOpen }),
+                note ? h('div', { className: 'hyd-flownote' }, note) : null,
               ),
-          h('div', { className: 'hyd-note dim' }, t('modelSchematicHint')),
         );
       }
 
@@ -5188,6 +5550,13 @@ function classLabel(t, value) {
         ModelShape: ModelShape,
         MODEL_SHAPES: MODEL_SHAPES,
         MODEL_FORMULAS: MODEL_FORMULAS,
+        MODEL_FLOWS: MODEL_FLOWS,
+        autoFlow: autoFlow,
+        mathTokens: mathTokens,
+        formulaLines: formulaLines,
+        splitFormulaLine: splitFormulaLine,
+        softBreaks: softBreaks,
+        FlowChart: FlowChart,
         MODULE_NOTES: MODULE_NOTES,
         classLabel: classLabel,
         artifactIdOf: artifactIdOf,

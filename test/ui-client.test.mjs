@@ -773,10 +773,13 @@ test('TC-17-21 结构示意图：10 个可率定模型都有模块链，且内�
     assert.ok(app.models[id], `模型 ${id} 缺结构示意`);
     assert.ok(app.models[id].main.length >= 4, `模型 ${id} 的模块链太短`);
   }
-  const gr4j = flatten(app.ModelShape({ t: app.t, model: 'gr4j' }));
+  const gr4j = flatten(app.FlowChart({ flow: app.MODEL_FLOWS.gr4j, onToggle: () => {} }));
   assert.match(gr4j, /降水/);
-  assert.match(gr4j, /单位线/);
+  assert.match(gr4j, /UH1/);
   assert.match(gr4j, /径流/);
+  // 其余模型走线性流程，也要画得出来。
+  const linear = flatten(app.FlowChart({ flow: app.autoFlow(app.models.gr1a), onToggle: () => {} }));
+  assert.match(linear, /hyd-flowchart/);
   // 未知模型不画（宁可空着，也不要画一张假的图）。
   assert.equal(app.ModelShape({ t: app.t, model: 'no_such_model' }), null);
 });
@@ -790,13 +793,23 @@ test('TC-17-32 结构示意：图示/公式两视图可切换；每个模块都�
     assert.ok(app.strings.en[key], `英文缺文案 ${key}`);
   }
 
-  // 两个切换按钮都在（右上一个分段器，左右可切换）。
+  // 两个切换按钮都在，各占一半宽度，公式排在前面（默认视图 = 公式）。
   const tree = flatten(app.ModelShape({ t: app.t, model: 'gr4j' }));
-  assert.match(tree, /hyd-seg-item on[\s\S]*图示|图示/);
   assert.match(tree, /公式/);
-  // 图示里每个模块是可点的按钮（不是死文字）：点开看解释。
-  assert.match(SOURCE, /className: 'hyd-node' \+ \(isOpen \? ' on' : ''\)/);
-  assert.match(SOURCE, /setOpen\(isOpen \? null : item\.key/);
+  assert.match(tree, /图示/);
+  assert.ok(tree.indexOf('公式') < tree.indexOf('图示'), '公式应排在图示之前');
+  assert.match(SOURCE, /initialView === 'flow' \? 'flow' : 'formula'/);
+  // 两格各占一半：flex:1 1 0 + width:50%。
+  assert.match(SOURCE, /\.hyd-seg-inline \.hyd-seg-item\{flex:1 1 0;width:50%/);
+  // 说明文字不再上页面，只留成 title 提示。
+  assert.match(SOURCE, /title: t\('shapeFormulaHint'\)/);
+  assert.match(SOURCE, /title: t\('shapeFlowHint'\)/);
+  assert.doesNotMatch(SOURCE, /view === 'flow' \? t\('shapeFlowHint'\)/);
+  assert.doesNotMatch(SOURCE, /t\('modelSchematicHint'\)/);
+  // 图示里模块可点（点开看图下方的解释），解释来自 MODULE_NOTES。
+  assert.match(SOURCE, /className: 'node kind-' \+ String\(node\.kind \|\| 'proc'\)/);
+  assert.match(SOURCE, /onToggle\(isOpen \? null : \{ id: String\(node\.id\), note: String\(note\) \}\)/);
+  assert.match(SOURCE, /className: 'hyd-flownote' \}, note\)/);
 
   // 模型链里的每个 key 都必须有解释，不能有「点了没反应」的模块。
   const missing = [];
@@ -807,7 +820,7 @@ test('TC-17-32 结构示意：图示/公式两视图可切换；每个模块都�
       }
     }
   }
-  assert.deepEqual(missing, [], '这些模块没有解释：' + missing.join(', '));
+  assert.equal(missing.join(','), '', '这些模块没有解释：' + missing.join(', '));
 
   // 公式视图按计算顺序给出步骤，参数名用模型真实参数名。
   const calibratable = ['gr4j', 'xaj', 'xaj_mz', 'gr1a', 'gr2m', 'gr3j', 'gr5j', 'gr6j', 'hymod', 'dhf'];
@@ -825,6 +838,123 @@ test('TC-17-32 结构示意：图示/公式两视图可切换；每个模块都�
   assert.match(gr4jFormula, /x1/);
   assert.match(gr4jFormula, /hyd-formula-body/);
 })
+
+test('TC-17-33 流动图：GR4J 画出 90%/10% 分叉、地下水交换与出口，且不出界', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  const flow = app.MODEL_FLOWS.gr4j;
+  assert.ok(flow, 'GR4J 应有显式流动图');
+  const ids = flow.nodes.map((n) => n.id);
+  for (const id of ['p', 'e', 'net', 's', 'pr', 'uh1', 'uh2', 'r', 'f', 'q']) {
+    assert.ok(ids.includes(id), `缺节点 ${id}`);
+  }
+  const labels = flow.nodes.map((n) => n.label).join(' ');
+  assert.match(labels, /降水/);
+  assert.match(labels, /UH1/);
+  assert.match(labels, /UH2/);
+  assert.match(labels, /汇流水箱/);
+  assert.match(labels, /地下水交换/);
+  const edgeLabels = flow.edges.map((e) => e.label || '').join(' ');
+  assert.match(edgeLabels, /90%/);
+  assert.match(edgeLabels, /10%/);
+  // 交换项挂在汇流水箱旁边（子标签写清 x2 与来源），不再单独拉一条长线。
+  assert.match(labels, /地下水交换/);
+  const subs = flow.nodes.map((n) => n.sub || '').join(' ');
+  assert.match(subs, /x2 · 由 R 算/);
+  assert.match(subs, /90% · x4 天/);
+
+  // 全部节点、折线都在画布内，不许有画到框外的线。
+  for (const node of flow.nodes) {
+    assert.ok(node.x >= 0 && node.y >= 0, `节点 ${node.id} 坐标为负`);
+    assert.ok(node.x + node.w <= flow.width, `节点 ${node.id} 横向出界`);
+    assert.ok(node.y + node.h <= flow.height, `节点 ${node.id} 纵向出界`);
+  }
+  for (const edge of flow.edges) {
+    for (const point of edge.points) {
+      assert.ok(point[0] >= 0 && point[0] <= flow.width, '折线横向出界：' + point.join(','));
+      assert.ok(point[1] >= 0 && point[1] <= flow.height, '折线纵向出界：' + point.join(','));
+    }
+  }
+
+  // 点开的解释键必须真实存在，不能点了没反应。
+  const missing = flow.nodes.filter((n) => n.note && typeof app.MODULE_NOTES[n.note] !== 'string').map((n) => n.note);
+  assert.equal(missing.join(','), '');
+
+  // 没有显式图的模型走线性流程：一格一个模块。
+  for (const id of ['xaj', 'gr1a', 'gr2m', 'gr3j', 'gr5j', 'gr6j', 'hymod', 'dhf', 'xaj_mz']) {
+    const auto = app.autoFlow(app.models[id]);
+    assert.equal(auto.nodes.length, app.models[id].main.length, `${id} 的线性流程节点数不对`);
+    assert.equal(auto.edges.length, auto.nodes.length - 1, `${id} 的连线数不对`);
+  }
+
+  // SVG 画出来带箭头与标签。
+  const svg = flatten(app.FlowChart({ flow: flow, onToggle: () => {} }));
+  assert.match(svg, /hyd-flowchart/);
+  assert.match(svg, /edge-mark/);
+  assert.match(svg, /edge-label/);
+  assert.match(svg, /184 412/);
+});
+
+test('TC-17-34 公式排版：一行一条规则、参数标色、指数抬成上标', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  assert.equal(app.formulaLines('a = 1\n\nb = 2').join('|'), 'a = 1|b = 2');
+
+  const tokens = app.mathTokens('Perc = S′·(1 − (1 + (4/9 · S′/x1)⁴)^(−1/4))');
+  assert.ok(tokens.some((t) => t.type === 'var' && t.value === 'x1'), 'x1 应标成参数');
+  assert.ok(tokens.some((t) => t.type === 'sup' && t.value === '−1/4'), '指数应抬成上标');
+  // 上标会吃掉 ^( ) 这三个字符（视觉上由 <sup> 表示），其余字符一个都不能少。
+  assert.equal(tokens.map((t) => t.value).join(''), 'Perc = S′·(1 − (1 + (4/9 · S′/x1)⁴)−1/4)', '分段不能丢字符');
+
+  assert.ok(app.mathTokens('SH1(s) = (s/x4)^2.5').some((t) => t.type === 'sup' && t.value === '2.5'));
+  assert.ok(!app.mathTokens('max(P − E, 0)').some((t) => t.type === 'var'), 'max 里的 x 不是参数');
+  assert.ok(!app.mathTokens('xx1').some((t) => t.type === 'var'), 'xx1 不是参数');
+
+  // 渲染出的每一行都是独立 div（不再让浏览器把表达式从中间折开）。
+  const body = flatten(app.ModelShape({ t: app.t, model: 'gr4j', initialView: 'formula' }));
+  assert.match(body, /hyd-formula-line/);
+  assert.match(body, /hyd-var/);
+});
+
+test('TC-17-35 公式断行断在语义处：除号另起一行、行尾逗号不留在式子里', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+
+  // 跨 realm 的数组原型不同，deepEqual 会假红；比 join 出来的字符串。
+  assert.equal(
+    app.splitFormulaLine('Ps = x1·(1 − (St/x1)²) ÷ (1 + (St/x1)²)').join('|'),
+    'Ps = x1·(1 − (St/x1)²)|÷ (1 + (St/x1)²)',
+    '除号要另起一行，否则窄栏里会被浏览器从中间硬折',
+  );
+  assert.equal(app.splitFormulaLine('a = 1，b = 2；').join('|'), 'a = 1|b = 2', '行尾逗号分号只是断行标记');
+  assert.equal(app.splitFormulaLine('  ').length, 0, '空行不要产出空 div');
+  assert.equal(app.splitFormulaLine(null).length, 0);
+
+  // 软换行只在运算符后留机会，数字中间不留。
+  const broken = app.softBreaks('a = 1 + 2');
+  assert.ok(broken.includes('\u200b'), '运算符后要留零宽断点');
+  assert.equal(broken.replace(/\u200b/g, ''), 'a = 1 + 2', '只插断点，不改字符');
+
+  // 下标：`_{...}` 成组、`_t` 单字符，都抬成 <sub>。
+  const subTokens = app.mathTokens('q9_t = ∑_{k=1..2} UH1_k');
+  assert.ok(subTokens.some((t) => t.type === 'sub' && t.value === 't'), '_t 应成下标');
+  assert.ok(subTokens.some((t) => t.type === 'sub' && t.value === 'k=1..2'), '_{} 成组下标');
+  assert.equal(subTokens.map((t) => t.value).join(''), 'q9t = ∑k=1..2 UH1k', '下标不能丢字符');
+  assert.ok(!app.mathTokens('snake_case_name').some((t) => t.type === 'sub'), '普通下划线命名不是下标');
+
+  // 组件树里真的要出现 sub 节点（mathTokens 产出后还得被渲染成 <sub>）。
+  const tree = app.ModelShape({ t: app.t, model: 'gr4j', initialView: 'formula' });
+  const types = [];
+  (function walk(node) {
+    if (node == null || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (typeof node.type === 'string') types.push(node.type);
+    if (node.type && typeof node.type === 'function') return walk(node.type(node.props));
+    (node.children || []).forEach(walk);
+  })(tree);
+  assert.ok(types.includes('sub'), '公式里应出现 <sub> 下标');
+  assert.ok(types.includes('sup'), '公式里应出现 <sup> 上标');
+});
 
 test('TC-17-22 模型页接的是 Host 真实接口：目录、参数范围、计划、启动、取消', () => {
   assert.match(SOURCE, /apiGet\('\/models'\)/);
