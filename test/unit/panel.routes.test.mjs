@@ -152,6 +152,8 @@ test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => 
     '/hydrosystem/api/calibrate-cancel',
     '/hydrosystem/api/evaluate',
     '/hydrosystem/api/prepare-calibration',
+    '/hydrosystem/api/reveal',
+    '/hydrosystem/api/jobs-clear',
   ]
   assert.deepEqual(Array.from(h.routes.keys()).sort(), [...READ_PATHS, ...WRITE_PATHS].sort())
   // 读端点走 resource（宿主只把 GET/HEAD 交给它）；写端点必须走 handler（自己读 body）。
@@ -565,4 +567,40 @@ test('TC-22-08 /model-view 交出去的就是视图本身（不能再套一层 o
   const missing = await callRead(h, '/model-view', '?id=nope')
   assert.equal(missing.status, 400)
   assert.equal((await missing.json()).error.code, 'INVALID_INPUT')
+})
+
+test('TC-22-09 /reveal 与 /jobs-clear 是写端点：给了 artifactId 才叫动手', async () => {
+  const h = harness()
+  let seen = null
+  let cleared = 0
+  registerPanelRoutes({
+    ctx: h.ctx,
+    service: fullService({
+      async revealArtifact(artifactId) {
+        seen = artifactId
+        return { path: '/data/artifacts/x', command: 'open' }
+      },
+      async clearFinishedJobs() {
+        cleared += 1
+        return { removed: 2 }
+      },
+    }),
+    io,
+  })
+
+  const reveal = await callWrite(h, '/reveal', { artifactId: 'auto-xaj-sce_ua-1-2' })
+  assert.equal(reveal.status, 200)
+  assert.equal(seen, 'auto-xaj-sce_ua-1-2')
+  assert.equal(reveal.body.revealed.path, '/data/artifacts/x')
+
+  const clear = await callWrite(h, '/jobs-clear', {})
+  assert.equal(clear.status, 200)
+  assert.deepEqual(clear.body.cleared, { removed: 2 })
+  assert.equal(cleared, 1)
+
+  // 跨站请求一样要挡住（打开文件夹是本地动作，更不能被别的页面触发）
+  const stuck = harness({ reject: () => '这个请求不是来自本机 DSH 页面，已拒绝。' })
+  registerPanelRoutes({ ctx: stuck.ctx, service: fullService({}), io })
+  const evil = await callWrite(stuck, '/reveal', { artifactId: 'x' })
+  assert.equal(evil.status, 403)
 })

@@ -1270,3 +1270,36 @@ function collect(node, out = []) {
   }
   return out;
 }
+
+test('TC-17-39 任务条：跑着的一直在，结束的只留一小会儿，还能手动清除', () => {
+  const { module } = loadClient();
+  const now = Date.parse('2026-12-07T12:00:00Z');
+  const jobs = [
+    { id: 'run', status: 'running', model: 'gr4j', dataset: 'camels_us', basins: ['a'], preset: 'fast', startedAt: '2026-12-07T11:59:00Z' },
+    { id: 'fresh', status: 'done', model: 'gr4j', dataset: 'camels_us', basins: ['a'], preset: 'fast', startedAt: '2026-12-07T11:58:00Z', endedAt: '2026-12-07T11:59:30Z' },
+    { id: 'stale', status: 'done', model: 'xaj', dataset: 'camels_us', basins: ['a'], preset: 'fast', startedAt: '2026-12-07T10:00:00Z', endedAt: '2026-12-07T10:30:00Z' },
+  ];
+  const visible = module.__test.visibleJobs(jobs, now);
+  assert.deepEqual(visible.map((job) => job.id), ['run', 'fresh'], '太旧的结束任务不能再占着界面');
+
+  // 有结束的任务时给「清除已结束」按钮
+  const tree = module.__test.JobStrip({ t: module.__test.t, jobs: jobs, now: now, onClear() {} });
+  const classes = classesOf(tree);
+  assert.ok(classes.some((name) => String(name).includes('hyd-btn')), '有清除按钮');
+  assert.match(textOf(tree), /清除已结束/);
+  // 全都清空了就整块消失（不留一个空壳标题）
+  assert.equal(module.__test.JobStrip({ t: module.__test.t, jobs: [jobs[2]], now: now }), null);
+});
+
+test('TC-17-40 产物 ID 可点击打开所在文件夹（宿主按 id 重算目录）', () => {
+  assert.match(SOURCE, /artifactRevealHint/);
+  assert.match(SOURCE, /className: 'hyd-linkbtn '/);
+  assert.match(SOURCE, /onClick: props\.onReveal/);
+  // 前端不允许自己拼路径：传的是 id
+  assert.match(SOURCE, /apiPost\('\/reveal', \{ artifactId: artifactId \}\)/);
+  const { module } = loadClient();
+  const field = module.__test.Field({ label: '产物 ID', value: 'demo/b1/plot/x', mono: true, onClick() {} });
+  const tree = collect(field);
+  assert.ok(tree.some((node) => String((node.props && node.props.className) || '').includes('hyd-linkbtn')), '值是按钮');
+  assert.deepEqual(module.__test.strings.zh.artifactRevealHint.length > 0, true);
+});

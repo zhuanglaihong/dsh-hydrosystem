@@ -261,6 +261,26 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
   }
 
   /** 清理磁盘上过多的已结束任务文件（保留最近 KEEP_FINISHED 个）。 */
+  /**
+   * 清掉所有已结束的任务（内存 + 磁盘）。
+   * 面板上的任务条只在「跑着」或者「刚结束一会儿」时才有意义，用户点「清除已结束」就全清。
+   * @returns {Promise<number>} 清掉几个
+   */
+  async function clearFinished() {
+    let removed = 0
+    for (const entry of [...jobs.values()]) {
+      if (entry.view.status === 'running') continue
+      jobs.delete(entry.view.id)
+      removed += 1
+      try {
+        await io.fs.rm(join(jobsDir, `${entry.view.id}.json`))
+      } catch {
+        // 删不掉也不影响界面，下次启动反正会按 interrupted 对账
+      }
+    }
+    return removed
+  }
+
   async function prune() {
     let names = []
     try {
@@ -288,5 +308,5 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
     }
   }
 
-  return { start, cancel, list, get, reconcile, prune, dispose }
+  return { start, cancel, list, get, reconcile, prune, clearFinished, dispose }
 }

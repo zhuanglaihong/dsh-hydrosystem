@@ -178,3 +178,28 @@ test('TC-20-08 缺少 dataset/model 时不建任务（直接拒绝）', async ()
   if (result.ok === false) assert.equal(result.code, 'INVALID_INPUT')
   assert.deepEqual(manager.list(), [])
 })
+test('TC-20-09 清除已结束：只清结束的，跑着的不动，磁盘记录一起删', async () => {
+  const io = fakeIo()
+  let release = null
+  const running = new Promise((resolve) => { release = resolve })
+  const manager = createJobManager({
+    io,
+    jobsDir: JOBS_DIR,
+    runCalibration: async () => { await running; return {} },
+  })
+  const live = await manager.start({ dataset: 'demo', model: 'gr4j', basins: ['a'] })
+  // 再塞一个已经结束的任务（模拟上次会话留下的记录）
+  io.files.set(`${JOBS_DIR}/old.json`, JSON.stringify({
+    id: 'old', dataset: 'demo', model: 'gr4j', basins: ['a'], preset: 'fast',
+    status: 'done', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:01:00Z',
+    elapsedSeconds: 60, result: null, error: null, note: null,
+  }))
+  await manager.reconcile()
+
+  const removed = await manager.clearFinished()
+  assert.equal(removed, 1, '只清掉那一个已结束的')
+  assert.equal(manager.get('old'), null)
+  assert.equal(io.files.has(`${JOBS_DIR}/old.json`), false, '磁盘记录也删掉')
+  assert.equal(manager.get(live.job.id)?.status, 'running', '正在跑的不能被清掉')
+  release()
+})

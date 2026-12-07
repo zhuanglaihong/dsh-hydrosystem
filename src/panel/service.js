@@ -629,9 +629,53 @@ export function createPanelService(input) {
     return { bytes: Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes), contentType: contentTypeOf(fileName), fileName }
   }
 
+  /**
+   * 清掉面板上已经结束的任务（内存与磁盘一起），返回清掉几个。
+   */
+  async function clearFinishedJobs() {
+    if (!jobManager) return { removed: 0 }
+    return { removed: await jobManager.clearFinished() }
+  }
+
+  /**
+   * 打开产物所在的文件夹（macOS 用 `open`，Windows 用 `explorer`，Linux 用 `xdg-open`）。
+   *
+   * 只认产物 id：目录由产物库按 id 重算，调用方给不了任意路径。
+   * 无论成功失败都把路径带回去，界面可以在失败时让用户自己复制。
+   * @param {string} artifactId
+   */
+  async function revealArtifact(artifactId) {
+    const detail = await artifactDetail(artifactId)
+    const dir = detail.dir
+    const name = String(io?.platform ?? '')
+    const command = name === 'darwin' ? 'open' : name === 'win32' ? 'explorer' : name === 'linux' ? 'xdg-open' : null
+    if (command === null || name === '') {
+      throw new HydroToolError(ERROR_CODES.INTERNAL, `这个系统（${name}）没有内置的「打开文件夹」命令。`, {
+        details: { path: dir },
+      })
+    }
+    let result = null
+    try {
+      result = await io.run([command, dir], { timeoutMs: 15_000 })
+    } catch (error) {
+      throw new HydroToolError(ERROR_CODES.INTERNAL, '没能打开文件夹（系统拒绝启动命令）。', {
+        details: { path: dir, cause: error instanceof Error ? error.message : String(error) },
+      })
+    }
+    // Windows 的 explorer 正常也会返回 1，所以只有非 win32 才把退出码当失败。
+    if (name !== 'win32' && result && typeof result.code === 'number' && result.code !== 0) {
+      throw new HydroToolError(ERROR_CODES.INTERNAL, '没能打开文件夹。', {
+        details: { path: dir, code: result.code },
+      })
+    }
+    return { path: dir, command }
+  }
+
   return {
     snapshot,
     checkDataset,
+    revealArtifact,
+    clearFinishedJobs,
     artifactFile,
     models,
     modelParams,

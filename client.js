@@ -460,6 +460,7 @@
     jobInterrupted: '被中断',
     jobElapsed: '已耗时 {s} 秒',
     jobCancel: '取消',
+    jobClear: '清除已结束',
     jobBusy: '已有任务在跑，等它结束或取消后再启动。',
     jobsTitle: '率定任务',
     jobsHint: '关掉页面也会继续跑；进程退出会如实标记为被中断。',
@@ -554,6 +555,7 @@
     jobInterrupted: 'Interrupted',
     jobElapsed: '{s}s elapsed',
     jobCancel: 'Cancel',
+    jobClear: 'Clear finished',
     jobBusy: 'A run is already going — wait for it or cancel it first.',
     jobsTitle: 'Calibration runs',
     jobsHint: 'Keeps running if you close the page; a host exit is reported as interrupted.',
@@ -602,6 +604,7 @@
     artifactEvaluateHint: '用这组参数在验证期再跑一遍，结果会另存一份产物。',
     artifactFilesNone: '这份产物没有登记文件。',
     artifactIdLabel: '产物 ID',
+    artifactRevealHint: '点击在文件管理器里打开这个产物所在的文件夹',
     jobPartial: '部分完成',
     jobEvaluate: '评估',
     wizardSummary: '将用 {dataset} 的 {n} 个流域跑 {model}，训练 {train}，验证 {test}，{preset}档约 {calls} 次模型调用。',
@@ -649,6 +652,7 @@
     artifactEvaluateHint: 'Runs the calibrated parameters on the test period and saves a separate artifact.',
     artifactFilesNone: 'No files registered for this artifact.',
     artifactIdLabel: 'Artifact ID',
+    artifactRevealHint: 'Open the folder that holds this artifact',
     jobPartial: 'Partly done',
     jobEvaluate: 'Evaluate',
     wizardSummary: 'Will run {model} on {n} basins of {dataset}, train {train}, test {test}, about {calls} model calls at the {preset} level.',
@@ -1412,6 +1416,8 @@ function publicAliasOf(value) {
       '.hyd-math-raw{display:block;padding:6px 8px;border-radius:6px;background:var(--hyd-sunken);' +
       'font-size:10.8px;color:var(--hyd-fg2);overflow-x:auto;}' +
       '.hyd-shape{gap:9px;}' +
+      '.hyd-linkbtn{display:inline-block;max-width:100%;padding:0;border:0;background:none;font:inherit;color:var(--hyd-brand);text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;}' +
+      '.hyd-linkbtn:hover{color:var(--hyd-brand2,var(--hyd-brand));text-decoration-thickness:2px;}' +
       '.hyd-diagram{margin-top:12px;overflow-x:auto;overflow-y:hidden;}' +
       // 机理图不做等比缩小：宽度不足就横向滚动，否则 12px 字会缩成 7px 看不清
       '.hyd-diagram-svg{display:block;width:auto;max-width:none;height:auto;overflow:visible;}' +
@@ -1702,11 +1708,21 @@ function publicAliasOf(value) {
 
       // 一行「字段 → 值」。数据页的详情面板全靠它排版。
       function Field(props) {
+        var monoClass = props.mono ? 'hyd-mono' : '';
+        // 可点击的值（例如产物 ID）：点一下交给宿主打开对应文件夹。
+        var valueNode = props.onClick
+          ? h('button', {
+              type: 'button',
+              className: 'hyd-linkbtn ' + monoClass,
+              title: props.hint || '',
+              onClick: function () { props.onClick(); },
+            }, props.value)
+          : h('div', { className: monoClass }, props.value);
         return h(
           'div',
           { className: 'hyd-field' },
           h('span', null, props.label),
-          h('div', { className: props.mono ? 'hyd-mono' : '' }, props.value),
+          valueNode,
         );
       }
 
@@ -4411,14 +4427,39 @@ function publicAliasOf(value) {
         );
       }
 
+      // 任务结束后在界面上留一小会儿（能看清结果），过了就自动消失——
+      // 用户的原话是「跑完了也没消退」，所以不能一直挂着。
+      var JOB_LINGER_MS = 90 * 1000;
+      function visibleJobs(jobs, nowMs) {
+        return (jobs || []).filter(function (job) {
+          if (!job || job.status === 'running') return job ? true : false;
+          var ended = job.endedAt ? Date.parse(job.endedAt) : NaN;
+          if (!Number.isFinite(ended)) return false;
+          return nowMs - ended < JOB_LINGER_MS;
+        });
+      }
+
       function JobStrip(props) {
         var t = props.t;
-        var jobs = props.jobs || [];
+        var nowMs = typeof props.now === 'number' ? props.now : Date.now();
+        var jobs = visibleJobs(props.jobs, nowMs);
         if (jobs.length === 0) return null;
+        var finished = jobs.filter(function (job) { return job.status !== 'running'; }).length;
         return h(
           'div',
           { className: 'hyd-sec' },
-          h(SectionHead, { title: t('jobsTitle'), hint: t('jobsHint') }),
+          h(
+            'div',
+            { className: 'hyd-sec-h' },
+            h('h2', null, t('jobsTitle')),
+            finished > 0 && props.onClear
+              ? h('button', {
+                  type: 'button',
+                  className: 'hyd-btn ghost hyd-mini',
+                  onClick: function () { props.onClear(); },
+                }, t('jobClear'))
+              : null,
+          ),
           h(
             'div',
             { className: 'hyd-list' },
@@ -5142,7 +5183,7 @@ function classLabel(t, value) {
           h(
             'div',
             { className: 'hyd-body' },
-            h(JobStrip, { t: t, jobs: props.jobs, onCancel: props.onCancel }),
+            h(JobStrip, { t: t, jobs: props.jobs, onCancel: props.onCancel, onClear: props.onClearJobs, now: props.now }),
             h(
               'div',
               { className: 'hyd-sec' },
@@ -5204,7 +5245,15 @@ function classLabel(t, value) {
                               null,
                               h('div', { className: 'hyd-fields' },
                                 h(Field, { label: t('wizardPickDataset'), value: String(current.dataset || '—'), mono: true }),
-                                h(Field, { label: t('artifactIdLabel'), value: artifactIdOf(current), mono: true }),
+                                h(Field, {
+                                  label: t('artifactIdLabel'),
+                                  value: artifactIdOf(current),
+                                  mono: true,
+                                  hint: t('artifactRevealHint'),
+                                  onClick: props.onReveal
+                                    ? function () { props.onReveal(artifactIdOf(current)); }
+                                    : undefined,
+                                }),
                               ),
                               windowText === null
                                 ? null
@@ -5687,6 +5736,32 @@ function classLabel(t, value) {
               console.warn('[hydrosystem] 准备率定环境失败：', error);
             });
         };
+        // 点产物 id 打开它所在的文件夹：由宿主执行系统的「打开」命令，
+        // 目录是后端按 id 重算出来的，前端传不了任意路径。
+        var revealArtifact = function (artifactId) {
+          return apiPost('/reveal', { artifactId: artifactId })
+            .then(function (payload) {
+              var revealed = payload && payload.revealed ? payload.revealed : null;
+              if (revealed && revealed.path && typeof console !== 'undefined') {
+                console.info('[hydrosystem] 已在文件管理器里打开：', revealed.path);
+              }
+              return revealed;
+            })
+            .catch(function (error) {
+              console.warn('[hydrosystem] 打开文件夹失败：', error);
+              throw error;
+            });
+        };
+        // 任务条上的「清除已结束」：结束的任务不再占着界面（也算把磁盘上的记录清掉）。
+        var clearFinishedJobs = function () {
+          return apiPost('/jobs-clear', {})
+            .then(function () {
+              void live.refresh();
+            })
+            .catch(function (error) {
+              console.warn('[hydrosystem] 清理任务失败：', error);
+            });
+        };
         var cancelCalibration = function (jobId) {
           return apiPost('/calibrate-cancel', { jobId: jobId })
             .then(function () {
@@ -5853,7 +5928,10 @@ function classLabel(t, value) {
                 snapshot: snapshot,
                 jobs: jobs,
                 onCancel: cancelCalibration,
+                onClearJobs: clearFinishedJobs,
+                now: Date.now(),
                 onEvaluate: startEvaluate,
+                onReveal: revealArtifact,
                 evaluating: evaluatingId !== null,
               })
             : null,
@@ -6078,6 +6156,9 @@ function classLabel(t, value) {
         splitFormulaLine: splitFormulaLine,
         softBreaks: softBreaks,
         FlowChart: FlowChart,
+        JobStrip: JobStrip,
+        visibleJobs: visibleJobs,
+        Field: Field,
         MODULE_NOTES: MODULE_NOTES,
         classLabel: classLabel,
         artifactIdOf: artifactIdOf,

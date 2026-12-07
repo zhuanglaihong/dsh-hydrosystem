@@ -520,3 +520,59 @@ test('TC-18-30 核查汇总要能说清「哪一列、什么问题、几个例�
   const constant = summary.anomalies.find((item) => item.code === 'CONSTANT_COLUMN')
   assert.equal(constant.column, 'date')
 })
+
+test('TC-18-32 revealArtifact：目录由产物 id 重算，用系统「打开」命令，失败也把路径带回来', async () => {
+  const calls = []
+  const io = fakeIo({})
+  io.platform = 'darwin'
+  io.run = async (argv, opts) => {
+    calls.push({ argv, opts })
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  const service = createPanelService({
+    config: baseConfig,
+    io,
+    env: { status: async () => ({ ready: true, env: {}, hydroutils: {} }) },
+    data: { collect: async () => ({ ready: true }) },
+    artifacts: {
+      list: async () => ({ items: [], total: 0 }),
+      async read(id) {
+        if (id !== 'demo/b1/plot/run-deadbeef') return null
+        return { artifactId: id, dir: '/data/artifacts/demo/b1/plot/run-deadbeef', meta: {}, files: [] }
+      },
+    },
+    invoke: async () => ({ data: {} }),
+  })
+
+  const revealed = await service.revealArtifact('demo/b1/plot/run-deadbeef')
+  assert.equal(revealed.path, '/data/artifacts/demo/b1/plot/run-deadbeef')
+  assert.equal(revealed.command, 'open')
+  assert.deepEqual(calls[0].argv, ['open', '/data/artifacts/demo/b1/plot/run-deadbeef'])
+
+  // 找不到产物 → 明确的业务错误（不是 500）
+  await assert.rejects(
+    () => service.revealArtifact('nope'),
+    (error) => error.code === 'INVALID_INPUT',
+  )
+})
+
+test('TC-18-33 revealArtifact：系统没有打开命令时报错但给路径，不让前端一片空白', async () => {
+  const io = fakeIo({})
+  io.platform = 'plan9'
+  io.run = async () => ({ code: 0, stdout: '', stderr: '' })
+  const service = createPanelService({
+    config: baseConfig,
+    io,
+    env: { status: async () => ({ ready: true, env: {}, hydroutils: {} }) },
+    data: { collect: async () => ({ ready: true }) },
+    artifacts: {
+      list: async () => ({ items: [], total: 0 }),
+      async read(id) { return { artifactId: id, dir: '/data/artifacts/x', meta: {}, files: [] } },
+    },
+    invoke: async () => ({ data: {} }),
+  })
+  await assert.rejects(
+    () => service.revealArtifact('x'),
+    (error) => error.code === 'INTERNAL' && String(error.details.path) === '/data/artifacts/x',
+  )
+})

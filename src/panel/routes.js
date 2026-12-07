@@ -341,6 +341,8 @@ export function registerPanelRoutes({ ctx, service, io }) {
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate`, handler: writeRoute('job', (payload) => service.startCalibration(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate-cancel`, handler: writeRoute('result', (payload) => service.cancelCalibration(payload?.jobId)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/evaluate`, handler: writeRoute('job', (payload) => service.startEvaluate(payload?.artifactId)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/reveal`, handler: writeRoute('revealed', (payload) => service.revealArtifact(payload?.artifactId)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/jobs-clear`, handler: writeRoute('cleared', () => service.clearFinishedJobs()) })
   reg({ kind: 'exact', path: `${API_PREFIX}/prepare-calibration`, handler: writeRoute('result', () => service.prepareCalibration()) })
   reg({ kind: 'exact', path: `${API_PREFIX}/model-view`, resource: readRoute('view', (q) => modelViewOf(q)) })
   reg({ kind: 'prefix', path: `${API_PREFIX}/katex/fonts/`, resource: fontRoute() })
