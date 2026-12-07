@@ -30,6 +30,9 @@
       domains: '能力域',
       kpiDatasets: '数据集',
       kpiCalibs: '率定',
+      freshAt: '更新于',
+      freshHint: '点一下立刻刷新；面板打开时每 10 秒也会自动刷新（有率定在跑时 5 秒）',
+      freshFailed: '没连上宿主，点这里重试',
       kpiArtifacts: '产物',
       dataRoot: '数据根',
       registered: '已登记',
@@ -201,6 +204,9 @@
       domains: 'Domains',
       kpiDatasets: 'Datasets',
       kpiCalibs: 'Calibrations',
+      freshAt: 'Updated',
+      freshHint: 'Click to refresh now. While the panel is open it also refreshes every 10s (5s while a calibration runs).',
+      freshFailed: 'Not connected — click to retry',
       kpiArtifacts: 'Artifacts',
       dataRoot: 'Data root',
       registered: 'Registered',
@@ -878,6 +884,14 @@
     return Math.round(bytes / 1048576) + ' MB';
   }
 
+  /** 只到秒的钟点：面板头部用它显示「上一次刷新是什么时候」。 */
+  function clockText(value) {
+    var date = value instanceof Date ? value : new Date(value);
+    if (isNaN(date.getTime())) return '—';
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+  }
+
   /** 带近似标记的体积文本：`≈15.2 GiB` / `13.6 GiB`。 */
   function sizeText(entry) {
     if (!entry || !entry.bytes) return '';
@@ -1167,6 +1181,9 @@ function publicAliasOf(value) {
       '.hyd-seg button.on{color:var(--hyd-fg);font-weight:600;background:var(--hyd-sunken);}' +
       '.hyd-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--hyd-line2);border-radius:999px;' +
       'background:var(--hyd-panel);padding:4px 11px;font-size:12px;color:var(--hyd-mut);white-space:nowrap;}' +
+      '.hyd-fresh{font:inherit;font-size:11px;color:var(--dsw-alias-label-tertiary);background:none;border:0;padding:0 2px;cursor:pointer;' +
+      'text-decoration:underline;text-underline-offset:2px;}' +
+      '.hyd-fresh:hover{color:var(--dsw-alias-brand-primary);}' +
       '.hyd-pill b{color:var(--hyd-fg);font-weight:600;}' +
       '.hyd-dots{display:inline-flex;gap:3px;}' +
       '.hyd-dots i{width:5px;height:5px;border-radius:50%;background:var(--hyd-line2);}' +
@@ -3489,7 +3506,7 @@ function publicAliasOf(value) {
 
       // 快照：进面板取一次；下载完成后由调用方再取一次（不轮询，避免无意义流量）。
       function useLiveData() {
-        var [state, setState] = React.useState({ loading: true, snapshot: null, error: null });
+        var [state, setState] = React.useState({ loading: true, snapshot: null, error: null, at: null });
         function refresh() {
           if (!hasFetch()) {
             setState({ loading: false, snapshot: null, error: 'no-fetch' });
@@ -3497,11 +3514,11 @@ function publicAliasOf(value) {
           }
           return apiGet('/snapshot')
             .then(function (body) {
-              setState({ loading: false, snapshot: body.snapshot, error: null });
+              setState({ loading: false, snapshot: body.snapshot, error: null, at: new Date() });
               return body.snapshot;
             })
             .catch(function (error) {
-              setState({ loading: false, snapshot: null, error: errorText(error) });
+              setState({ loading: false, snapshot: null, error: errorText(error), at: null });
               return null;
             });
         }
@@ -3717,6 +3734,17 @@ function publicAliasOf(value) {
         var check = useCheck(function () {
           void live.refresh();
         });
+        // 从别的窗口切回来 / 页面重新可见时也取一次：面板长时间在后台时定时器可能被浏览器节流。
+        React.useEffect(function () {
+          if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined;
+          var onVisible = function () {
+            if (document.visibilityState === 'visible') void live.refresh();
+          };
+          document.addEventListener('visibilitychange', onVisible);
+          return function () {
+            document.removeEventListener('visibilitychange', onVisible);
+          };
+        }, []);
         var catalog = useCatalog();
         var modelParams = useModelParams();
         // 有任务在跑就快一点轮询（5 秒），否则 10 秒够了。
@@ -3852,6 +3880,20 @@ function publicAliasOf(value) {
                 ),
               ),
               h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-fresh',
+                  title: t('freshHint'),
+                  onClick: function () {
+                    void live.refresh();
+                  },
+                },
+                live.state.error
+                  ? t('freshFailed')
+                  : t('freshAt') + ' ' + (live.state.at ? clockText(live.state.at) : '—'),
+              ),
+              h(
                 'div',
                 { className: 'hyd-stats' },
                 stats.map(function (item) {
@@ -3875,6 +3917,8 @@ function publicAliasOf(value) {
                   className: tab === item.id ? 'on' : '',
                   onClick: function () {
                     setTab(item.id);
+                    // 切页 = 用户想看最新状态，立刻取一次，不等 10 秒轮询。
+                    void live.refresh();
                   },
                 },
                 item.label,

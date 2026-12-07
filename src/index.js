@@ -21,6 +21,7 @@ import { createArtifactStore } from './artifacts/store.js'
 import { createDataContext } from './data/context.js'
 import { createPanelService } from './panel/service.js'
 import { registerPanelRoutes } from './panel/routes.js'
+import { mountWhenWebServerReady } from './panel/mount.js'
 import { registerSkillProvider } from './skills/index.js'
 import { makeDatasetInvoker, registerHydrodataset } from './packages/hydrodataset/index.js'
 import { createHydromodelCore, registerHydromodel } from './packages/hydromodel/index.js'
@@ -162,8 +163,16 @@ export function apply(ctx, config) {
       jobsDir: join(resolved.stateRoot, 'panel-jobs'),
       logger: io.logger,
     })
-    const panelDisposer = registerPanelRoutes({ ctx, service: panelService, io })
-    if (panelDisposer !== null) disposers.push(panelDisposer, () => panelService.dispose())
+    // 面板端点等宿主把 webServer 服务准备好再挂：重启后激活顺序会变，
+    // 直接 ctx.get('webServer') 有可能拿到 undefined（端点会静默丢失）。
+    disposers.push(
+      mountWhenWebServerReady({
+        ctx,
+        register: (scope) => registerPanelRoutes({ ctx: scope.ctx, service: panelService, io }),
+        logger: io.logger,
+      }),
+      () => panelService.dispose(),
+    )
 
     return () => {
       // 数据层先标记释放：未完成的启动准备不再继续写盘

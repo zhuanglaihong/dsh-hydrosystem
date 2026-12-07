@@ -61,14 +61,16 @@ export function registerPanelRoutes({ ctx, service, io }) {
     return null
   }
 
-  const connection = typeof ctx?.get === 'function' ? ctx.get('connection') : undefined
-
   /**
    * 请求守门。`requestRejection` 由宿主给结论；服务缺失时只做最小同源检查。
+   *
+   * `connection` 每次现取：它和 webServer 一样可能晚于我们激活，
+   * 挂端点时缓存一份会在那种情况下退化成「只查同源」。
    * @param {Request} request
    * @returns {string|null} 拒绝原因；null 表示放行
    */
   function rejectionFor(request) {
+    const connection = typeof ctx?.get === 'function' ? ctx.get('connection') : undefined
     try {
       if (typeof connection?.requestRejection === 'function') {
         const rejection = connection.requestRejection(request)

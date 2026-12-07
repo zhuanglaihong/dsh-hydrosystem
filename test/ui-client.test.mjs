@@ -905,3 +905,19 @@ test('TC-17-28 率定向导：流域可搜索/可手输，提交前给一句「�
   assert.ok(zh.wizardLossNSE.includes('NSE'));
   assert.match(SOURCE, /LOSS_CHOICES/);
 })
+
+test('TC-17-29 面板刷新时机可见：切页立刻刷、页面重新可见时刷、头部显示上次刷新时间', () => {
+  const { module } = loadClient();
+  const zh = module.__test.strings.zh;
+  const en = module.__test.strings.en;
+  // 用户要能回答「我的状态是什么时候刷的」——头部必须显示时间，而不是只有轮询。
+  assert.ok(zh.freshAt.length > 0);
+  assert.ok(Object.prototype.hasOwnProperty.call(en, 'freshAt'), '中英键集合必须一致');
+  assert.ok(Object.prototype.hasOwnProperty.call(en, 'freshHint'));
+  assert.match(SOURCE, /function clockText\(/, '要有只到秒的钟点格式化');
+  assert.match(SOURCE, /className: 'hyd-fresh'/, '头部要有可点击的刷新时间');
+  // 切 tab 就是「我想看最新的」，必须立刻取一次。
+  assert.match(SOURCE, /setTab\(item\.id\);\s*\n\s*\/\/[^\n]*\n\s*void live\.refresh\(\);|setTab\(item\.id\);[\s\S]{0,200}void live\.refresh\(\);/);
+  // 后台标签页的定时器会被节流，切回来要补一次。
+  assert.match(SOURCE, /addEventListener\('visibilitychange'/);
+})
