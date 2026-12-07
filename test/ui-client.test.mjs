@@ -1198,15 +1198,13 @@ test('TC-17-36 模型页：公式页与机理图由宿主数据渲染（KaTeX / 
   assert.equal(typeof clickable[0].props.onClick, 'function');
 });
 
-test('TC-17-37 机理图画布不许被压缩：最小 360、最大 520、显式宽高不出横滚', () => {
-  // 详情列只有 150–190px 宽：低于 360 时字号会被压到看不清，所以宁可横滚。
-  assert.match(SOURCE, /Math\.max\(360, Math\.min\(520, /);
-  // SVG 显式给宽高，宽窗口里才不会被等比放大成 2 倍字。
-  assert.match(SOURCE, /width: diagram\.width,\n\s+height: diagram\.height,/);
-  assert.match(SOURCE, /'\.hyd-diagram\{margin-top:12px;overflow-x:auto/);
-  // 结构示意要占满正文宽度，不能塞进右卡片（右卡只有 176–260px，画布最小 360）
-  assert.match(SOURCE, /className: 'hyd-view'/);
-  assert.match(SOURCE, /\.hyd-view \.hyd-diagram/);
+test('TC-17-37 模型页回到卡片样式：结构示意在详情卡里，KaTeX 接线暂时搁置', () => {
+  // 上一轮把示意搬到正文整宽，用户在窄侧栏里整页被撑乱；先回退到卡片内。
+  assert.equal(/className: 'hyd-view'/.test(SOURCE), false, '不再有独立的正文段');
+  assert.match(SOURCE, /shapeOpen \|\| props\.shapeView/);
+  assert.match(SOURCE, /setShapeOpen\(!shapeOpen\)/);
+  // KaTeX / 机理图的实现与描述数据保留在仓库里，只是不接线。
+  assert.match(SOURCE, /KaTeX 公式页与机理图暂时搁置/);
   const { module } = loadClient();
   const tree = module.__test.CalibrationTab({
     t: module.__test.t,
@@ -1214,32 +1212,35 @@ test('TC-17-37 机理图画布不许被压缩：最小 360、最大 520、显式
     datasets: [],
     jobs: [],
     modelParams: { state: {}, ensure() {} },
+    shapeView: 'formula',
   });
-  assert.equal(classesOf(tree).filter((name) => name === 'hyd-view').length, 1, '结构示意是独立的一段');
   const detail = collect(tree).filter((node) => node.props && node.props.className === 'hyd-detail');
-  const inCard = detail.length > 0 && collect(detail[0]).some((node) => node.type === module.__test.ModelShape);
-  assert.equal(inCard, false, '不要塞回卡片');
+  assert.equal(detail.length, 1, '一个详情卡片');
+  assert.equal(collect(detail[0]).some((node) => node.type === module.__test.ModelShape), true, '示意在卡片里');
+  // 默认收起：不传 shapeView 时不渲染，页面保持短
+  const collapsed = collect(module.__test.CalibrationTab({
+    t: module.__test.t,
+    catalog: { models: [{ id: 'gr4j', nParams: 4, summary: 's', badge: null }], excluded: [], calibration: { ready: true, missing: [] } },
+    datasets: [], jobs: [], modelParams: { state: {}, ensure() {} },
+  }));
+  assert.equal(collapsed.filter((node) => node.type === module.__test.ModelShape).length, 0, '默认收起');
+  // 旧的文字版双视图还在（公式在前、图示在后）。
+  const shape = collect(module.__test.ModelShape({ t: module.__test.t, model: 'gr4j' }));
+  assert.ok(shape.some((node) => node.props && String(node.props.className || '').includes('hyd-formula-line')), '默认是公式页');
+  const flowEl = module.__test.ModelShape({ t: module.__test.t, model: 'gr4j', initialView: 'flow' });
+  assert.ok(collect(flowEl).some((node) => node.type === module.__test.FlowChart), '切到图示渲染 FlowChart');
 });
 
-test('TC-17-38 取不到宿主视图时必须显示原因，不许静默退回旧示意', () => {
-  // 用户看到「界面没更新」时，最常见的原因是取数失败后悄悄画了旧版。
-  assert.match(SOURCE, /failedNote/);
-  assert.match(SOURCE, /modelViewFailed/);
-  assert.match(SOURCE, /remote\.status === 'missing'/);
-  // 失败原因来自真实响应：HTTP 码或后端给的消息
-  assert.match(SOURCE, /'HTTP ' \+ String\(payload\.__status\)/);
-  assert.match(SOURCE, /payload\.error\.message/);
-  // 翻译函数要显式传进去（模块里没有全局 t，用了会在运行时 ReferenceError）
-  assert.match(SOURCE, /function useModelView\(model, width, t\)/);
-  assert.match(SOURCE, /useModelView\(model, measured\[1\], t\)/);
+test('TC-17-38 模型页不再向宿主取视图：不 fetch、不显示取数失败提示', () => {
+  // 接线期间出过「取不到」的降级提示；回退后模型页只用仓库内的静态描述，不联网。
+  const shape = SOURCE.slice(SOURCE.indexOf('function ModelShape'), SOURCE.indexOf('function JobStrip'));
+  assert.equal(/useModelView\(/.test(shape), false, 'ModelShape 里不许再取视图');
+  assert.equal(/useElementWidth\(/.test(shape), false, '也不量宽度');
+  assert.match(shape, /var failedNote = null;/);
   const { module } = loadClient();
-  for (const key of ['modelViewFailed', 'modelViewUnknown']) {
-    assert.ok(module.__test.strings.zh[key], `缺中文文案 ${key}`);
-    assert.ok(module.__test.strings.en[key], `缺英文文案 ${key}`);
-  }
-  assert.match(module.__test.strings.zh.modelViewFailed, /\{reason\}/);
+  const tree = collect(module.__test.ModelShape({ t: module.__test.t, model: 'gr4j' }));
+  assert.equal(tree.filter((node) => node.type === module.__test.ModelViewPanel).length, 0, '不渲染 KaTeX 面板');
 });
-
 /** 组件树里的所有 class 名（假 React 把 props.className 放在 props 上） */
 function classesOf(tree) {
   return collect(tree).map((node) => (node.props && node.props.className) || '');

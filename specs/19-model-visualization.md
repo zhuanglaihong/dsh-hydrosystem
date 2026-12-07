@@ -1,6 +1,6 @@
 # 19 — 模型可视化：公式渲染与机理示意图
 
-状态：`implemented（独立审阅 reviewer-ui19「有条件通过」，7 条 P0 已全部落实，见 §10）`
+状态：`shelved（实现已完成并通过测试，但 UI 暂不接线：模型页在真实侧栏里排版不可用，先回退到卡片内的文字版示意）`
 依赖：`specs/18-model-artifacts-ui.md`（模型页与产物页）
 
 ## 1. 目标
@@ -151,3 +151,21 @@ P1 采纳：`prefers-reduced-motion` 关滑块动画、LaTeX 必须纯 ASCII（T
 
 - XAJ 描述数据（`model-views/xaj.js`）：15 参数、计算顺序按 `xaj.py` 行号标注，验证「只加数据不改 UI」。
 - 兜底公式删除：XAJ 就位后，客户端 `MODEL_FORMULAS` 退化为「暂无分步公式」提示，彻底去掉第二份真相。
+
+## 12. 搁置与恢复条件
+
+2026-12-07：模型页接入本方案的公式页与机理图后，在真实侧栏里出现「排版撑乱 / 页面打不开」，
+先回退到 `ModelShape` 的文字版双视图（`MODEL_SHAPES` / `MODEL_FORMULAS` / `MODEL_FLOWS`），
+本方案的产物全部保留、不删：
+
+- `vendor/katex/`（`katex.min.cjs` + woff2 字体）、`src/panel/model-views/{protocol,math,gr4j,index}.js`；
+- 路由 `GET /model-view`、`GET /katex.css`、`GET /katex/fonts/*`（仍在，但界面不调用）；
+- 客户端组件 `ModelViewPanel` / `FormulaPage` / `ModelDiagram` / `SegControl` / `useModelView`（已 `__test` 导出）。
+
+恢复条件（满足其一再接线，且必须先解决排版）：
+
+1. 面板能给出 ≥360px 的连续宽度（例如提供「放大/全屏查看」或独立窗口），而不是挤在右卡里；
+2. 或者先做「点开弹层看示意」的交互，弹层宽度可控，不再受黄金分割两栏约束。
+
+接线动作：在 `ModelShape` 里恢复 `useElementWidth` + `useModelView(...)` 与 `remote.status === 'ready'` 分支，
+并保留取数失败时的可见提示（`modelViewFailed`）。相关测试 `TC-17-36/37/38` 需同步改回。

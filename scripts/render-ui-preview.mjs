@@ -187,7 +187,8 @@ const PREVIEW_EXCLUDED = [
 
 const tabNode = TAB === 'models' || TAB === 'formula' || TAB === 'flow'
   ? module.__test.CalibrationTab({
-      shapeView: TAB === 'flow' ? 'flow' : 'formula',
+      // 模型页默认收起结构示意；只有 flow/formula 这两个专门看示意的 tab 才展开
+      shapeView: TAB === 'flow' ? 'flow' : TAB === 'formula' ? 'formula' : undefined,
       t: module.__test.translator(LANG),
       catalog: { models: PREVIEW_MODELS, excluded: PREVIEW_EXCLUDED, calibration: { ready: true, missing: [] } },
       // 宿主渲染好的视图（公式 HTML + 机理图布局）：静态预览没有 effect，直接喂进来。

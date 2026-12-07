@@ -631,6 +631,8 @@
     whyExcluded: '这一版先不开放率定。',
     reuseExisting: '已有相同结果就复用（默认）',
     modelParamsUnit: '个参数',
+    shapeExpand: '展开结构示意',
+    shapeCollapse: '收起结构示意',
     diagramHint: '点任意模块看它在算什么。',
     modelViewUnknown: '宿主没有返回可用的示意数据',
     modelViewFailed: '结构示意没能从宿主取到（{reason}），下面是旧版示意。',
@@ -676,6 +678,8 @@
     whyExcluded: 'Not exposed for calibration in this version.',
     reuseExisting: 'Reuse an existing result when the inputs match (default)',
     modelParamsUnit: 'params',
+    shapeExpand: 'Show model diagram',
+    shapeCollapse: 'Hide model diagram',
     diagramHint: 'Click any block to see what it computes.',
     modelViewUnknown: 'the host returned no usable figure data',
     modelViewFailed: 'Could not load the model figure from the host ({reason}); showing the older sketch.',
@@ -1407,8 +1411,7 @@ function publicAliasOf(value) {
       '.hyd-math-line .katex .hyd-param{color:var(--hyd-brand);font-weight:600;}' +
       '.hyd-math-raw{display:block;padding:6px 8px;border-radius:6px;background:var(--hyd-sunken);' +
       'font-size:10.8px;color:var(--hyd-fg2);overflow-x:auto;}' +
-      '.hyd-view{min-width:0;padding-top:12px;margin-top:14px;border-top:1px solid var(--hyd-line);}' +
-      '.hyd-view .hyd-diagram,.hyd-view .hyd-steps{max-height:min(52vh,420px);overflow-y:auto;overscroll-behavior:contain;}' +
+      '.hyd-shape{gap:9px;}' +
       '.hyd-diagram{margin-top:12px;overflow-x:auto;overflow-y:hidden;}' +
       // 机理图不做等比缩小：宽度不足就横向滚动，否则 12px 字会缩成 7px 看不清
       '.hyd-diagram-svg{display:block;width:auto;max-width:none;height:auto;overflow:visible;}' +
@@ -4339,26 +4342,11 @@ function publicAliasOf(value) {
         var t = props.t;
         var model = String(props.model || '');
         var shape = MODEL_SHAPES[model] || null;
-        var measured = useElementWidth(300);
-        var remote = useModelView(model, measured[1], t);
-        // 静态预览/测试可以直接把宿主已渲染好的视图递进来（真实面板不传）。
-        if (props.view && Array.isArray(props.view.steps)) {
-          remote = { status: 'ready', view: props.view };
-        }
-
-        if (remote.status === 'ready') {
-          return h(
-            'div',
-            { className: 'hyd-shape-outer', ref: measured[0] },
-            h(ModelViewPanel, { t: t, view: remote.view, initialView: props.initialView })
-          );
-        }
         if (!shape) return null;
-
-        // 取不到宿主下发的视图时，必须让用户看见原因：静默退回旧示意会让人以为「界面没更新」。
-        var failedNote = remote.status === 'missing'
-          ? h('div', { className: 'hyd-note dim' }, fillText(t('modelViewFailed'), { reason: String(remote.error || '') }))
-          : null;
+        // KaTeX 公式页与机理图暂时搁置：Host 侧渲染器（src/panel/model-views/）与
+        // vendor/katex 都留在仓库里，等排版方案定下来再接线，见 specs/19。
+        // 现在先退回文字版「公式 / 图示」双视图，保证模型页一定能打开。
+        var failedNote = null;
 
         var formulas = MODEL_FORMULAS[model] || null;
         var steps = formulas && Array.isArray(formulas.steps) ? formulas.steps : [];
@@ -4368,7 +4356,7 @@ function publicAliasOf(value) {
         var note = open && open.note ? MODULE_NOTES[open.note] : null;
         return h(
           'div',
-          { className: 'hyd-shape', ref: measured[0] },
+          { className: 'hyd-shape' },
           failedNote,
           h(
             'div',
@@ -4514,6 +4502,7 @@ function publicAliasOf(value) {
         var [wizard, setWizard] = React.useState(false);
         // 参数表默认折叠：15 个模型参数平铺会把主按钮压到折叠线以下。
         var [paramsOpen, setParamsOpen] = React.useState(false);
+        var [shapeOpen, setShapeOpen] = React.useState(false);
         var params = props.modelParams || { state: {}, ensure: function () {} };
         var rows = scope === 'excluded' ? excluded : models;
         var current = null;
@@ -4611,6 +4600,18 @@ function publicAliasOf(value) {
                         })),
                       ))
               : null,
+            // 结构示意留在卡片里，且默认收起：直接铺开会把整页拉很长（窄卡片里公式要折很多行）
+            h('div', { className: 'hyd-sec-h' },
+              h('h2', null, t('modelSchematic')),
+              h('button', {
+                type: 'button',
+                className: 'hyd-btn ghost hyd-mini',
+                onClick: function () { setShapeOpen(!shapeOpen); },
+              }, shapeOpen ? t('shapeCollapse') : t('shapeExpand')),
+            ),
+            shapeOpen || props.shapeView
+              ? h(ModelShape, { t: t, model: current.id, initialView: props.shapeView })
+              : null,
           );
         }
 
@@ -4671,20 +4672,6 @@ function publicAliasOf(value) {
               detail,
             ),
           ),
-          // 结构示意的画布最小 360px，塞进右侧卡片会被压到 137px；单独占满正文并限高
-          current && MODEL_SHAPES[current.id]
-            ? h(
-                'div',
-                { className: 'hyd-view' },
-                h('div', { className: 'hyd-sec-h' }, h('h2', null, t('modelSchematic'))),
-                h(ModelShape, {
-                  t: t,
-                  model: current.id,
-                  initialView: props.shapeView,
-                  view: props.modelView && props.modelView.model === current.id ? props.modelView : null,
-                }),
-              )
-            : null,
           wizard && current && !isExcludedModel(scope, current)
             ? h(CalibrationWizard, {
                 t: t,
