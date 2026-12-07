@@ -1407,8 +1407,8 @@ function publicAliasOf(value) {
       '.hyd-math-line .katex .hyd-param{color:var(--hyd-brand);font-weight:600;}' +
       '.hyd-math-raw{display:block;padding:6px 8px;border-radius:6px;background:var(--hyd-sunken);' +
       'font-size:10.8px;color:var(--hyd-fg2);overflow-x:auto;}' +
-      '.hyd-view{margin-top:14px;min-width:0;padding-top:12px;border-top:1px solid var(--hyd-line);}' +
-      '.hyd-view .hyd-diagram,.hyd-view .hyd-steps{max-height:min(58vh,460px);overflow-y:auto;overscroll-behavior:contain;}' +
+      '.hyd-view{min-width:0;padding-top:12px;margin-top:14px;border-top:1px solid var(--hyd-line);}' +
+      '.hyd-view .hyd-diagram,.hyd-view .hyd-steps{max-height:min(52vh,420px);overflow-y:auto;overscroll-behavior:contain;}' +
       '.hyd-diagram{margin-top:12px;overflow-x:auto;overflow-y:hidden;}' +
       // 机理图不做等比缩小：宽度不足就横向滚动，否则 12px 字会缩成 7px 看不清
       '.hyd-diagram-svg{display:block;width:auto;max-width:none;height:auto;overflow:visible;}' +
@@ -1592,7 +1592,7 @@ function publicAliasOf(value) {
       '.hyd-orphan{margin-top:-10px;font-size:11.5px;color:var(--hyd-warn);}' +
       // 左右两栏按黄金分割 1.618 : 1 —— 列表这一侧是「长」的一段，详情是「短」的一段。
       // 1.618 : 1 —— 两列都允许收缩（minmax(0,…)），否则窄侧会被最小宽度顶住、比例走样。
-      '.hyd-pane{display:grid;grid-template-columns:minmax(0,1.618fr) minmax(0,1fr);gap:16px;align-items:start;}' +
+      '.hyd-pane{display:grid;grid-template-columns:minmax(0,1.618fr) minmax(260px,1fr);gap:16px;align-items:start;}' +
       '.hyd-detail{min-width:0;overflow-x:auto;}' +
       '@media (max-width:760px){.hyd-pane{grid-template-columns:minmax(0,1fr);}}' +
       '.hyd-tbl{border:1px solid var(--hyd-line);border-radius:11px;overflow:hidden;}' +
@@ -4670,21 +4670,21 @@ function publicAliasOf(value) {
                   ),
               detail,
             ),
-            // 机理图/公式页单独占满正文宽度：右卡片只有 150–190px，放不下科学示意图
-            current && MODEL_SHAPES[current.id]
-              ? h(
-                  'div',
-                  { className: 'hyd-view' },
-                  h('div', { className: 'hyd-sec-h' }, h('h2', null, t('modelSchematic'))),
-                  h(ModelShape, {
-                    t: t,
-                    model: current.id,
-                    initialView: props.shapeView,
-                    view: props.modelView && props.modelView.model === current.id ? props.modelView : null,
-                  }),
-                )
-              : null,
           ),
+          // 结构示意的画布最小 360px，塞进右侧卡片会被压到 137px；单独占满正文并限高
+          current && MODEL_SHAPES[current.id]
+            ? h(
+                'div',
+                { className: 'hyd-view' },
+                h('div', { className: 'hyd-sec-h' }, h('h2', null, t('modelSchematic'))),
+                h(ModelShape, {
+                  t: t,
+                  model: current.id,
+                  initialView: props.shapeView,
+                  view: props.modelView && props.modelView.model === current.id ? props.modelView : null,
+                }),
+              )
+            : null,
           wizard && current && !isExcludedModel(scope, current)
             ? h(CalibrationWizard, {
                 t: t,

@@ -1204,8 +1204,9 @@ test('TC-17-37 机理图画布不许被压缩：最小 360、最大 520、显式
   // SVG 显式给宽高，宽窗口里才不会被等比放大成 2 倍字。
   assert.match(SOURCE, /width: diagram\.width,\n\s+height: diagram\.height,/);
   assert.match(SOURCE, /'\.hyd-diagram\{margin-top:12px;overflow-x:auto/);
-  // 结构示意要占满正文宽度，不能塞进右卡片
+  // 结构示意要占满正文宽度，不能塞进右卡片（右卡只有 176–260px，画布最小 360）
   assert.match(SOURCE, /className: 'hyd-view'/);
+  assert.match(SOURCE, /\.hyd-view \.hyd-diagram/);
   const { module } = loadClient();
   const tree = module.__test.CalibrationTab({
     t: module.__test.t,
@@ -1214,8 +1215,10 @@ test('TC-17-37 机理图画布不许被压缩：最小 360、最大 520、显式
     jobs: [],
     modelParams: { state: {}, ensure() {} },
   });
-  const view = classesOf(tree).filter((name) => name === 'hyd-view');
-  assert.equal(view.length, 1, '结构示意是独立的一段');
+  assert.equal(classesOf(tree).filter((name) => name === 'hyd-view').length, 1, '结构示意是独立的一段');
+  const detail = collect(tree).filter((node) => node.props && node.props.className === 'hyd-detail');
+  const inCard = detail.length > 0 && collect(detail[0]).some((node) => node.type === module.__test.ModelShape);
+  assert.equal(inCard, false, '不要塞回卡片');
 });
 
 test('TC-17-38 取不到宿主视图时必须显示原因，不许静默退回旧示意', () => {
