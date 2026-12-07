@@ -631,6 +631,9 @@
     whyExcluded: '这一版先不开放率定。',
     reuseExisting: '已有相同结果就复用（默认）',
     modelParamsUnit: '个参数',
+    diagramHint: '点任意模块看它在算什么。',
+    formulaInputs: '输入',
+    formulaOutputs: '输出',
   });
 
   Object.assign(STRINGS.en, {
@@ -671,6 +674,9 @@
     whyExcluded: 'Not exposed for calibration in this version.',
     reuseExisting: 'Reuse an existing result when the inputs match (default)',
     modelParamsUnit: 'params',
+    diagramHint: 'Click any block to see what it computes.',
+    formulaInputs: 'in',
+    formulaOutputs: 'out',
   });
 
   function readLocale() {
@@ -1363,6 +1369,75 @@ function publicAliasOf(value) {
       '.hyd-flowchart .edge-label{fill:var(--hyd-mut);font-size:10.5px;}' +
       '.hyd-flownote{margin-top:9px;padding:8px 10px;border:1px solid var(--hyd-line2);border-radius:9px;' +
       'background:var(--hyd-sunken);font-size:12px;line-height:1.6;color:var(--hyd-fg2);}' +
+      /* ---- 公式 / 图示 双视图（第十二轮：KaTeX + 机理图） ---- */
+      '.hyd-seg-slide{position:relative;display:flex;width:100%;padding:3px;border-radius:10px;' +
+      'background:var(--hyd-sunken);border:1px solid var(--hyd-line2);}' +
+      // 尊重系统的「减少动态效果」设置
+      '@media (prefers-reduced-motion: reduce){.hyd-seg-thumb{transition:none !important;}}' +
+      '.hyd-seg-slide .hyd-seg-thumb{position:absolute;top:3px;left:3px;height:calc(100% - 6px);' +
+      'background:var(--hyd-panel);border-radius:8px;box-shadow:0 1px 3px rgba(15,23,42,.14);' +
+      'transition:transform .18s cubic-bezier(.2,.8,.2,1),width .18s cubic-bezier(.2,.8,.2,1);}' +
+      '.hyd-seg-slide .hyd-seg-item{position:relative;z-index:1;flex:1 1 0;background:none;border:0;' +
+      'padding:6px 8px;font:inherit;font-size:12.5px;color:var(--hyd-mut);cursor:pointer;' +
+      'appearance:none;transition:color .18s ease;}' +
+      '.hyd-seg-slide .hyd-seg-item.on{color:var(--hyd-brand);font-weight:650;}' +
+      '.hyd-seg-slide .hyd-seg-item:focus-visible{outline:2px solid var(--hyd-brand);outline-offset:-2px;border-radius:8px;}' +
+      '.hyd-steps{display:flex;flex-direction:column;gap:14px;margin-top:12px;}' +
+      '.hyd-step{border-left:2px solid var(--hyd-line2);padding:0 0 0 10px;}' +
+      '.hyd-step-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:var(--hyd-fg);}' +
+      '.hyd-step-n{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;' +
+      'border-radius:50%;background:var(--hyd-brand);color:#fff;font-size:10px;font-weight:650;flex:0 0 auto;}' +
+      '.hyd-step-purpose{margin-top:4px;font-size:11.8px;line-height:1.65;color:var(--hyd-fg2);}' +
+      '.hyd-step-io{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:6px;font-size:10.8px;}' +
+      '.hyd-io-k{color:var(--hyd-mut);}' +
+      '.hyd-io{padding:1px 6px;border-radius:999px;background:var(--hyd-sunken);border:1px solid var(--hyd-line2);' +
+      'color:var(--hyd-fg2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}' +
+      '.hyd-io.out{background:rgba(31,111,235,.08);border-color:rgba(31,111,235,.28);color:var(--hyd-brand);}' +
+      '.hyd-aparams{display:inline-flex;gap:4px;flex-wrap:wrap;}' +
+      '.hyd-aparam{padding:0 5px;border-radius:5px;background:rgba(31,111,235,.10);color:#1f6feb;' +
+      'font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;font-weight:650;}' +
+      '.hyd-math{margin:7px 0 2px;display:flex;flex-direction:column;gap:5px;overflow-x:auto;}' +
+      '.hyd-math-line{color:var(--hyd-fg);}' +
+      '.hyd-math-line .katex{font-size:1.02em;}' +
+      // 可率定参数：颜色走主题变量，宿主只下发 class
+      '.hyd-math-line .katex .hyd-param{color:var(--hyd-brand);font-weight:600;}' +
+      '.hyd-math-raw{display:block;padding:6px 8px;border-radius:6px;background:var(--hyd-sunken);' +
+      'font-size:10.8px;color:var(--hyd-fg2);overflow-x:auto;}' +
+      '.hyd-view{margin-top:14px;min-width:0;}' +
+      '.hyd-diagram{margin-top:12px;overflow-x:auto;overflow-y:hidden;}' +
+      // 机理图不做等比缩小：宽度不足就横向滚动，否则 12px 字会缩成 7px 看不清
+      '.hyd-diagram-svg{display:block;width:auto;max-width:none;height:auto;overflow:visible;}' +
+      '.hyd-diagram-svg text{font-family:inherit;}' +
+      '.hyd-diagram-svg .node-label{fill:var(--hyd-fg);font-size:10.5px;font-weight:600;}' +
+      '.hyd-diagram-svg .node-sub{fill:var(--hyd-mut);font-size:9.5px;}' +
+      '.hyd-diagram-svg .node-sym{fill:var(--hyd-fg);font-size:12px;font-weight:700;}' +
+      '.hyd-diagram-svg .node-glyph{fill:var(--hyd-mut);font-size:11px;}' +
+      '.hyd-diagram-svg .node-box{fill:var(--hyd-panel);stroke:var(--hyd-line2);stroke-width:1.2;}' +
+      '.hyd-diagram-svg .node-circle{fill:var(--hyd-panel);stroke:var(--hyd-line2);stroke-width:1.2;}' +
+      '.hyd-diagram-svg .node-water{fill:rgba(31,111,235,.14);stroke:none;}' +
+      '.hyd-diagram-svg .node-surface{stroke:rgba(31,111,235,.55);stroke-width:1;}' +
+      '.hyd-diagram-svg .node-divider{stroke:var(--hyd-line2);stroke-width:1;stroke-dasharray:3 2;}' +
+      '.hyd-diagram-svg .node-curve{fill:none;stroke:rgba(31,111,235,.65);stroke-width:1.4;}' +
+      '.hyd-diagram-svg .node-dot{fill:var(--hyd-sunken);stroke:var(--hyd-line2);stroke-width:1.1;}' +
+      '.hyd-diagram-svg .kind-out .node-circle,.hyd-diagram-svg circle.kind-output{fill:var(--hyd-fg);stroke:var(--hyd-fg);}' +
+      '.hyd-diagram-svg .kind-exchange{fill:transparent;stroke-dasharray:4 3;}' +
+      '.hyd-diagram-svg .diagram-node{cursor:pointer;}' +
+      '.hyd-diagram-svg .diagram-node:hover .node-box,.hyd-diagram-svg .diagram-node:hover .node-circle{stroke:var(--hyd-mut);}' +
+      '.hyd-diagram-svg .diagram-node.on .node-box,.hyd-diagram-svg .diagram-node.on .node-circle{stroke:var(--hyd-brand);stroke-width:1.8;}' +
+      '.hyd-diagram-svg .kind-state .node-box,.hyd-diagram-svg .node-box.kind-state{stroke-dasharray:none;fill:var(--hyd-sunken);}' +
+      '.hyd-diagram-svg .node-box.kind-delay{stroke-dasharray:4 3;}' +
+      '.hyd-diagram-svg .edge-param{fill:var(--hyd-brand);font-weight:600;}' +
+      '.hyd-diagram-svg .edge{fill:none;stroke:var(--hyd-line2);stroke-width:1.15;}' +
+      '.hyd-diagram-svg .edge-exchange{stroke-dasharray:4 3;}' +
+      '.hyd-diagram-svg .edge-mark{fill:var(--hyd-line2);}' +
+      '.hyd-diagram-svg .edge-mark-exchange{fill:var(--hyd-line2);opacity:.7;}' +
+      '.hyd-diagram-svg .edge-label{fill:var(--hyd-mut);font-size:9.5px;paint-order:stroke;' +
+      'stroke:var(--hyd-bg);stroke-width:3px;stroke-linejoin:round;}' +
+      '.hyd-node-panel{margin-top:10px;padding:9px 10px;border:1px solid var(--hyd-line2);border-radius:9px;' +
+      'background:var(--hyd-sunken);}' +
+      '.hyd-node-panel-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;}' +
+      '.hyd-node-panel-h .hyd-btn{margin-left:auto;}' +
+      '.hyd-node-purpose{margin-top:5px;font-size:11.5px;line-height:1.6;color:var(--hyd-fg2);}' +
       '.hyd-previews{display:flex;flex-direction:column;gap:10px;}' +
       '.hyd-preview{display:block;border:1px solid var(--hyd-line2);border-radius:9px;overflow:hidden;' +
       'background:var(--hyd-sunken);text-decoration:none;color:var(--hyd-mut);}' +
@@ -3836,11 +3911,437 @@ function publicAliasOf(value) {
        *
        * @param {{t: Function, model: string, initialView?: string}} props
        */
+/* ---------- 模型视图：分步公式 + 机理图（数据和排版都在宿主，这里只负责画） ---------- */
+
+      // 宿主算好坐标、渲染好公式 HTML 之后才发过来，所以这里没有模型知识，
+      // 也没有公式库：新增一个模型不需要改这一层。
+      var MODEL_VIEW_BASE = '/hydrosystem/api/model-view';
+      var KATEX_CSS_PATH = '/hydrosystem/api/katex.css';
+      var katexStyleState = 'idle';
+
+      /** 假 React（测试/静态预览）没有 useEffect 时不报错，只是不会去拉数据。 */
+      function useEffectSafe(fn, deps) {
+        if (typeof React.useEffect === 'function') React.useEffect(fn, deps);
+      }
+
+      /** 公式样式表只插一次；拿不到就算了，KaTeX 的 HTML 不带样式也能看出结构。 */
+      function ensureKatexStyle() {
+        if (katexStyleState !== 'idle') return;
+        if (typeof fetch !== 'function' || typeof document === 'undefined' || !document.head) {
+          katexStyleState = 'missing';
+          return;
+        }
+        katexStyleState = 'loading';
+        fetch(KATEX_CSS_PATH)
+          .then(function (response) { return response.ok ? response.text() : null; })
+          .then(function (css) {
+            if (!css || typeof document.createElement !== 'function') {
+              katexStyleState = 'missing';
+              return;
+            }
+            var style = document.createElement('style');
+            style.id = 'hyd-katex';
+            style.textContent = css;
+            document.head.appendChild(style);
+            katexStyleState = 'ready';
+          })
+          .catch(function () { katexStyleState = 'missing'; });
+      }
+
+      /** 量容器宽度：图按真实宽度排版，窄侧栏不会把字压成蚂蚁。 */
+      function useElementWidth(fallback) {
+        var initial = fallback || 300;
+        var [width, setWidth] = React.useState(initial);
+        var ref = React.useRef ? React.useRef(null) : { current: null };
+        useEffectSafe(function () {
+          var node = ref.current;
+          if (!node || typeof node.getBoundingClientRect !== 'function') return undefined;
+          function measure() {
+            var next = Math.round(node.getBoundingClientRect().width);
+            // 按 20px 取整，避免拖动窗口时疯狂重排
+            var snapped = Math.round(next / 20) * 20;
+            if (snapped > 0) setWidth(snapped);
+          }
+          measure();
+          if (typeof ResizeObserver === 'function') {
+            var observer = new ResizeObserver(measure);
+            observer.observe(node);
+            return function () { observer.disconnect(); };
+          }
+          return undefined;
+        }, []);
+        return [ref, width];
+      }
+
+      /**
+       * 拉一个模型的分步视图。宿主没挂端点、模型没描述数据、网络失败都退回
+       * `missing`，由调用方降级成原来的模块方框链——绝不把面板弄成空白。
+       */
+      function useModelView(model, width) {
+        var [state, setState] = React.useState({ status: 'idle', view: null });
+        useEffectSafe(function () {
+          if (!model || typeof fetch !== 'function') return undefined;
+          var alive = true;
+          setState({ status: 'loading', view: null });
+          // 画布有下限：详情/正文再窄也不低于 360，宁可横滚也不把字缩小
+          var canvasWidth = Math.max(360, Math.min(520, Math.round(Number(width) || 0) || 300));
+          var url = MODEL_VIEW_BASE + '?id=' + encodeURIComponent(model) + '&w=' + String(canvasWidth);
+          fetch(url)
+            .then(function (response) { return response.ok ? response.json() : null; })
+            .then(function (payload) {
+              if (!alive) return;
+              if (payload && payload.ok && payload.view && Array.isArray(payload.view.steps)) {
+                ensureKatexStyle();
+                setState({ status: 'ready', view: payload.view });
+              } else {
+                setState({ status: 'missing', view: null });
+              }
+            })
+            .catch(function () { if (alive) setState({ status: 'missing', view: null }); });
+          return function () { alive = false; };
+        }, [model, width]);
+        return state;
+      }
+
+      /** Segmented control：浅灰轨道 + 白色滑块，切换时滑块平移过去。 */
+      function SegControl(props) {
+        var options = props.options || [];
+        var index = 0;
+        for (var i = 0; i < options.length; i += 1) {
+          if (options[i].value === props.value) index = i;
+        }
+        var percent = options.length > 0 ? 100 / options.length : 100;
+        return h(
+          'div',
+          { className: 'hyd-seg hyd-seg-slide', role: 'group' },
+          h('div', {
+            className: 'hyd-seg-thumb',
+            style: { width: 'calc(' + percent + '% - 3px)', transform: 'translateX(' + (index * 100) + '%)' },
+          }),
+          options.map(function (option) {
+            var on = option.value === props.value;
+            return h('button', {
+              key: 'seg-' + option.value,
+              type: 'button',
+              className: 'hyd-seg-item' + (on ? ' on' : ''),
+              'aria-pressed': on ? 'true' : 'false',
+              title: option.hint || undefined,
+              onClick: function () { if (!on && props.onChange) props.onChange(option.value); },
+            }, option.label);
+          })
+        );
+      }
+
+      /** 输入/输出画成圆形节点，中间只放符号（P / E / Q），全名放在下面。 */
+      function nodeSymbol(node) {
+        var label = String(node.label || '');
+        var latin = /([A-Za-z]{1,4})\s*$/.exec(label);
+        if (latin) return latin[1];
+        return label.slice(0, 2);
+      }
+
+      /** 一个图元画成若干 SVG 子元素；kind 决定长什么样。 */
+      function diagramNode(node, selected, onSelect) {
+        var children = [];
+        var x = node.x;
+        var y = node.y;
+        var w = node.w;
+        var bh = node.h; // 不能叫 h：会挡住 createElement 的 h（函数内 var 提升）
+        var cx = x + w / 2;
+        var kind = node.kind;
+
+        function label(text, tx, ty, cls) {
+          children.push(h('text', { key: 't' + children.length, className: cls || 'node-label', x: tx, y: ty, textAnchor: 'middle' }, text));
+        }
+
+        if (kind === 'input' || kind === 'output') {
+          var r = Math.min(w, bh) / 2;
+          children.push(h('circle', { key: 'c', className: 'node-circle kind-' + kind, cx: cx, cy: y + bh / 2, r: r }));
+          label(nodeSymbol(node), cx, y + bh / 2, 'node-sym');
+          label(node.label, cx, y + bh + 12, 'node-sub');
+        } else if (kind === 'tank') {
+          children.push(h('rect', { key: 'r', className: 'node-box kind-tank', x: x, y: y, width: w, height: bh, rx: 7 }));
+          // 水位：固定画到 62% 高度，示意「有蓄水」而不是显示真实数值
+          var surface = y + Math.round(bh * 0.38);
+          children.push(h('rect', { key: 'w', className: 'node-water', x: x + 4, y: surface, width: w - 8, height: y + bh - 4 - surface, rx: 5 }));
+          children.push(h('line', { key: 's', className: 'node-surface', x1: x + 4, y1: surface, x2: x + w - 4, y2: surface }));
+          label(node.label, cx, y + 15, 'node-label');
+          if (node.sub) label(node.sub, cx, y + bh - 9, 'node-sub');
+        } else if (kind === 'tank-multi') {
+          children.push(h('rect', { key: 'r', className: 'node-box kind-tank', x: x, y: y, width: w, height: bh, rx: 7 }));
+          var band = bh / 3;
+          for (var b = 0; b < 3; b += 1) {
+            var top = y + band * b;
+            children.push(h('line', { key: 'd' + b, className: 'node-divider', x1: x, y1: top, x2: x + w, y2: top }));
+            var surfaceY = top + Math.round(band * 0.42);
+            children.push(h('rect', {
+              key: 'w' + b,
+              className: 'node-water',
+              x: x + 3,
+              y: surfaceY,
+              width: w - 6,
+              height: top + band - 2 - surfaceY,
+              rx: 3,
+            }));
+            if (Array.isArray(node.sub)) {
+              children.push(h('text', { key: 'l' + b, className: 'node-sub', x: x + 6, y: top + 12 }, String(node.sub[b] || '')));
+            }
+          }
+          label(node.label, cx, y - 5, 'node-label');
+        } else if (kind === 'uh') {
+          children.push(h('rect', { key: 'r', className: 'node-box kind-uh', x: x, y: y, width: w, height: bh, rx: 7 }));
+          // 单位线的响应曲线：先陡后缓（示意形状，不是按参数画的）
+          var pts = [];
+          for (var k = 0; k <= 12; k += 1) {
+            var u = k / 12;
+            var shape = Math.pow(u, 0.45);
+            pts.push((x + 6 + u * (w - 12)).toFixed(1) + ',' + (y + bh - 8 - shape * (bh - 20)).toFixed(1));
+          }
+          children.push(h('polyline', { key: 'p', className: 'node-curve', points: pts.join(' ') }));
+          label(node.label, cx, y - 5, 'node-label');
+          if (node.sub) label(node.sub, cx, y + bh + 11, 'node-sub');
+        } else if (kind === 'func') {
+          children.push(h('rect', { key: 'r', className: 'node-box kind-func', x: x, y: y, width: w, height: bh, rx: 9 }));
+          label(node.label, cx, y + (node.sub ? bh / 2 - 4 : bh / 2), 'node-label');
+          if (node.sub) label(node.sub, cx, y + bh / 2 + 10, 'node-sub');
+        } else if (kind === 'exchange') {
+          children.push(h('rect', { key: 'r', className: 'node-box kind-exchange', x: x, y: y, width: w, height: bh, rx: 9 }));
+          label('⇅', cx, y + bh / 2, 'node-glyph');
+          label(node.sub || node.label, cx, y + bh + 11, 'node-sub');
+        } else if (kind === 'state') {
+          // 状态量：这一步算出的蓄水，下一步继续用（S_t → S_{t+1}）
+          children.push(h('rect', { key: 'r', className: 'node-box kind-state', x: x, y: y, width: w, height: bh, rx: 9 }));
+          label(node.label, cx, y + (node.sub ? bh / 2 - 3 : bh / 2), 'node-label');
+          if (node.sub) label(node.sub, cx, y + bh - 9, 'node-sub');
+        } else if (kind === 'delay') {
+          // 滞后：整条序列平移 n 步
+          children.push(h('rect', { key: 'r', className: 'node-box kind-delay', x: x, y: y, width: w, height: bh, rx: 9 }));
+          label('z⁻¹', cx, y + (node.sub ? bh / 2 - 2 : bh / 2), 'node-glyph');
+          if (node.sub) label(node.sub, cx, y + bh - 8, 'node-sub');
+        } else {
+          // split / join：小圆点，符号本身就是语义
+          var rr = Math.min(w, bh) / 2;
+          children.push(h('circle', { key: 'c', className: 'node-dot kind-' + kind, cx: cx, cy: y + bh / 2, r: rr }));
+          children.push(h('text', { key: 'g', className: 'node-glyph', x: cx, y: y + bh / 2, textAnchor: 'middle' }, kind === 'split' ? '×' : '+'));
+          if (node.label) label(node.label, cx, y + bh + 11, 'node-sub');
+        }
+
+        return h(
+          'g',
+          {
+            key: 'node-' + node.id,
+            className: 'diagram-node' + (selected === node.id ? ' on' : ''),
+            'data-node': node.id,
+            onClick: function () { if (onSelect) onSelect(selected === node.id ? null : node.id); },
+          },
+          children
+        );
+      }
+
+      /** 连线：折线 + 末端箭头 + 路上的标注（90% / Perc 之类）。 */
+      function diagramEdge(edge) {
+        var points = (edge.points || []).map(function (p) { return p.x + ',' + p.y; }).join(' ');
+        var last = edge.points[edge.points.length - 1];
+        var prev = edge.points[edge.points.length - 2] || last;
+        var dx = last.x - prev.x;
+        var dy = last.y - prev.y;
+        var len = Math.sqrt(dx * dx + dy * dy) || 1;
+        var ux = dx / len;
+        var uy = dy / len;
+        var tip = { x: last.x, y: last.y };
+        var left = { x: last.x - ux * 7 - uy * 3.6, y: last.y - uy * 7 + ux * 3.6 };
+        var right = { x: last.x - ux * 7 + uy * 3.6, y: last.y - uy * 7 - ux * 3.6 };
+        var children = [
+          h('polyline', { key: 'l', className: 'edge edge-' + String(edge.kind || 'flow'), points: points }),
+          h('polygon', {
+            key: 'a',
+            className: 'edge-mark edge-mark-' + String(edge.kind || 'flow'),
+            points: tip.x + ',' + tip.y + ' ' + left.x.toFixed(1) + ',' + left.y.toFixed(1) + ' ' + right.x.toFixed(1) + ',' + right.y.toFixed(1),
+          }),
+        ];
+        if (edge.label) {
+          children.push(h('text', { key: 't', className: 'edge-label', x: edge.labelX, y: edge.labelY - 3, textAnchor: 'middle' }, edge.label));
+        }
+        // 分流比例本身就是参数（IM / KI / KG）：标在路径上，用强调色
+        if (Array.isArray(edge.params) && edge.params.length > 0) {
+          children.push(h('text', {
+            key: 'p',
+            className: 'edge-label edge-param',
+            x: edge.labelX,
+            y: (edge.label ? edge.labelY + 9 : edge.labelY - 3),
+            textAnchor: 'middle',
+          }, edge.params.join(' · ')));
+        }
+        return h('g', { key: 'edge-' + edge.from + '-' + edge.to, className: 'diagram-edge' }, children);
+      }
+
+      /** 机理图。点击模块 → 图下方显示它的作用、参数与公式。 */
+      function ModelDiagram(props) {
+        var t = props.t;
+        var view = props.view;
+        var diagram = view.diagram;
+        var [selected, setSelected] = React.useState(props.initialSelected || null);
+        var picked = null;
+        for (var i = 0; i < diagram.nodes.length; i += 1) {
+          if (diagram.nodes[i].id === selected) picked = diagram.nodes[i];
+        }
+        var step = null;
+        if (picked && picked.step) {
+          for (var j = 0; j < view.steps.length; j += 1) {
+            if (view.steps[j].id === picked.step) step = view.steps[j];
+          }
+        }
+        return h(
+          'div',
+          { className: 'hyd-diagram' },
+          h(
+            'svg',
+            {
+              className: 'hyd-diagram-svg',
+              // 显式给宽高：CSS 只让它「不放大」，否则宽窗口里整张图会被等比拉大
+              width: diagram.width,
+              height: diagram.height,
+              viewBox: '0 0 ' + String(diagram.width) + ' ' + String(diagram.height),
+              role: 'img',
+              'aria-label': view.title + ' 结构示意',
+            },
+            diagram.edges.map(diagramEdge),
+            diagram.nodes.map(function (node) { return diagramNode(node, selected, setSelected); })
+          ),
+          picked
+            ? h(
+                'div',
+                { className: 'hyd-node-panel' },
+                h('div', { className: 'hyd-node-panel-h' },
+                  h('b', null, picked.label),
+                  picked.sub ? h('span', { className: 'hyd-mono' }, String(picked.sub)) : null,
+                  h('button', {
+                    type: 'button',
+                    className: 'hyd-btn ghost hyd-mini',
+                    onClick: function () { setSelected(null); },
+                  }, t('btnClose'))
+                ),
+                step ? h('div', { className: 'hyd-node-purpose' }, String(step.purpose || '')) : null,
+                step && Array.isArray(step.params) && step.params.length > 0
+                  ? h('div', { className: 'hyd-aparams' }, step.params.map(function (name) {
+                      return h('span', { key: 'ap-' + name, className: 'hyd-aparam' }, name);
+                    }))
+                  : null,
+                step ? formulaBlock(step, view.math[step.id] || []) : null,
+                step && step.note ? h('div', { className: 'hyd-note dim' }, String(step.note)) : null
+              )
+            : h('div', { className: 'hyd-note dim' }, t('diagramHint'))
+        );
+      }
+
+      /** 一条公式：宿主已经渲染成 HTML，这里原样放上去。渲染失败的退化成等宽原文。 */
+      function formulaBlock(step, items) {
+        return h(
+          'div',
+          { className: 'hyd-math' },
+          (items || []).map(function (item, index) {
+            if (item && item.ok) {
+              return h('div', {
+                key: 'm' + String(index),
+                className: 'hyd-math-line',
+                dangerouslySetInnerHTML: { __html: item.html },
+              });
+            }
+            return h('code', { key: 'm' + String(index), className: 'hyd-math-raw' }, String((item && item.latex) || ''));
+          })
+        );
+      }
+
+      /** 分步公式页：目的 → 输入 → 公式 → 输出 → 说明。 */
+      function FormulaPage(props) {
+        var t = props.t;
+        var view = props.view;
+        return h(
+          'div',
+          { className: 'hyd-steps' },
+          view.steps.map(function (step, index) {
+            return h(
+              'div',
+              { className: 'hyd-step', key: 'step-' + step.id },
+              h(
+                'div',
+                { className: 'hyd-step-h' },
+                h('span', { className: 'hyd-step-n' }, String(index + 1)),
+                h('b', null, String(step.title || step.id)),
+                Array.isArray(step.params) && step.params.length > 0
+                  ? h('span', { className: 'hyd-aparams' }, step.params.map(function (name) {
+                      return h('span', { key: 'sp-' + name, className: 'hyd-aparam' }, name);
+                    }))
+                  : null
+              ),
+              step.purpose ? h('div', { className: 'hyd-step-purpose' }, String(step.purpose)) : null,
+              Array.isArray(step.inputs) && step.inputs.length > 0
+                ? h('div', { className: 'hyd-step-io' },
+                    h('span', { className: 'hyd-io-k' }, t('formulaInputs')),
+                    step.inputs.map(function (name, k) {
+                      return h('span', { key: 'in' + String(k), className: 'hyd-io' }, String(name));
+                    }))
+                : null,
+              formulaBlock(step, view.math[step.id] || []),
+              Array.isArray(step.outputs) && step.outputs.length > 0
+                ? h('div', { className: 'hyd-step-io' },
+                    h('span', { className: 'hyd-io-k' }, t('formulaOutputs')),
+                    step.outputs.map(function (name, k) {
+                      return h('span', { key: 'out' + String(k), className: 'hyd-io out' }, String(name));
+                    }))
+                : null,
+              step.note ? h('div', { className: 'hyd-note dim' }, String(step.note)) : null
+            );
+          })
+        );
+      }
+
+      /** 公式页 / 机理图，两个视图共用顶部这个滑块开关。 */
+      function ModelViewPanel(props) {
+        var t = props.t;
+        var view = props.view;
+        var [mode, setMode] = React.useState(props.initialView === 'flow' ? 'flow' : 'formula');
+        return h(
+          'div',
+          { className: 'hyd-shape' },
+          h(SegControl, {
+            value: mode,
+            onChange: setMode,
+            options: [
+              { value: 'formula', label: t('shapeFormula') },
+              { value: 'flow', label: t('shapeFlow') },
+            ],
+          }),
+          mode === 'formula' ? h(FormulaPage, { t: t, view: view }) : h(ModelDiagram, { t: t, view: view })
+        );
+      }
+
+      /**
+       * 模型卡片里的「公式 / 图示」区块。
+       *
+       * 优先用宿主下发的分步视图（KaTeX 公式 + 机理图）；拿不到时退回旧的
+       * 模块方框链与纯文本公式，这样离线、旧宿主、未知模型都不会变成空白。
+       */
       function ModelShape(props) {
         var t = props.t;
         var model = String(props.model || '');
         var shape = MODEL_SHAPES[model] || null;
+        var measured = useElementWidth(300);
+        var remote = useModelView(model, measured[1]);
+        // 静态预览/测试可以直接把宿主已渲染好的视图递进来（真实面板不传）。
+        if (props.view && Array.isArray(props.view.steps)) {
+          remote = { status: 'ready', view: props.view };
+        }
+
+        if (remote.status === 'ready') {
+          return h(
+            'div',
+            { className: 'hyd-shape-outer', ref: measured[0] },
+            h(ModelViewPanel, { t: t, view: remote.view, initialView: props.initialView })
+          );
+        }
         if (!shape) return null;
+
         var formulas = MODEL_FORMULAS[model] || null;
         var steps = formulas && Array.isArray(formulas.steps) ? formulas.steps : [];
         var [view, setView] = React.useState(props.initialView === 'flow' ? 'flow' : 'formula');
@@ -3849,7 +4350,7 @@ function publicAliasOf(value) {
         var note = open && open.note ? MODULE_NOTES[open.note] : null;
         return h(
           'div',
-          { className: 'hyd-shape' },
+          { className: 'hyd-shape', ref: measured[0] },
           h(
             'div',
             { className: 'hyd-shape-h' },
@@ -4003,7 +4504,7 @@ function publicAliasOf(value) {
         if (!current && rows.length > 0) current = rows[0];
         // 选中哪个就去读哪个的参数范围（懒加载 + 缓存）。
         var currentId = current ? current.id : null;
-        React.useEffect(function () {
+        useEffectSafe(function () {
           if (currentId && params && typeof params.ensure === 'function') params.ensure(currentId);
         }, [currentId]);
         var chips = [
@@ -4063,12 +4564,6 @@ function publicAliasOf(value) {
             excludedHere || !envReady || calibReady
               ? null
               : h('div', { className: 'hyd-note dim' }, fillText(t('calibDepsMissing'), { missing: calibMissing.join('、') || 'hydromodel' })),
-            MODEL_SHAPES[current.id]
-              ? h(Frag, null,
-                  h('div', { className: 'hyd-sec-h' }, h('h2', null, t('modelSchematic'))),
-                  h(ModelShape, { t: t, model: current.id, initialView: props.shapeView }),
-                )
-              : null,
             h('div', { className: 'hyd-sec-h' },
               h('h2', null, t('modelParams')),
               h('button', {
@@ -4156,6 +4651,20 @@ function publicAliasOf(value) {
                   ),
               detail,
             ),
+            // 机理图/公式页单独占满正文宽度：右卡片只有 150–190px，放不下科学示意图
+            current && MODEL_SHAPES[current.id]
+              ? h(
+                  'div',
+                  { className: 'hyd-view' },
+                  h('div', { className: 'hyd-sec-h' }, h('h2', null, t('modelSchematic'))),
+                  h(ModelShape, {
+                    t: t,
+                    model: current.id,
+                    initialView: props.shapeView,
+                    view: props.modelView && props.modelView.model === current.id ? props.modelView : null,
+                  }),
+                )
+              : null,
           ),
           wizard && current && !isExcludedModel(scope, current)
             ? h(CalibrationWizard, {
@@ -5548,6 +6057,12 @@ function classLabel(t, value) {
         CalibrationWizard: CalibrationWizard,
         ArtifactsTab: ArtifactsTab,
         ModelShape: ModelShape,
+        ModelViewPanel: ModelViewPanel,
+        FormulaPage: FormulaPage,
+        ModelDiagram: ModelDiagram,
+        SegControl: SegControl,
+        diagramNode: diagramNode,
+        nodeSymbol: nodeSymbol,
         MODEL_SHAPES: MODEL_SHAPES,
         MODEL_FORMULAS: MODEL_FORMULAS,
         MODEL_FLOWS: MODEL_FLOWS,

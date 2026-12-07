@@ -20,6 +20,9 @@
  *   GET  /calibration-plan  → ?dataset=&model= 默认时间窗 + 各档位预算预估
  *   GET  /artifact          → ?id= 产物详情（含 extra.result 与 warnings）
  *   GET  /artifact-file     → ?id=&name= 产物里的原始文件（图片预览、下载）
+ *   GET  /model-view        → ?id=&w= 模型的「分步公式 + 机理图」（数据在 Host，客户端只画）
+ *   GET  /katex.css         → 公式样式表（字体 URL 已改写成本服务的 /katex/fonts/）
+ *   GET  /katex/fonts/…     → 公式字体（woff2，随包分发）
  *   POST /check             → { dataset, … } 确定性核查
  *   POST /calibrate         → { model, dataset, … } 启动后台率定任务
  *   POST /calibrate-cancel  → { jobId } 取消率定任务
@@ -33,6 +36,10 @@
  */
 
 import { isHydroToolError } from '../bridge/errors.js'
+import { buildModelView } from './model-views/index.js'
+import { readKatexCss, katexFontDir } from './model-views/math.js'
+import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
 
 /** 端点前缀（与 client.js 里的常量必须一致）。 */
 export const API_PREFIX = '/hydrosystem/api'
@@ -231,6 +238,72 @@ export function registerPanelRoutes({ ctx, service, io }) {
     }
   }
 
+  /**
+   * 模型视图：`?id=gr4j&w=320`。宽度由客户端量出来的容器宽度决定，
+   * 这样同一份描述数据在侧栏与全宽预览里都能排得下。
+   * @param {URLSearchParams} query
+   */
+  function modelViewOf(query) {
+    const width = Number(query.get('w') ?? 0)
+    return buildModelView(query.get('id') ?? '', {
+      width: Number.isFinite(width) && width > 0 ? Math.min(720, Math.max(160, Math.round(width))) : undefined,
+    })
+  }
+
+  /**
+   * 公式样式表。KaTeX 的 CSS 里字体路径是相对 `fonts/`，
+   * 改写成本服务的绝对路径，客户端直接 `<style>` 插进去就能用。
+   */
+  function cssRoute() {
+    return async function handle(request) {
+      const rejection = rejectionFor(request)
+      if (rejection !== null) return json(403, { ok: false, error: { code: 'FORBIDDEN', message: rejection } })
+      try {
+        const css = await readKatexCss()
+        const rewritten = css.replace(/url\((["']?)fonts\//g, `url($1${API_PREFIX}/katex/fonts/`)
+        return new Response(rewritten, {
+          status: 200,
+          headers: {
+            'content-type': 'text/css; charset=utf-8',
+            'cache-control': 'private, max-age=86400',
+          },
+        })
+      } catch (error) {
+        const { status, body } = errorResponse(error)
+        return json(status, body)
+      }
+    }
+  }
+
+  /**
+   * 公式字体。只放行白名单文件名（KaTeX 的字体名都是字母数字下划线加点），
+   * 不做目录穿越，也不列目录。
+   */
+  function fontRoute() {
+    return async function handle(request) {
+      const rejection = rejectionFor(request)
+      if (rejection !== null) return json(403, { ok: false, error: { code: 'FORBIDDEN', message: rejection } })
+      try {
+        const url = new URL(request.url)
+        const name = decodeURIComponent(url.pathname.slice(`${API_PREFIX}/katex/fonts/`.length))
+        if (!/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(name) || name.includes('..')) {
+          return json(400, { ok: false, error: { code: 'INVALID_INPUT', message: '字体文件名不合法。' } })
+        }
+        const bytes = await readFile(join(katexFontDir(), name))
+        return new Response(bytes, {
+          status: 200,
+          headers: {
+            'content-type': name.endsWith('.woff2') ? 'font/woff2' : 'application/octet-stream',
+            'cache-control': 'private, max-age=31536000, immutable',
+          },
+        })
+      } catch (error) {
+        const { status, body } = errorResponse(error)
+        return json(status, body)
+      }
+    }
+  }
+
   /** @type {Array<() => void>} */
   const disposers = []
   const reg = (route) => { disposers.push(webServer.register(route)) }
@@ -248,6 +321,9 @@ export function registerPanelRoutes({ ctx, service, io }) {
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate-cancel`, handler: writeRoute('result', (payload) => service.cancelCalibration(payload?.jobId)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/evaluate`, handler: writeRoute('job', (payload) => service.startEvaluate(payload?.artifactId)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/prepare-calibration`, handler: writeRoute('result', () => service.prepareCalibration()) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/model-view`, resource: readRoute('view', (q) => modelViewOf(q)) })
+  reg({ kind: 'prefix', path: `${API_PREFIX}/katex/fonts/`, resource: fontRoute() })
+  reg({ kind: 'exact', path: `${API_PREFIX}/katex.css`, resource: cssRoute() })
 
   io?.logger?.info?.(`hydrosystem: 面板端点已挂载 ${API_PREFIX}`)
   return () => {

@@ -1125,3 +1125,125 @@ test('TC-17-31 小按钮不许被表格样式拉满整行（`.hyd-mini` 曾重�
   assert.match(SOURCE, /'table\.hyd-mini td\{/);
   assert.match(SOURCE, /'table\.hyd-mini \.num\{/);
 });
+
+test('TC-17-36 模型页：公式页与机理图由宿主数据渲染（KaTeX / 图元 / 点击说明）', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+
+  // 宿主已经把公式渲染成 HTML：客户端只负责放到页面上，不再自己排公式。
+  const view = {
+    schema: 'model-view/v1',
+    model: 'gr4j',
+    title: 'GR4J',
+    summary: '四参数日模型',
+    params: [{ name: 'x1', label: '产流水箱容量', unit: 'mm' }],
+    steps: [
+      {
+        id: 'net',
+        title: '净雨与净蒸散',
+        purpose: '把降水和蒸散合成净输入',
+        inputs: ['P', 'E'],
+        outputs: ['Pn', 'En'],
+        latex: ['\\Delta = P - E'],
+        note: '先算差再分正负',
+        params: ['x1'],
+        nodes: ['p'],
+      },
+    ],
+    math: { net: [{ ok: true, html: '<span class="katex">Δ = P − E</span>' }] },
+    diagram: {
+      width: 400,
+      height: 300,
+      nodes: [
+        { id: 'p', kind: 'input', label: '降水 P', x: 10, y: 10, w: 76, h: 40, layer: 0, step: 'net' },
+        { id: 's', kind: 'tank', label: '产流水箱', sub: '容量 x1', x: 10, y: 90, w: 78, h: 96, layer: 1, step: 'net', params: ['x1'] },
+      ],
+      edges: [{ from: 'p', to: 's', kind: 'flow', label: 'Pn', points: [{ x: 48, y: 50 }, { x: 48, y: 90 }], labelX: 48, labelY: 70, params: ['x1'] }],
+    },
+  };
+
+  // 假 React 不会执行子组件（h(FormulaPage, …) 只是元素），所以要直接调用它。
+  const page = app.FormulaPage({ t: app.t, view: view });
+  const text = textOf(page);
+  const classes = classesOf(page);
+  // 外壳负责公式/图示切换：默认落在公式页
+  const shell = collect(app.ModelViewPanel({ t: app.t, view: view, initialView: 'formula' }));
+  assert.ok(shell.some((node) => node.type === app.FormulaPage), '默认显示公式页');
+  const flowShell = collect(app.ModelViewPanel({ t: app.t, view: view, initialView: 'flow' }));
+  assert.ok(flowShell.some((node) => node.type === app.ModelDiagram), '切到图示');
+
+  // 公式页：目的、输入、公式、输出、说明，一个都不能少。
+  assert.ok(text.includes('净雨与净蒸散'), '步骤标题');
+  assert.ok(text.includes('把降水和蒸散合成净输入'), '计算目的');
+  assert.ok(text.includes('先算差再分正负'), '解释');
+  assert.ok(text.includes('formulaInputs') || text.includes('输入'), '输入变量');
+  assert.ok(classes.some((name) => name.includes('hyd-math-line')), '公式行');
+  // 参数用强调色标签
+  assert.ok(classes.some((name) => name.includes('hyd-aparam')), '参数 chip');
+
+  // 分段控件：两个选项 + 一个滑块
+  const seg = classesOf(app.SegControl({ value: 'formula', onChange() {}, options: [{ value: 'formula', label: '公式' }, { value: 'flow', label: '图示' }] }));
+  assert.ok(seg.some((name) => name.includes('hyd-seg-thumb')), '选中滑块');
+  assert.equal(seg.filter((name) => name.includes('hyd-seg-item')).length, 2, '两个选项');
+
+  // 机理图：水箱带水位、输入是圆、连线有箭头，节点可点（data-node + onClick）。
+  const diagram = collect(app.ModelDiagram({ t: app.t, view: view }));
+  const kinds = diagram.map((node) => (node.props && node.props.className) || '');
+  assert.ok(kinds.some((name) => name.includes('node-water')), '水箱要画水位');
+  assert.ok(kinds.some((name) => name.includes('node-circle') && name.includes('kind-input')), '输入用圆形');
+  assert.ok(kinds.some((name) => name.includes('edge-mark')), '连线要有箭头');
+  assert.ok(kinds.some((name) => name.includes('edge-param')), '分流比例标在路径上');
+  const clickable = diagram.filter((node) => node.type === 'g' && node.props && node.props['data-node']);
+  assert.equal(clickable.length, 2, '每个图元都能点');
+  assert.equal(typeof clickable[0].props.onClick, 'function');
+});
+
+test('TC-17-37 机理图画布不许被压缩：最小 360、最大 520、显式宽高不出横滚', () => {
+  // 详情列只有 150–190px 宽：低于 360 时字号会被压到看不清，所以宁可横滚。
+  assert.match(SOURCE, /Math\.max\(360, Math\.min\(520, /);
+  // SVG 显式给宽高，宽窗口里才不会被等比放大成 2 倍字。
+  assert.match(SOURCE, /width: diagram\.width,\n\s+height: diagram\.height,/);
+  assert.match(SOURCE, /'\.hyd-diagram\{margin-top:12px;overflow-x:auto/);
+  // 结构示意要占满正文宽度，不能塞进右卡片
+  assert.match(SOURCE, /className: 'hyd-view'/);
+  const { module } = loadClient();
+  const tree = module.__test.CalibrationTab({
+    t: module.__test.t,
+    catalog: { models: [{ id: 'gr4j', nParams: 4, summary: 's', badge: null }], excluded: [], calibration: { ready: true, missing: [] } },
+    datasets: [],
+    jobs: [],
+    modelParams: { state: {}, ensure() {} },
+  });
+  const view = classesOf(tree).filter((name) => name === 'hyd-view');
+  assert.equal(view.length, 1, '结构示意是独立的一段');
+});
+
+/** 组件树里的所有 class 名（假 React 把 props.className 放在 props 上） */
+function classesOf(tree) {
+  return collect(tree).map((node) => (node.props && node.props.className) || '');
+}
+
+/** 组件树里的所有文本（collect() 只收元素，文本要单独捞） */
+function textOf(node) {
+  if (node === null || node === undefined || node === false || node === true) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node) + ' ';
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (typeof node === 'object') return textOf(node.children);
+  return '';
+}
+
+// 组件树摊平成数组（flatten() 返回字符串，这里要按元素断言）
+function collect(node, out = []) {
+  if (node === null || node === undefined || node === false || node === true) return out;
+  if (typeof node === 'string' || typeof node === 'number') return out;
+  if (Array.isArray(node)) {
+    node.forEach((item) => collect(item, out));
+    return out;
+  }
+  if (typeof node === 'object') {
+    // props 可能是 null（React.createElement('div', null, …)），但子节点照样要往下走
+    if (node.props) out.push(node);
+    collect(node.children, out);
+  }
+  return out;
+}

@@ -5,6 +5,9 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+// 模型页的公式/机理图是宿主渲染好再下发的，静态预览直接把宿主那份构出来喂给客户端，
+// 这样预览看到的就是真实排版，而不是「还没连上宿主」的降级链。
+import { buildModelView } from '../src/panel/model-views/index.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SOURCE = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
@@ -53,8 +56,24 @@ const document = {
   head: { appendChild: (node) => styleNodes.push(node) },
   documentElement: { appendChild() {} },
 };
+// KaTeX 的样式表：字体路径按预览文件位置改写成相对路径（真实面板走 /hydrosystem/api/…）。
+const KATEX_CSS = readFileSync(new URL('../vendor/katex/katex.min.css', import.meta.url), 'utf8')
+  .replace(/url\(fonts\//g, 'url(../vendor/katex/fonts/');
+
 const sandbox = {
   window: { __ModuleLoader__: { load(entry) { sandbox.__entry = entry; } } },
+  // 只回答 model-view 这一个请求，其余一律当作失败。
+  fetch: async (input) => {
+    const url = new URL(String(input), 'http://preview.local');
+    if (url.pathname === '/hydrosystem/api/model-view') {
+      const built = buildModelView(url.searchParams.get('id'), {
+        width: Number(url.searchParams.get('w')) || 480,
+      });
+      const payload = built.ok ? { ok: true, view: built.view } : { ok: false };
+      return { ok: true, status: 200, json: async () => payload, text: async () => '' };
+    }
+    return { ok: false, status: 404, json: async () => null, text: async () => '' };
+  },
   document,
   navigator: { language: 'zh-CN' },
   localStorage: { getItem: (key) => (key === 'hydrosystem.locale' ? LANG : null), setItem() {} },
@@ -85,7 +104,8 @@ if (!render) throw new Error('没拿到 main 面板的渲染函数');
 const escapeHtml = (text) =>
   String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const VOID_TAGS = new Set(['br', 'hr', 'img', 'input', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'g', 'svg']);
+// 只有 HTML 的空元素可以自闭合；svg / g 有子节点（图元就画在里面），漏一个就整张图空白。
+const VOID_TAGS = new Set(['br', 'hr', 'img', 'input', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon']);
 
 function renderNode(node) {
   if (node == null || node === false || node === true) return '';
@@ -103,7 +123,11 @@ function renderNode(node) {
       return ` ${name}="${escapeHtml(value === true ? '' : value)}"`;
     })
     .join('');
-  const inner = node.children.map(renderNode).join('');
+  // KaTeX 的 HTML 由宿主渲染好塞进 dangerouslySetInnerHTML，必须原样输出。
+  const rawHtml = node.props && node.props.dangerouslySetInnerHTML
+    ? String(node.props.dangerouslySetInnerHTML.__html || '')
+    : null;
+  const inner = rawHtml !== null ? rawHtml : node.children.map(renderNode).join('');
   if (node.type === 'svg') return `<svg${attrs}>${inner}</svg>`;
   if (VOID_TAGS.has(node.type)) return `<${node.type}${attrs}/>`;
   return `<${node.type}${attrs}>${inner}</${node.type}>`;
@@ -150,11 +174,24 @@ const PREVIEW_SNAPSHOT = {
     { id: 'job-1', dataset: 'camels_us', model: 'gr4j', basins: ['01013500', '01052500'], preset: 'fast', status: 'running', elapsedSeconds: 42 },
   ],
 };
+// 预览用的模型清单（与 Host modelCatalog 同形；面板连上宿主后这几条会被真实数据替换）。
+const PREVIEW_MODELS = [
+  { id: 'gr4j', nParams: 4, summary: 'GR4J（4 参数），国际上最常用的日模型之一，单次模拟最快', badge: '快速上手' },
+  { id: 'xaj', nParams: 15, summary: '新安江模型，湿润与半湿润地区常用，15 个参数', badge: '中文流域常用' },
+  { id: 'gr5j', nParams: 5, summary: 'GR5J（5 参数），在 GR4J 基础上增加层间交换', badge: null },
+  { id: 'hymod', nParams: 5, summary: 'HYMOD（5 参数），概念性水库串联模型', badge: null },
+];
+const PREVIEW_EXCLUDED = [
+  { id: 'semi_xaj', nParams: 0, summary: '半分布式新安江，需要额外空间数据', badge: null, reason: 'no_params' },
+];
+
 const tabNode = TAB === 'models' || TAB === 'formula' || TAB === 'flow'
   ? module.__test.CalibrationTab({
       shapeView: TAB === 'flow' ? 'flow' : 'formula',
       t: module.__test.translator(LANG),
-      catalog: null,
+      catalog: { models: PREVIEW_MODELS, excluded: PREVIEW_EXCLUDED, calibration: { ready: true, missing: [] } },
+      // 宿主渲染好的视图（公式 HTML + 机理图布局）：静态预览没有 effect，直接喂进来。
+      modelView: buildModelView('gr4j', { width: Math.max(360, Math.min(520, WIDTH - 58)) }).view || null,
       datasets: module.__test.demo.datasets,
       jobs: PREVIEW_SNAPSHOT.jobs,
       modelParams: { state: {}, ensure() {} },
@@ -226,6 +263,7 @@ html,body{margin:0;padding:0;background:#eef0f3;font-family:-apple-system,"PingF
 #stage{position:relative;flex:1;min-width:0;display:flex;}
 </style>
 <style id="panel-css">${css}</style>
+<style id="katex-css">${KATEX_CSS}</style>
 </head><body><div id="frame"><div id="stage">${body}${overlay}</div></div></body></html>`;
 
 mkdirSync(new URL('../.ui-preview/', import.meta.url), { recursive: true });

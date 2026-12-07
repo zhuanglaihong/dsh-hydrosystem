@@ -142,6 +142,9 @@ test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => 
     '/hydrosystem/api/calibration-plan',
     '/hydrosystem/api/artifact',
     '/hydrosystem/api/artifact-file',
+    '/hydrosystem/api/model-view',
+    '/hydrosystem/api/katex.css',
+    '/hydrosystem/api/katex/fonts/',
   ]
   const WRITE_PATHS = [
     '/hydrosystem/api/check',
@@ -154,6 +157,7 @@ test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => 
   // 读端点走 resource（宿主只把 GET/HEAD 交给它）；写端点必须走 handler（自己读 body）。
   for (const path of READ_PATHS) {
     assert.equal(typeof h.route(path).resource, 'function', `${path} 应该是 resource`)
+    if (path.endsWith('/')) assert.equal(h.route(path).kind, 'prefix', `${path} 应该是前缀路由`)
     assert.equal(h.route(path).handler, undefined, `${path} 不该走 handler`)
   }
   for (const path of WRITE_PATHS) {

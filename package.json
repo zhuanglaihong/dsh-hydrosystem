@@ -21,7 +21,8 @@
     "docs",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "vendor"
   ],
   "dsh": {
     "bundle": {
