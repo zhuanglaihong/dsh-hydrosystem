@@ -348,6 +348,53 @@ test('TC-18-26 核查：某流域物化失败时该流域记 ok:false，其余�
   assert.equal(failed.ok, false)
   assert.equal(failed.error.code, 'UPSTREAM_ERROR')
 })
+test('TC-18-31 artifactFile：只读产物清单里真实存在的文件，且按后缀给 Content-Type', async () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+  const io = fakeIo({})
+  io.fs.readFileBytes = async (path) => {
+    assert.equal(path, '/data/artifacts/demo/b1/plot/run-deadbeef/flow.png')
+    return png
+  }
+  const service = createPanelService({
+    config: baseConfig,
+    io,
+    env: { status: async () => ({ ready: true, env: {}, hydroutils: {} }) },
+    data: { collect: async () => ({ ready: true }) },
+    artifacts: {
+      list: async () => ({ items: [], total: 0 }),
+      async read(id) {
+        return {
+          artifactId: id,
+          dir: '/data/artifacts/demo/b1/plot/run-deadbeef',
+          meta: { class: 'plot' },
+          files: [{ name: 'flow.png', bytes: png.length }, { name: 'meta.json', bytes: 10 }],
+        }
+      },
+    },
+    invoke: async () => ({ data: {} }),
+  })
+
+  const file = await service.artifactFile('demo/b1/plot/run-deadbeef', 'flow.png')
+  assert.equal(file.contentType, 'image/png')
+  assert.equal(file.fileName, 'flow.png')
+  assert.deepEqual(file.bytes, png)
+
+  // 清单里没有的名字（哪怕格式合法）一律拒绝：不能靠猜文件名读目录里的任意文件。
+  await assert.rejects(
+    () => service.artifactFile('demo/b1/plot/run-deadbeef', 'secrets.txt'),
+    (error) => error.code === 'INVALID_INPUT',
+  )
+  // 路径穿越在文件名这一层就被挡掉，根本到不了磁盘。
+  await assert.rejects(
+    () => service.artifactFile('demo/b1/plot/run-deadbeef', '../meta.json'),
+    (error) => error.code === 'INVALID_INPUT',
+  )
+  await assert.rejects(
+    () => service.artifactFile('demo/b1/plot/run-deadbeef', 'a/b.png'),
+    (error) => error.code === 'INVALID_INPUT',
+  )
+})
+
 test('TC-18-27 startEvaluate：只接受率定产物，从 meta 取参数起评估任务', async () => {
   /** @type {any[]} */
   const started = []

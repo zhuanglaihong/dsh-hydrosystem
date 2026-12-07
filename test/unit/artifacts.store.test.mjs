@@ -632,6 +632,23 @@ test('TC-03-17b writeMeta 原子写入（tmp + rename）且补齐 schemaVersion'
  * TC-03-18：list
  * ------------------------------------------------------------------ */
 
+test('TC-03-18a store.list 认识 class（视图字段名），不会静默忽略过滤条件', async () => {
+  const io = createMemoryIo()
+  await seedSlot(io, { contentKey: `sha256:${'1'.repeat(64)}`, className: 'plot', dataset: 'demo', basin: '001' })
+  await seedSlot(io, { contentKey: `sha256:${'2'.repeat(64)}`, className: 'diagnose', kind: 'metrics', dataset: 'demo', basin: '001' })
+  const store = createArtifactStore({ config: CONFIG, io, pluginVersion: '0.1.0', envFingerprint: async () => ENV })
+
+  // 只给 class（面板/脚本都这么写）→ 必须真的过滤，而不是把全部产物端上来。
+  const plots = await store.list({ class: 'plot' })
+  assert.equal(plots.items.length, 1)
+  assert.equal(plots.items[0].class, 'plot')
+
+  // 两个都给时以内部名 className 为准。
+  const byInternal = await store.list({ class: 'plot', className: 'diagnose' })
+  assert.equal(byInternal.items.length, 1)
+  assert.equal(byInternal.items[0].class, 'diagnose')
+})
+
 test('TC-03-18b listArtifacts 不静默漏报损坏产物：计入 skippedCorrupt（D6）', async () => {
   const io = createMemoryIo()
   const healthy = await seedSlot(io, { contentKey: `sha256:${'f'.repeat(64)}` })

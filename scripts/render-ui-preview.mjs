@@ -15,7 +15,13 @@ const ARG = process.argv[3] || '';
 const PENDING = ARG === 'confirm' ? 'download' : ARG === 'confirm-add' ? 'add' : null;
 const DIALOG = PENDING ? (PENDING === 'add' ? 'add' : 'download') : ARG === 'add' || ARG === 'download' ? ARG : null;
 // models / artifacts：直接渲「模型」页与「产物」页（App 首屏固定是数据页）。
-const TAB = ARG === 'models' || ARG === 'artifacts' || ARG === 'wizard' ? ARG : null;
+// 预览的页面选择：
+//   models        模型页（图示视图）
+//   formula       模型页（公式视图）——用于核对公式排版
+//   artifacts     产物页（含图片预览）
+//   wizard        率定向导
+const TABS = new Set(['models', 'formula', 'artifacts', 'wizard']);
+const TAB = TABS.has(ARG) ? ARG : null;
 const OUT = new URL(
   `../.ui-preview/index-${LANG}${ARG ? '-' + ARG : ''}.html`,
   import.meta.url,
@@ -125,7 +131,11 @@ const PREVIEW_ARTIFACT_DETAIL = {
     evaluationBudget: { plannedEvaluations: 1800, evaluations: 1800, converged: true },
   },
   warnings: ['预热期用了 365 天，前 365 天的模拟不参与指标计算。'],
-  files: [{ name: 'calibration.json', bytes: 4096 }, { name: 'params.yaml', bytes: 512 }],
+  files: [
+    { name: 'preview-figure.png', bytes: 94208 },
+    { name: 'calibration.json', bytes: 4096 },
+    { name: 'params.yaml', bytes: 512 },
+  ],
 };
 
 const PREVIEW_SNAPSHOT = {
@@ -138,8 +148,9 @@ const PREVIEW_SNAPSHOT = {
     { id: 'job-1', dataset: 'camels_us', model: 'gr4j', basins: ['01013500', '01052500'], preset: 'fast', status: 'running', elapsedSeconds: 42 },
   ],
 };
-const tabNode = TAB === 'models'
+const tabNode = TAB === 'models' || TAB === 'formula'
   ? module.__test.CalibrationTab({
+      shapeView: TAB === 'formula' ? 'formula' : 'flow',
       t: module.__test.translator(LANG),
       catalog: null,
       datasets: module.__test.demo.datasets,
@@ -149,7 +160,7 @@ const tabNode = TAB === 'models'
       onCancel() {},
     })
   : TAB === 'artifacts'
-    ? module.__test.ArtifactsTab({ t: module.__test.translator(LANG), snapshot: PREVIEW_SNAPSHOT, detail: PREVIEW_ARTIFACT_DETAIL, onEvaluate: function () {}, evaluating: false })
+    ? module.__test.ArtifactsTab({ t: module.__test.translator(LANG), snapshot: PREVIEW_SNAPSHOT, detail: PREVIEW_ARTIFACT_DETAIL, fileBase: '.', onEvaluate: function () {}, evaluating: false })
     : null;
 const wizardNode = TAB === 'wizard'
   ? module.__test.CalibrationWizard({

@@ -141,6 +141,7 @@ test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => 
     '/hydrosystem/api/basins',
     '/hydrosystem/api/calibration-plan',
     '/hydrosystem/api/artifact',
+    '/hydrosystem/api/artifact-file',
   ]
   const WRITE_PATHS = [
     '/hydrosystem/api/check',
@@ -345,9 +346,9 @@ function fullService(overrides = {}) {
  * @param {string} path
  * @param {string} [query]
  */
-async function callRead(h, path, query = '') {
+async function callRead(h, path, query = '', init = undefined) {
   return h.route(`${API_PREFIX}${path}`).resource(
-    new Request(`http://127.0.0.1:5000${API_PREFIX}${path}${query}`),
+    new Request(`http://127.0.0.1:5000${API_PREFIX}${path}${query}`, init),
   )
 }
 
@@ -411,6 +412,43 @@ test('TC-22-03 GET /artifact：合法 id 返回详情，非法 id 的 INVALID_IN
   const bad = await callRead(h, '/artifact', '?id=bad')
   assert.equal(bad.status, 400)
   assert.equal((await bad.json()).error.code, 'INVALID_INPUT')
+})
+
+test('TC-22-03b GET /artifact-file：图片原样返回字节，非法名 400，越权来源 403', async () => {
+  const h = harness()
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  registerPanelRoutes({
+    ctx: h.ctx,
+    service: fullService({
+      async artifactFile(id, name) {
+        if (name.includes('..') || id === 'bad') {
+          throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '文件名不合法。')
+        }
+        return { bytes: png, contentType: 'image/png', fileName: name }
+      },
+    }),
+    io,
+  })
+
+  const ok = await callRead(h, '/artifact-file', '?id=demo/b1/plot/run-deadbeef&name=flow.png')
+  assert.equal(ok.status, 200)
+  assert.equal(ok.headers.get('content-type'), 'image/png')
+  assert.equal(ok.headers.get('cache-control'), 'private, max-age=3600')
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), png)
+
+  const bad = await callRead(h, '/artifact-file', '?id=demo/b1/plot/run-deadbeef&name=..%2Fetc%2Fpasswd')
+  assert.equal(bad.status, 400)
+  assert.equal((await bad.json()).error.code, 'INVALID_INPUT')
+
+  // 跨站来源一律 403：二进制端点不能因为「不是 JSON」就绕过守门。
+  // 这里用「没有 connection 服务」的宿主（退化为同源检查），验证兜底那一层也覆盖文件端点。
+  const h2 = harness({ noConnection: true })
+  registerPanelRoutes({ ctx: h2.ctx, service: fullService(), io })
+  const forbidden = await callRead(h2, '/artifact-file', '?id=demo/b1/plot/run-deadbeef&name=flow.png', {
+    headers: { origin: 'https://evil.example' },
+  })
+  assert.equal(forbidden.status, 403)
+  assert.equal((await forbidden.json()).error.code, 'FORBIDDEN')
 })
 
 test('TC-22-04 POST /calibrate 启动任务；POST /calibrate-cancel 取消（都走 handler）', async () => {

@@ -19,6 +19,7 @@
  *   GET  /basins            → ?dataset=&limit= 流域 id 列表（需 venv）
  *   GET  /calibration-plan  → ?dataset=&model= 默认时间窗 + 各档位预算预估
  *   GET  /artifact          → ?id= 产物详情（含 extra.result 与 warnings）
+ *   GET  /artifact-file     → ?id=&name= 产物里的原始文件（图片预览、下载）
  *   POST /check             → { dataset, … } 确定性核查
  *   POST /calibrate         → { model, dataset, … } 启动后台率定任务
  *   POST /calibrate-cancel  → { jobId } 取消率定任务
@@ -126,6 +127,42 @@ export function registerPanelRoutes({ ctx, service, io }) {
   }
 
   /**
+   * 二进制读端点工厂：与 `readRoute` 共用守门与错误映射，但成功时直接返回文件字节。
+   *
+   * 为什么单独一个：`readRoute` 会把结果包成 JSON，而图片必须原样吐字节，
+   * 否则前端只能拿到 base64 再解码，白白多一倍体积。
+   *
+   * @param {(query: URLSearchParams) => Promise<{bytes: Buffer|Uint8Array, contentType: string, fileName: string}>} run
+   * @returns {(request: Request) => Promise<Response>}
+   */
+  function fileRoute(run) {
+    return async function handle(request) {
+      const rejection = rejectionFor(request)
+      if (rejection !== null) return json(403, { ok: false, error: { code: 'FORBIDDEN', message: rejection } })
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return json(405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '这个端点只读。' } })
+      }
+      try {
+        const query = new URL(request.url).searchParams
+        const file = await run(query)
+        return new Response(file.bytes, {
+          status: 200,
+          headers: {
+            'content-type': file.contentType,
+            'content-length': String(file.bytes.byteLength ?? file.bytes.length ?? 0),
+            // 产物不可变（内容键寻址），可以放心缓存一小时。
+            'cache-control': 'private, max-age=3600',
+            'content-disposition': `inline; filename="${file.fileName.replace(/[^A-Za-z0-9._-]/g, '_')}"`,
+          },
+        })
+      } catch (error) {
+        const { status, body } = errorResponse(error)
+        return json(status, body)
+      }
+    }
+  }
+
+  /**
    * `node:http` 的 IncomingMessage → Fetch Request（守门只读方法/URL/头）。
    * @param {any} req
    * @returns {Request}
@@ -205,6 +242,7 @@ export function registerPanelRoutes({ ctx, service, io }) {
   reg({ kind: 'exact', path: `${API_PREFIX}/basins`, resource: readRoute('basins', (q) => service.basins(q.get('dataset') ?? '', Number(q.get('limit') ?? 1000) || 1000)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibration-plan`, resource: readRoute('plan', (q) => service.calibrationPlan(q.get('dataset') ?? '', q.get('model') ?? undefined, warmupOf(q))) })
   reg({ kind: 'exact', path: `${API_PREFIX}/artifact`, resource: readRoute('artifact', (q) => service.artifactDetail(q.get('id') ?? '')) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/artifact-file`, resource: fileRoute((q) => service.artifactFile(q.get('id') ?? '', q.get('name') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/check`, handler: writeRoute('check', (payload) => service.checkDataset(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate`, handler: writeRoute('job', (payload) => service.startCalibration(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate-cancel`, handler: writeRoute('result', (payload) => service.cancelCalibration(payload?.jobId)) })

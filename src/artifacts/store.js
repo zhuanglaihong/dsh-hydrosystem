@@ -1081,8 +1081,14 @@ export function createArtifactStore(options) {
   /** @param {Record<string, unknown>} [filter] */
   async function list(filter = {}) {
     const requestedLimit = Number(filter?.limit)
+    // `class` 是产物视图里的字段名，`className` 是内部名。两者都给时以 className 为准；
+    // 只给 `class` 时在这里补上——否则过滤条件会被静默忽略（拿到全部产物，还不报错）。
+    const requestedClass = typeof filter?.className === 'string'
+      ? filter.className
+      : (typeof filter?.class === 'string' ? filter.class : undefined)
     const result = await listArtifacts({
       ...filter,
+      ...(requestedClass === undefined ? {} : { className: requestedClass }),
       config,
       io,
       limit: Number.MAX_SAFE_INTEGER,

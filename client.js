@@ -470,6 +470,12 @@
     artifactParams: '率定出的参数',
     artifactWarnings: '需要注意的地方',
     artifactFiles: '文件',
+    artifactPreview: '图片预览',
+    shapeFlow: '图示',
+    shapeFormula: '公式',
+    shapeFlowHint: '从上到下就是计算顺序。点模块看它在算什么。',
+    shapeFormulaHint: '按代码里的计算顺序，参数名与源码一致。',
+    artifactPreviewHint: '点图片看大图。',
     artifactBudget: '算了多少次',
     artifactBudgets: '{planned} 次计划 · 实际 {actual} 次',
     artifactReused: '这次复用了已有结果',
@@ -558,6 +564,12 @@
     artifactParams: 'Calibrated parameters',
     artifactWarnings: 'Worth knowing',
     artifactFiles: 'Files',
+    artifactPreview: 'Preview',
+    shapeFlow: 'Diagram',
+    shapeFormula: 'Formulas',
+    shapeFlowHint: 'Top to bottom is the computation order. Click a block to see what it does.',
+    shapeFormulaHint: 'In the order the code runs, with the same parameter names.',
+    artifactPreviewHint: 'Click an image to open it full size.',
     artifactBudget: 'Evaluation count',
     artifactBudgets: '{planned} planned · {actual} actual',
     artifactReused: 'reused an existing result',
@@ -1310,6 +1322,42 @@ function publicAliasOf(value) {
       '.hyd-sec-h em{font-style:normal;font-size:11.5px;color:var(--hyd-cap);min-width:0;overflow:hidden;' +
       'text-overflow:ellipsis;white-space:nowrap;}' +
       '.hyd-sec-h .hyd-btn{margin-left:auto;flex:0 0 auto;}' +
+      '.hyd-shape-h{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;}' +
+      '.hyd-seg-inline{border-radius:8px;}' +
+      '.hyd-seg-item{border:0;background:transparent;padding:3px 10px;font-size:12px;color:var(--hyd-mut);cursor:pointer;}' +
+      '.hyd-seg-item.on{background:var(--hyd-fg);color:var(--hyd-panel);font-weight:500;}' +
+      '.hyd-seg-item:disabled{opacity:.45;cursor:default;}' +
+      '.hyd-chain{display:flex;flex-direction:column;align-items:stretch;gap:0;}' +
+      '.hyd-node{display:flex;align-items:center;flex-wrap:wrap;gap:7px;width:100%;text-align:left;cursor:pointer;' +
+      'border:1px solid var(--hyd-line2);background:var(--hyd-panel);border-radius:9px;padding:8px 10px;' +
+      'font-size:12.5px;color:var(--hyd-fg);font-family:inherit;}' +
+      '.hyd-node:hover{border-color:var(--hyd-line);}' +
+      '.hyd-node.on{border-color:var(--hyd-fg);}' +
+      '.hyd-node-dot{width:7px;height:7px;border-radius:50%;background:var(--hyd-fg);flex:0 0 auto;opacity:.55;}' +
+      '.hyd-node-label{font-weight:500;}' +
+      '.hyd-node .hyd-mono{color:var(--hyd-mut);font-size:11px;}' +
+      '.hyd-node-chev{margin-left:auto;color:var(--hyd-mut);font-size:12px;}' +
+      '.hyd-node-body{flex:1 0 100%;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hyd-line2);' +
+      'color:var(--hyd-ink2);font-size:12px;line-height:1.55;font-weight:400;}' +
+      '.hyd-link{width:1px;height:12px;margin-left:15px;background:var(--hyd-line2);position:relative;}' +
+      '.hyd-link::after{content:"";position:absolute;left:-2.5px;bottom:-1px;width:6px;height:6px;' +
+      'border-right:1px solid var(--hyd-line2);border-bottom:1px solid var(--hyd-line2);' +
+      'transform:rotate(45deg);}' +
+      '.hyd-formulas{display:flex;flex-direction:column;gap:9px;}' +
+      '.hyd-formula{border-left:2px solid var(--hyd-line2);padding:1px 0 1px 10px;}' +
+      '.hyd-formula-h{display:flex;align-items:center;gap:7px;font-size:12.5px;}' +
+      '.hyd-formula-n{width:16px;height:16px;flex:0 0 auto;border-radius:50%;background:var(--hyd-sunken);' +
+      'color:var(--hyd-mut);font-size:10px;display:inline-flex;align-items:center;justify-content:center;}' +
+      '.hyd-formula-h .hyd-mono{color:var(--hyd-mut);font-size:11px;}' +
+      '.hyd-formula-body{margin:4px 0 0;padding:6px 8px;background:var(--hyd-sunken);border-radius:7px;' +
+      'font-family:var(--hyd-mono-font,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:11.5px;' +
+      'line-height:1.6;white-space:pre-wrap;word-break:break-word;color:var(--hyd-fg);overflow-x:auto;}' +
+      '.hyd-previews{display:flex;flex-direction:column;gap:10px;}' +
+      '.hyd-preview{display:block;border:1px solid var(--hyd-line2);border-radius:9px;overflow:hidden;' +
+      'background:var(--hyd-sunken);text-decoration:none;color:var(--hyd-mut);}' +
+      '.hyd-preview:hover{border-color:var(--hyd-line);}' +
+      '.hyd-preview img{display:block;width:100%;height:auto;max-height:320px;object-fit:contain;background:#fff;}' +
+      '.hyd-preview span{display:block;padding:5px 8px;font-size:11px;border-top:1px solid var(--hyd-line2);}' +
       '.hyd-btn.hyd-mini{font-size:11.5px;padding:3px 10px;}' +
       '.hyd-note{font-size:11.5px;color:var(--hyd-mut);}' +
       '.hyd-note.dim{font-size:11px;color:var(--hyd-cap);margin-top:4px;}' +
@@ -1451,7 +1499,10 @@ function publicAliasOf(value) {
       '.hyd-databar b{color:var(--hyd-fg);font-weight:600;font-variant-numeric:tabular-nums;}' +
       '.hyd-databar .sep{color:var(--hyd-line2);}' +
       '.hyd-orphan{margin-top:-10px;font-size:11.5px;color:var(--hyd-warn);}' +
-      '.hyd-pane{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(258px,1fr);gap:16px;align-items:start;}' +
+      // 左右两栏按黄金分割 1.618 : 1 —— 列表这一侧是「长」的一段，详情是「短」的一段。
+      // 1.618 : 1 —— 两列都允许收缩（minmax(0,…)），否则窄侧会被最小宽度顶住、比例走样。
+      '.hyd-pane{display:grid;grid-template-columns:minmax(0,1.618fr) minmax(0,1fr);gap:16px;align-items:start;}' +
+      '.hyd-detail{min-width:0;overflow-x:auto;}' +
       '@media (max-width:760px){.hyd-pane{grid-template-columns:minmax(0,1fr);}}' +
       '.hyd-tbl{border:1px solid var(--hyd-line);border-radius:11px;overflow:hidden;}' +
       '.hyd-tbl .hyd-table td{border-bottom:1px solid var(--hyd-line);}' +
@@ -2709,37 +2760,783 @@ function publicAliasOf(value) {
         { id: 'scipy', label: 'wizardAlgoScipy' },
       ];
 
+      // 结构示意的模块表。
+      //
+      // 每个模块只写「是什么 + 用哪个参数」，具体讲解放 MODULE_NOTES（点击展开）。
+      // 键名跨模型复用，所以 10 个模型只维护一份解释，不会出现同一件事两种说法。
       var MODEL_SHAPES = {
-        gr4j: { main: ['降水 P', '蒸散 E', '产流（x1 x3）', '单位线 UH1+UH2', '径流 Q（x2 x4）'] },
-        gr5j: { main: ['降水 P', '蒸散 E', '产流（x1 x3）', '单位线', '径流 Q（x2 x4）'], extra: ['层间交换 F（x5）'] },
-        gr6j: { main: ['降水 P', '蒸散 E', '产流（x1 x3）', '单位线', '径流 Q（x2 x4）'], extra: ['层间交换 F（x5）', '地下水交换（x6）'] },
-        gr1a: { main: ['降水 P', '蒸散 E', '土壤蓄水', '径流 Q'] },
-        gr2m: { main: ['降水 P', '蒸散 E', '土壤蓄水（x1）', '地下水交换（x2）', '径流 Q'] },
-        gr3j: { main: ['降水 P', '蒸散 E', '土壤蓄水（x1）', '汇流（x2 x3）', '径流 Q'] },
-        xaj: { main: ['降水 P', '蒸散（K）', '蓄满产流（WM W）', '水源划分（SM KI KG）', '坡面汇流（CI CG）', '河网汇流（CS）'] },
-        xaj_mz: { main: ['降水 P', '蒸散（K）', '蓄满产流', '水源划分', '坡面汇流', '河网汇流'] },
-        hymod: { main: ['降水 P', '土壤蓄水（cmax bexp）', '快水库（alpha）', '慢水库（ks）', '径流 Q'], extra: ['实际蒸散'] },
-        dhf: { main: ['降水 P', '蒸散', '蓄水（K）', '坡面汇流', '河网演进（需河道长度）'] },
+        gr4j: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'et', label: '蒸散 E' },
+          { key: 'prod', label: '产流水箱', params: ['x1'] },
+          { key: 'perc', label: '渗漏' },
+          { key: 'uh', label: '单位线汇流', params: ['x4'] },
+          { key: 'route', label: '汇流水箱', params: ['x3'] },
+          { key: 'exchange', label: '地下水交换', params: ['x2'] },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
+        gr5j: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'et', label: '蒸散 E' },
+          { key: 'prod', label: '产流水箱', params: ['x1'] },
+          { key: 'uh', label: '单位线汇流', params: ['x4'] },
+          { key: 'route', label: '汇流水箱', params: ['x3'] },
+          { key: 'exchange', label: '地下水交换', params: ['x2'] },
+          { key: 'intercatch', label: '层间交换', params: ['x5'] },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
+        gr6j: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'et', label: '蒸散 E' },
+          { key: 'prod', label: '产流水箱', params: ['x1'] },
+          { key: 'uh', label: '单位线汇流', params: ['x4'] },
+          { key: 'route', label: '汇流水箱', params: ['x3'] },
+          { key: 'exchange', label: '地下水交换', params: ['x2'] },
+          { key: 'intercatch', label: '层间交换', params: ['x5'] },
+          { key: 'expstore', label: '指数储水', params: ['x6'] },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
+        gr1a: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'et', label: '蒸散 E' },
+          { key: 'soil', label: '土壤蓄水' },
+          { key: 'routing', label: '汇流' },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
+        gr2m: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'et', label: '蒸散 E' },
+          { key: 'soil', label: '土壤蓄水', params: ['x1'] },
+          { key: 'gwex', label: '地下水交换', params: ['x2'] },
+          { key: 'routing', label: '汇流' },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
+        gr3j: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'et', label: '蒸散 E' },
+          { key: 'soil', label: '土壤蓄水', params: ['x1'] },
+          { key: 'routing', label: '汇流', params: ['x2', 'x3'] },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
+        xaj: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'et', label: '蒸散折算', params: ['K'] },
+          { key: 'saturation', label: '蓄满产流', params: ['WM', 'W', 'B'] },
+          { key: 'source', label: '水源划分', params: ['SM', 'KI', 'KG'] },
+          { key: 'slope', label: '坡面汇流', params: ['CI', 'CG'] },
+          { key: 'channel', label: '河网汇流', params: ['CS'] },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
+        xaj_mz: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'et', label: '蒸散折算', params: ['K'] },
+          { key: 'saturation', label: '蓄满产流', params: ['WM', 'W', 'B'] },
+          { key: 'source', label: '水源划分', params: ['SM', 'KI', 'KG'] },
+          { key: 'slope', label: '坡面汇流', params: ['CI', 'CG'] },
+          { key: 'channel', label: '河网汇流', params: ['CS'] },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
+        hymod: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'aet', label: '实际蒸散' },
+          { key: 'soil', label: '土壤蓄水', params: ['cmax', 'bexp'] },
+          { key: 'fast', label: '快水库', params: ['alpha'] },
+          { key: 'slow', label: '慢水库', params: ['ks'] },
+          { key: 'route', label: '线性水库汇流', params: ['kq'] },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
+        dhf: { main: [
+          { key: 'rain', label: '降水 P' },
+          { key: 'et', label: '蒸散' },
+          { key: 'storage', label: '蓄水', params: ['K'] },
+          { key: 'slope', label: '坡面汇流' },
+          { key: 'river', label: '河网演进', params: ['需河道长度'] },
+          { key: 'runoff', label: '径流 Q' },
+        ] },
       };
 
+      // 每个模块的一句话解释。跨模型共用，点击模块展开。
+      var MODULE_NOTES = {
+        rain: '这一个时间步的降水量（mm/d），是模型的唯一外部输入之一。',
+        et: '潜在蒸散（mm/d）。模型先拿它与降水相抵，再决定有多少水能真正留下来。',
+        prod: '产流水箱：蓄满才出流。x1 是它的容量（mm），越大越「能存水」，洪峰被削得越狠。',
+        perc: '渗漏：从产流水箱底部往下的慢速出流，是基流的来源。',
+        uh: '单位线：把一天内产生的净雨摊到前后若干天。x4 是单位线的时间基准（天），越大汇流越平缓。',
+        route: '汇流水箱：非线性出流（水位越高放得越快）。x3 是它的容量（mm）。',
+        exchange: '地下水交换：与深层含水层之间的净交换量。x2 为正表示「漏水」（补给深层），为负表示「吸水」。',
+        intercatch: '层间交换：GR5J 引入的第二条交换通道，作用在两层之间而不是与深层。',
+        expstore: '指数储水：GR6J 额外的一层，按指数关系放水，专门管退水段的尾巴。',
+        soil: '土壤蓄水：装得下就继续存，装不下才产生径流。容量决定产流阈值。',
+        routing: '汇流：把产流按线性水库的方式衰减成过程线。',
+        gwex: '地下水交换：土壤层与地下水之间的交换项。',
+        saturation: '蓄满产流：张力水蓄满之后才产流。WM 是流域平均蓄水容量，W 是当前蓄水，B 是蓄水容量曲线的指数。',
+        source: '水源划分：产流按自由水蓄量拆成地表、壤中、地下三份。SM 是自由水容量，KI/KG 是壤中流与地下水的消退系数。',
+        slope: '坡面汇流：三水源各自用线性水库消退。CI 是壤中流消退系数，CG 是地下水消退系数。',
+        channel: '河网汇流：把坡面出来的流量沿河道演进。CS 是河网蓄量消退系数。',
+        aet: '实际蒸散：受土壤含水量限制的那部分蒸散（不是潜在蒸散）。',
+        fast: '快水库：地表附近的快速出流，alpha 是分配系数，决定多少水走快路径。',
+        slow: '慢水库：深层慢速出流，ks 是消退系数，管基流。',
+        storage: '蓄水：流域内的有效蓄水，K 是它与降水的分配关系。',
+        river: '河网演进：需要主河道长度，水流沿河道平移并衰减，比坡面汇流更慢。',
+        runoff: '模型在最后一个时间步的输出就是它：径流（mm/d）。面板与产物里的模拟流量都由它换算得到。',
+      };
+
+      // 「公式视图」的数据：按代码里的计算顺序从上到下。
+      // 内容由上游源码核对得出（models/*.py），不是凭记忆写的教科书版本。
+      var MODEL_FORMULAS = {
+        "gr4j": {
+          "steps": [
+            {
+              "label": "有效降水",
+              "formula": "Pn = max(P − E, 0)\nEn = max(E − P, 0)",
+              "vars": [],
+              "note": "同一时间步先分出净雨 Pn 与净蒸散 En"
+            },
+            {
+              "label": "产流水箱",
+              "formula": "Ps = x1·(1 − (S_t/x1)²)·tanh(Pn/x1) ÷ (1 + (S_t/x1)·tanh(Pn/x1))\nEs = S_t·(2 − S_t/x1)·tanh(En/x1) ÷ (1 + (1 − S_t/x1)·tanh(En/x1))\nS′ = clip(S_t − Es + Ps, 0, x1)",
+              "vars": [
+                "x1"
+              ],
+              "note": "先算 Ps 与 Es 再更新 S，并裁剪到 [0, x1]"
+            },
+            {
+              "label": "渗漏出流",
+              "formula": "Perc = S′·(1 − (1 + (4/9 · S′/x1)⁴)^(−1/4))\nS_t+1 = S′ − Perc",
+              "vars": [
+                "x1"
+              ],
+              "note": "源码写作 (4.0/9.0*S/x1)**4"
+            },
+            {
+              "label": "单位线分割",
+              "formula": "Pr_t = Perc_t + (Pn_t − Ps_t)\nUH1_k = SH1(k) − SH1(k−1)，SH1(s) = (s/x4)^2.5 (s < x4) 否则 1\nq9_t = ∑_{k=1..⌈x4⌉} UH1_k·Pr_{t−k}；q1_t = ∑_{k=1..⌈2x4⌉} UH2_k·Pr_{t−k}",
+              "vars": [
+                "x4"
+              ],
+              "note": "SH2 见 s_curves2()，指数同为 2.5"
+            },
+            {
+              "label": "地下水交换",
+              "formula": "F = x2·(R_t/x3)^3.5\nR′ = max(R_t + q9_t + F, 0)",
+              "vars": [
+                "x2",
+                "x3"
+              ],
+              "note": "交换量可为负，加完后仍裁到非负"
+            },
+            {
+              "label": "汇流演算",
+              "formula": "Qr = R′·(1 − (1 + (R′/x3)⁴)^(−1/4))\nQd = max(q1_t + F, 0)\nQ_t = Qr + Qd，R_t+1 = R′ − Qr",
+              "vars": [
+                "x3"
+              ],
+              "note": "90% 走汇流水箱、10% 直排，两路都叠加 F"
+            }
+          ]
+        },
+        "gr5j": {
+          "steps": [
+            {
+              "label": "有效降水",
+              "formula": "Pn = max(P − E, 0)\nEn = max(E − P, 0)",
+              "vars": [],
+              "note": "同 GR4J，先分净雨与净蒸散"
+            },
+            {
+              "label": "产流水箱",
+              "formula": "Ps = x1·(1 − (S_t/x1)²)·tanh(Pn/x1) ÷ (1 + (S_t/x1)·tanh(Pn/x1))\nEs = S_t·(2 − S_t/x1)·tanh(En/x1) ÷ (1 + (1 − S_t/x1)·tanh(En/x1))\nS′ = clip(S_t − Es + Ps, 0, x1)",
+              "vars": [
+                "x1"
+              ],
+              "note": "与 GR4J 完全相同的产流段"
+            },
+            {
+              "label": "渗漏出流",
+              "formula": "Perc = S′·(1 − (1 + (4/9 · S′/x1)⁴)^(−1/4))\nS_t+1 = S′ − Perc",
+              "vars": [
+                "x1"
+              ],
+              "note": "Perc 恒小于 S′，源码不再裁剪"
+            },
+            {
+              "label": "单位线分割",
+              "formula": "Pr_t = Perc_t + (Pn_t − Ps_t)\nUH1_k = SH1(k) − SH1(k−1)，SH1(s) = (s/x4)^2.5 (s < x4) 否则 1\nq9_t = ∑ UH1_k·Pr_{t−k}；q1_t = ∑ UH2_k·Pr_{t−k}",
+              "vars": [
+                "x4"
+              ],
+              "note": "长度 ⌈x4⌉ 与 ⌈2x4⌉，SH2 指数同为 2.5"
+            },
+            {
+              "label": "地下水交换",
+              "formula": "F = x2·R_t/x3 − x2·x5\nR′ = max(R_t + q9_t + F, 0)",
+              "vars": [
+                "x2",
+                "x3",
+                "x5"
+              ],
+              "note": "GR5J 用线性交换并扣 x2·x5，无 3.5 次方"
+            },
+            {
+              "label": "汇流演算",
+              "formula": "Qr = R′·(1 − (1 + (R′/x3)⁴)^(−1/4))\nQd = max(q1_t + F, 0)\nQ_t = Qr + Qd，R_t+1 = R′ − Qr",
+              "vars": [
+                "x3"
+              ],
+              "note": "汇流水箱出流式与 GR4J 一致"
+            }
+          ]
+        },
+        "gr6j": {
+          "steps": [
+            {
+              "label": "有效降水",
+              "formula": "Pn = max(P − E, 0)\nEn = max(E − P, 0)",
+              "vars": [],
+              "note": "先分净雨与净蒸散"
+            },
+            {
+              "label": "产流水箱",
+              "formula": "Ps = x1·(1 − (S_t/x1)²)·tanh(Pn/x1) ÷ (1 + (S_t/x1)·tanh(Pn/x1))\nEs = S_t·(2 − S_t/x1)·tanh(En/x1) ÷ (1 + (1 − S_t/x1)·tanh(En/x1))\nS′ = clip(S_t − Es + Ps, 0, x1)",
+              "vars": [
+                "x1"
+              ],
+              "note": "产流段与 GR4J/GR5J 相同"
+            },
+            {
+              "label": "渗漏出流",
+              "formula": "Perc = S′·(1 − (1 + (4/9 · S′/x1)⁴)^(−1/4))\nS_t+1 = S′ − Perc",
+              "vars": [
+                "x1"
+              ],
+              "note": "4/9 与四次方，与 GR4J 同式"
+            },
+            {
+              "label": "单位线分割",
+              "formula": "Pr_t = Perc_t + (Pn_t − Ps_t)\nUH1_k = SH1(k) − SH1(k−1)，SH1(s) = (s/x4)^2.5 (s < x4) 否则 1\nq9_t = ∑ UH1_k·Pr_{t−k}；q1_t = ∑ UH2_k·Pr_{t−k}",
+              "vars": [
+                "x4"
+              ],
+              "note": "SH2 指数同为 2.5，长度 ⌈2x4⌉"
+            },
+            {
+              "label": "地下水交换",
+              "formula": "F = x2·R1_t/x3 − x2·x5\nR1′ = max(R1_t + q9_t·(1 − SC) + F, 0)\nQr1 = R1′·(1 − (1 + (R1′/x3)⁴)^(−1/4))，Qd = max(q1_t + F, 0)",
+              "vars": [
+                "x2",
+                "x3",
+                "x5"
+              ],
+              "note": "SC = 0.4 是写死的分配系数，非参数"
+            },
+            {
+              "label": "指数水库",
+              "formula": "R2′ = R2_t + SC·q9_t\nQr2 = x6·ln(1 + e^(R2′/x6))\nR2_t+1 = max(R2′ − Qr2, 0)",
+              "vars": [
+                "x6"
+              ],
+              "note": "软plus 出流，R2 初值取 0.3·x3"
+            },
+            {
+              "label": "总出流汇总",
+              "formula": "Q_t = Qr1 + Qd + Qr2",
+              "vars": [],
+              "note": "三路（汇流水箱、直排、指数水库）相加"
+            }
+          ]
+        },
+        "gr1a": {
+          "steps": [
+            {
+              "label": "前年降水",
+              "formula": "k = 1：P_{k−1} = 0.8·P_k\nk > 1：P_{k−1} = P_{k−1}",
+              "vars": [],
+              "note": "首年无上年观测，源码取当年降水的 80%"
+            },
+            {
+              "label": "降水加权",
+              "formula": "Pm = 0.7·P_k + 0.3·P_{k−1}",
+              "vars": [],
+              "note": "0.7/0.3 为源码写死权重"
+            },
+            {
+              "label": "蒸散折算",
+              "formula": "Ep = x1·E_k",
+              "vars": [
+                "x1"
+              ],
+              "note": "x1 作为年蒸散-降水比的尺度，非容量"
+            },
+            {
+              "label": "年产流计算",
+              "formula": "Q_k = P_k·(1 − 1/√(1 + (Pm/Ep)²))",
+              "vars": [
+                "x1"
+              ],
+              "note": "无汇流；分母为 1 + (Pm/Ep)²"
+            }
+          ]
+        },
+        "gr2m": {
+          "steps": [
+            {
+              "label": "产流水箱",
+              "formula": "φ = tanh(P_t/x1)\nS1 = (S_t + x1·φ) ÷ (1 + φ·S_t/x1)\nP1 = P_t + S_t − S1",
+              "vars": [
+                "x1"
+              ],
+              "note": "月尺度；先加降水再算多余水量 P1"
+            },
+            {
+              "label": "蒸散折算",
+              "formula": "ψ = tanh(E_t/x1)\nS2 = S1·(1 − ψ) ÷ (1 + ψ·(1 − S1/x1))\nEt = S1 − S2",
+              "vars": [
+                "x1"
+              ],
+              "note": "实际蒸散 Et 由蓄水 S1 扣减得到"
+            },
+            {
+              "label": "渗漏分割",
+              "formula": "S_t+1 = S2 ÷ (1 + (S2/x1)³)^(1/3)\nP3 = P1 + (S2 − S_t+1)",
+              "vars": [
+                "x1"
+              ],
+              "note": "三次方下渗曲线；P2 = S2 − S 进汇流"
+            },
+            {
+              "label": "汇流水箱",
+              "formula": "R2 = x2·(R_t + P3)",
+              "vars": [
+                "x2"
+              ],
+              "note": "x2 为汇流系数，取值 0.21–1.31"
+            },
+            {
+              "label": "出流演算",
+              "formula": "Q_t = R2² ÷ (R2 + 60)\nR_t+1 = R2 − Q_t",
+              "vars": [],
+              "note": "60 为源码写死常数，不是参数"
+            }
+          ]
+        },
+        "gr3j": {
+          "steps": [
+            {
+              "label": "有效降水",
+              "formula": "Pn = max(P − E, 0)\nEn = max(E − P, 0)",
+              "vars": [],
+              "note": "先分净雨与净蒸散"
+            },
+            {
+              "label": "产流水箱",
+              "formula": "Ps = Pn·(1 − (S_t/A)²) ÷ (1 + (Pn/A)·(1 + S_t/A))\nEs = En·(S_t/A)·(2 − S_t/A) ÷ (1 + (En/A)·(2 − S_t/A))\nS′ = clip(S_t − Es + Ps, 0, A)，A = 330",
+              "vars": [],
+              "note": "A = 330 为常数；Ps/Es 式与 GR4J 不同"
+            },
+            {
+              "label": "净雨量计算",
+              "formula": "Pr_t = Pn − Ps",
+              "vars": [],
+              "note": "GR3J 无渗漏项，Pr 直接进单位线"
+            },
+            {
+              "label": "单位线分割",
+              "formula": "UH1_k = SH1(k) − SH1(k−1)，SH1(s) = (s/x3)³ (s < x3) 否则 1\nq9_t = 0.9·∑_{k=1..⌈x3⌉} UH1_k·Pr_{t−k}\nq1_t = 0.1·∑_{k=1..⌈2x3⌉} UH2_k·Pr_{t−k}",
+              "vars": [
+                "x3"
+              ],
+              "note": "SH2 见 s_curves2()，指数为 3"
+            },
+            {
+              "label": "地下水交换",
+              "formula": "F = x2·(R_t/x2)⁴\nR′ = max(R_t + q9_t + F, 0)",
+              "vars": [
+                "x2"
+              ],
+              "note": "分母同为 x2；x1 被解包但未参与计算"
+            },
+            {
+              "label": "汇流演算",
+              "formula": "Qr = R′ − (R′⁻⁴ + x2⁻⁴)^(−1/4)\nQd = max(q1_t + F, 0)\nQ_t = Qr + Qd，R_t+1 = R′ − Qr",
+              "vars": [
+                "x2"
+              ],
+              "note": "与 GR4J 汇流式等价，只是写法不同"
+            }
+          ]
+        },
+        "hymod": {
+          "steps": [
+            {
+              "label": "蓄水容量",
+              "formula": "ct = cmax·(1 − (1 − (bexp+1)·xn/cmax)^(1/(bexp+1)))",
+              "vars": [
+                "cmax",
+                "bexp"
+              ],
+              "note": "power() 先取绝对值再乘幂，防负数开分数次方"
+            },
+            {
+              "label": "直接径流",
+              "formula": "er1 = max(P − cmax + ct, 0)\nP′ = P − er1",
+              "vars": [
+                "cmax",
+                "bexp"
+              ],
+              "note": "超过蓄水容量的部分先直接产流"
+            },
+            {
+              "label": "饱和产流",
+              "formula": "d = min((ct + P′)/cmax, 1)\nxn′ = cmax/(bexp+1)·(1 − (1 − d)^(bexp+1))\ner2 = max(P′ − (xn′ − xn), 0)",
+              "vars": [
+                "cmax",
+                "bexp"
+              ],
+              "note": "xn 为上一时段蓄量 x_loss，差值才产流"
+            },
+            {
+              "label": "蒸散折算",
+              "formula": "Ea = (1 − (cmax/(bexp+1) − xn′) ÷ (cmax/(bexp+1)))·PET\nx_loss = max(xn′ − Ea, 0)",
+              "vars": [
+                "cmax",
+                "bexp"
+              ],
+              "note": "实际蒸散按土壤含水量线性折算"
+            },
+            {
+              "label": "快慢流分割",
+              "formula": "ET = er1 + er2\nuq = alpha·ET，us = (1 − alpha)·ET",
+              "vars": [
+                "alpha"
+              ],
+              "note": "alpha 为快流分配比，us 进慢库"
+            },
+            {
+              "label": "慢库出流",
+              "formula": "x_slow′ = (1 − ks)·x_slow + (1 − ks)·us\nqs = ks/(1 − ks)·x_slow′",
+              "vars": [
+                "ks"
+              ],
+              "note": "单线性水库；初值取 0 不按公式估"
+            },
+            {
+              "label": "快库串联",
+              "formula": "x_q,i′ = (1 − kq)·x_q,i + (1 − kq)·q_{i−1}，i = 1..3，q_0 = uq\nQ_t = qs + kq/(1 − kq)·x_q,3",
+              "vars": [
+                "kq"
+              ],
+              "note": "三级同系数 kq 串联，末级出流即快流"
+            }
+          ]
+        },
+        "xaj": {
+          "steps": [
+            {
+              "label": "蒸散折算",
+              "formula": "P = max(P_t, 0)\nEp = max(K·E_t, 0)",
+              "vars": [
+                "k"
+              ],
+              "note": "K 把参考作物蒸发折算为流域蒸散能力"
+            },
+            {
+              "label": "三层蒸发",
+              "formula": "Eu = min(Ep, WU + P)\nEd = C·(Ep − Eu) − WL，当 WL < C·LM 且 WL < C·(Ep − Eu)\nEl = (Ep − Eu)·WL/LM（WL ≥ C·LM）否则 min(C·(Ep − Eu), WL)",
+              "vars": [
+                "lm",
+                "c"
+              ],
+              "note": "三段 where 写法，见 calculate_evap"
+            },
+            {
+              "label": "净雨深计算",
+              "formula": "E = Eu + El + Ed\nPE = max(P − E, 0)\nW0 = min(WU + WL + WD, WM − 1e−5)，WM = UM + LM + DM",
+              "vars": [
+                "um",
+                "lm",
+                "dm"
+              ],
+              "note": "W0 减 1e−5 是源码为浮点安全留的余量"
+            },
+            {
+              "label": "蓄满产流",
+              "formula": "WMM = WM·(1 + B)，A = WMM·(1 − (1 − W0/WM)^(1/(1+B)))\nR = PE − (WM − W0) + WM·(1 − min(A + PE, WMM)/WMM)^(1+B)\n否则 R = PE − (WM − W0)；R_im = PE·IM",
+              "vars": [
+                "b",
+                "im",
+                "um",
+                "lm",
+                "dm"
+              ],
+              "note": "幂次为 1+B；R 最后取 max(R, 0)"
+            },
+            {
+              "label": "自由水蓄量",
+              "formula": "fr = R/PE（R > 0 时），ss = fr0·s0/fr，ms = SM·(1 + EX)\nAU = ms·(1 − (1 − ss/SM)^(1/(1+EX)))\nRS = fr·[PE − SM + ss + SM·(1 − min(PE+AU, ms)/ms)^(1+EX)]（PE+AU < ms）",
+              "vars": [
+                "sm",
+                "ex"
+              ],
+              "note": "否则 RS = fr·(PE+ss−SM)"
+            },
+            {
+              "label": "水源分割",
+              "formula": "S = min(ss + (R − RS)/fr, SM)\nRI = KI·S·fr，RG = KG·S·fr\nS_t+1 = S·(1 − KI − KG)",
+              "vars": [
+                "sm",
+                "ki",
+                "kg"
+              ],
+              "note": "KI+KG ≥ 1 时源码会按比例缩放到 1−1e−5"
+            },
+            {
+              "label": "河网汇流",
+              "formula": "QS = RS·(1 − IM) + PE·IM\nQI = CI·QI_prev + (1 − CI)·RI，QG = CG·QG_prev + (1 − CG)·RG\nQ_t = CS·Q_{t−1} + (1 − CS)·(QS + QI + QG)_{t−L}，前 L 步取 Qt",
+              "vars": [
+                "im",
+                "ci",
+                "cg",
+                "cs",
+                "l"
+              ],
+              "note": "不透水面积产流不滞后，直接并入 QS"
+            }
+          ]
+        },
+        "xaj_mz": {
+          "steps": [
+            {
+              "label": "蒸散折算",
+              "formula": "P = max(P_t, 0)\nEp = max(K·E_t, 0)",
+              "vars": [
+                "k"
+              ],
+              "note": "产流段与 xaj 完全相同"
+            },
+            {
+              "label": "三层蒸发",
+              "formula": "Eu = min(Ep, WU + P)\nEd = C·(Ep − Eu) − WL，当 WL < C·LM 且 WL < C·(Ep − Eu)\nEl = (Ep − Eu)·WL/LM（WL ≥ C·LM）否则 min(C·(Ep − Eu), WL)",
+              "vars": [
+                "lm",
+                "c"
+              ],
+              "note": "三层蒸发与 xaj 同一函数"
+            },
+            {
+              "label": "净雨深计算",
+              "formula": "E = Eu + El + Ed\nPE = max(P − E, 0)\nW0 = min(WU + WL + WD, WM − 1e−5)，WM = UM + LM + DM",
+              "vars": [
+                "um",
+                "lm",
+                "dm"
+              ],
+              "note": "与 xaj 相同"
+            },
+            {
+              "label": "蓄满产流",
+              "formula": "WMM = WM·(1 + B)，A = WMM·(1 − (1 − W0/WM)^(1/(1+B)))\nR = PE − (WM − W0) + WM·(1 − min(A + PE, WMM)/WMM)^(1+B)\n否则 R = PE − (WM − W0)；R_im = PE·IM",
+              "vars": [
+                "b",
+                "im",
+                "um",
+                "lm",
+                "dm"
+              ],
+              "note": "蓄满产流与 xaj 共用 generation()"
+            },
+            {
+              "label": "自由水蓄量",
+              "formula": "fr = R/PE（R > 0 时），ss = fr0·s0/fr，ms = SM·(1 + EX)\nAU = ms·(1 − (1 − ss/SM)^(1/(1+EX)))\nRS = fr·[PE − SM + ss + SM·(1 − min(PE+AU, ms)/ms)^(1+EX)]",
+              "vars": [
+                "sm",
+                "ex"
+              ],
+              "note": "水源划分与 xaj 共用 sources()"
+            },
+            {
+              "label": "伽马单位线",
+              "formula": "R_im = PE·IM，QS_in = R_im + RS·(1 − IM)\nw(t) ∝ t^(a−1)·e^(−t/θ)，t = 0.5, 1.5, …, len−0.5，∑w = 1\nQS_t = ∑_k w_k·QS_in,t−k",
+              "vars": [
+                "a",
+                "theta"
+              ],
+              "note": "源码先把 a 加 0.1、θ 加 0.5 再代入"
+            },
+            {
+              "label": "线性水库汇流",
+              "formula": "QI = CI·QI_prev + (1 − CI)·RI\nQG = CG·QG_prev + (1 − CG)·RG\nQ_t = QS_t + QI + QG",
+              "vars": [
+                "ci",
+                "cg"
+              ],
+              "note": "与 xaj 唯一差别：坡面用伽马单位线而非 CS/L"
+            }
+          ]
+        },
+        "dhf": {
+          "steps": [
+            {
+              "label": "蒸散折算",
+              "formula": "Edt = KC·PET\nPE = P − Edt\ny0 = G·PE，Pc = PE − y0",
+              "vars": [
+                "kc",
+                "g"
+              ],
+              "note": "y0 为不透水面积直接产流，Pc 为净入渗"
+            },
+            {
+              "label": "表层蓄水",
+              "formula": "temp = (1 − Sa/S0)^(1/A)，Sm = A·S0·(1 − temp)\nrr = Pc + Sa − S0 + S0·(1 − (Sm+Pc)/(A·S0))^A（Sm+Pc < A·S0）\n否则 rr = Pc − (S0 − Sa)，仅 Pc > 0 时计算",
+              "vars": [
+                "s0",
+                "a"
+              ],
+              "note": "源码用 pc > 0 而非 pe > 0 判分支"
+            },
+            {
+              "label": "下层入渗",
+              "formula": "un = B·U0·(1 − (1 − Ua/U0)^(1/B))，dn = B·D0·(1 − (1 − Ua/U0)^(U0/(B·D0)))\nz1 = 1 − e^(−K2·Δt·U0/D0)，z2 = 1 − e^(−K2·Δt)\nY = rr + z2·(Ua − U0) + z2·U0·(1 − (z2·un + rr)/(z2·B·U0))^B",
+              "vars": [
+                "u0",
+                "d0",
+                "b",
+                "k2"
+              ],
+              "note": "第三式仅在 rr+z2·un < z2·B·U0 时成立"
+            },
+            {
+              "label": "壤中流分割",
+              "formula": "temp = (1 − Ua/U0)^(U0/D0)\nYu = rr − z1·D0·temp + z1·D0·(1 − (z1·dn + rr)/(z1·B·D0))^B\nYl = (Y − Yu)·KW",
+              "vars": [
+                "u0",
+                "d0",
+                "b",
+                "kw"
+              ],
+              "note": "第二项仅在 z1·dn+rr < z1·B·D0 时才有"
+            },
+            {
+              "label": "蒸发亏缺",
+              "formula": "Pc ≤ 0：ec = Edt − P，eb ← eb + ec\nEu = S0·(1 − (eb−ec)/(A·S0))^A − S0·(1 − eb/(A·S0))^A\nEl = (ec − Eu)·Ua/U0，Ua ← max(Ua − El, 0)，Sa ← Sa − Eu",
+              "vars": [
+                "s0",
+                "u0",
+                "a",
+                "kc"
+              ],
+              "note": "Sa−Eu<0 时 El 用 (ec−Sa)"
+            },
+            {
+              "label": "前期降水",
+              "formula": "ya_t = max((ya_{t−1} + runoff_t)·KA, 0)\nTm = (L/B0)·(max(ya_{t−1}, 0.5) + runoff_t)^(−K0)\ntt = ⌊N·Tm⌋，ts = ⌊COE·Tm⌋",
+              "vars": [
+                "ka",
+                "b0",
+                "k0",
+                "n",
+                "coe"
+              ],
+              "note": "L 为主河道长度；ya 低于 0.5 按 0.5 计"
+            },
+            {
+              "label": "河道汇流",
+              "formula": "aa = CC ÷ (DD·(π·COE)^(DD−1)·tan(π·COE))\nK3 = Tm·w0 ÷ ∑_{j<Tm} e^(−aa·(πj/Tm)^DD)·sin(πj/Tm)^CC，w0 = F/(3.6·Δt)\nqs_{i+j} += (runoff_i − rl_i)·K3/Tm·e^(−aa·(πj/Tm)^DD)·sin(πj/Tm)^CC",
+              "vars": [
+                "dd",
+                "cc",
+                "coe"
+              ],
+              "note": "地下用 DDL/CCL 同构算 aal、K3l"
+            }
+          ]
+        }
+      }
+      ;
+
+      /**
+       * 模型结构示意：两种视图，左右切换。
+       *
+       * - 图示：竖向工作流，每个模块可点开看「它在算什么、吃哪个参数」；
+       * - 公式：按计算顺序从上到下的公式行（参数名与代码一致）。
+       *
+       * @param {{t: Function, model: string, initialView?: string}} props
+       */
       function ModelShape(props) {
         var t = props.t;
-        var shape = MODEL_SHAPES[String(props.model)] || null;
+        var model = String(props.model || '');
+        var shape = MODEL_SHAPES[model] || null;
+        var formulas = MODEL_FORMULAS[model] || null;
+        var [view, setView] = React.useState(props.initialView === 'formula' ? 'formula' : 'flow');
+        var [open, setOpen] = React.useState(null);
         if (!shape) return null;
+        var formulaCount = formulas && Array.isArray(formulas.steps) ? formulas.steps.length : 0;
         return h(
           'div',
           { className: 'hyd-shape' },
-          h('div', { className: 'hyd-flow' }, shape.main.map(function (label, index) {
-            return h(Frag, { key: label + index },
-              index > 0 ? h('span', { className: 'hyd-arrow', 'aria-hidden': 'true' }, '→') : null,
-              h('span', { className: 'hyd-box' }, label),
-            );
-          })),
-          shape.extra
-            ? h('div', { className: 'hyd-flow hyd-flow-sub' }, shape.extra.map(function (label, index) {
-                return h('span', { className: 'hyd-box sub', key: label + index }, label);
+          h(
+            'div',
+            { className: 'hyd-shape-h' },
+            h('div', { className: 'hyd-seg hyd-seg-inline' },
+              h('button', {
+                type: 'button',
+                className: 'hyd-seg-item' + (view === 'flow' ? ' on' : ''),
+                onClick: function () { setView('flow'); },
+              }, t('shapeFlow')),
+              h('button', {
+                type: 'button',
+                className: 'hyd-seg-item' + (view === 'formula' ? ' on' : ''),
+                disabled: formulaCount === 0,
+                onClick: function () { setView('formula'); },
+              }, t('shapeFormula')),
+            ),
+            h('span', { className: 'hyd-note dim' }, view === 'flow' ? t('shapeFlowHint') : t('shapeFormulaHint')),
+          ),
+          view === 'formula'
+            ? h('div', { className: 'hyd-formulas' }, (formulas && Array.isArray(formulas.steps) ? formulas.steps : []).map(function (step, index) {
+                return h(
+                  'div',
+                  { className: 'hyd-formula', key: 'step-' + String(index) },
+                  h('div', { className: 'hyd-formula-h' },
+                    h('span', { className: 'hyd-formula-n' }, String(index + 1)),
+                    h('b', null, String(step.label || '')),
+                    Array.isArray(step.vars) && step.vars.length > 0
+                      ? h('span', { className: 'hyd-mono' }, step.vars.join(' '))
+                      : null,
+                  ),
+                  h('pre', { className: 'hyd-formula-body' }, String(step.formula || '')),
+                  step.note ? h('div', { className: 'hyd-note dim' }, String(step.note)) : null,
+                );
               }))
-            : null,
+            : h(
+                'div',
+                { className: 'hyd-chain' },
+                shape.main.map(function (item, index) {
+                  var isOpen = open === item.key + ':' + String(index);
+                  var note = MODULE_NOTES[item.key] || null;
+                  return h(
+                    Frag,
+                    { key: 'mod-' + String(index) },
+                    index > 0 ? h('div', { className: 'hyd-link', 'aria-hidden': 'true' }) : null,
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'hyd-node' + (isOpen ? ' on' : ''),
+                        onClick: function () { setOpen(isOpen ? null : item.key + ':' + String(index)); },
+                      },
+                      h('span', { className: 'hyd-node-dot', 'aria-hidden': 'true' }),
+                      h('span', { className: 'hyd-node-label' }, item.label),
+                      Array.isArray(item.params) && item.params.length > 0
+                        ? h('span', { className: 'hyd-mono' }, item.params.join(' '))
+                        : null,
+                      h('span', { className: 'hyd-node-chev', 'aria-hidden': 'true' }, isOpen ? '−' : '+'),
+                      isOpen && note
+                        ? h('span', { className: 'hyd-node-body' }, note)
+                        : null,
+                    ),
+                  );
+                }),
+              ),
           h('div', { className: 'hyd-note dim' }, t('modelSchematicHint')),
         );
       }
@@ -2907,7 +3704,7 @@ function publicAliasOf(value) {
             MODEL_SHAPES[current.id]
               ? h(Frag, null,
                   h('div', { className: 'hyd-sec-h' }, h('h2', null, t('modelSchematic'))),
-                  h(ModelShape, { t: t, model: current.id }),
+                  h(ModelShape, { t: t, model: current.id, initialView: props.shapeView }),
                 )
               : null,
             h('div', { className: 'hyd-sec-h' },
@@ -3332,7 +4129,27 @@ function publicAliasOf(value) {
         return t('whyExcluded');
       }
 
-      function classLabel(t, value) {
+      /**
+ * 产物负载文件的访问地址。
+ *
+ * 真实路径走 `/hydrosystem/api/artifact-file`（同源、带守门，返回原始字节）；
+ * 静态预览时给 `fileBase` 指一个目录，直接拼文件名，避免预览里全是坏图。
+ *
+ * @param {string} artifactId
+ * @param {string} name
+ * @param {string|null} fileBase
+ * @returns {string}
+ */
+function artifactFileUrl(artifactId, name, fileBase) {
+  var encoded = encodeURIComponent(String(name || ''));
+  if (typeof fileBase === 'string' && fileBase !== '') return fileBase.replace(/\/+$/, '') + '/' + encoded;
+  return '/hydrosystem/api/artifact-file?id=' + encodeURIComponent(String(artifactId || '')) + '&name=' + encoded;
+}
+
+/** 这些后缀按图片显示（其余一律只列文件名）。 */
+var IMAGE_FILE_RE = /[.](png|jpe?g|webp|gif|svg)$/i;
+
+function classLabel(t, value) {
         var key = 'class' + String(value || '').charAt(0).toUpperCase() + String(value || '').slice(1);
         var label = t(key);
         return label === key ? String(value) : label;
@@ -3418,6 +4235,10 @@ function publicAliasOf(value) {
         // props.detail 只给静态预览用：真实路径一律走 useArtifact 拉 /artifact。
         var info = props.detail ? props.detail : detail.state || null;
         var result = info && info.result ? info.result : null;
+        // 图片类负载（绘图产物）单独提出来：文件表里只有名字与大小，看不出图长什么样。
+        var imageFiles = (info && Array.isArray(info.files) ? info.files : []).filter(function (file) {
+          return IMAGE_FILE_RE.test(String(file && file.name ? file.name : ''));
+        });
         var budget = result && result.evaluationBudget ? result.evaluationBudget : null;
         // 宿主存的训练期是 evalWindow{start,end}，验证期是 testPeriod[2]；
         // 面板必须把它写出来，否则「NSE 0.78」会被当成验证精度。
@@ -3553,6 +4374,25 @@ function publicAliasOf(value) {
                                         );
                                       })),
                                     ),
+                                  )
+                                : null,
+                              imageFiles.length > 0
+                                ? h(Frag, null,
+                                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('artifactPreview'))),
+                                    h('div', { className: 'hyd-previews' }, imageFiles.map(function (file) {
+                                      var url = artifactFileUrl(artifactIdOf(current), file.name, props.fileBase);
+                                      return h('a', {
+                                        key: String(file.name),
+                                        className: 'hyd-preview',
+                                        href: url,
+                                        target: '_blank',
+                                        rel: 'noreferrer',
+                                      },
+                                        h('img', { src: url, alt: String(file.name), loading: 'lazy' }),
+                                        h('span', { className: 'hyd-mono' }, String(file.name) + ' · ' + formatBytesText(file.bytes)),
+                                      );
+                                    })),
+                                    h('div', { className: 'hyd-note dim' }, t('artifactPreviewHint')),
                                   )
                                 : null,
                               Array.isArray(info.files) && info.files.length > 0
@@ -4346,11 +5186,15 @@ function publicAliasOf(value) {
         CalibrationWizard: CalibrationWizard,
         ArtifactsTab: ArtifactsTab,
         ModelShape: ModelShape,
+        MODEL_SHAPES: MODEL_SHAPES,
+        MODEL_FORMULAS: MODEL_FORMULAS,
+        MODULE_NOTES: MODULE_NOTES,
         classLabel: classLabel,
         artifactIdOf: artifactIdOf,
         artifactBasinsText: artifactBasinsText,
         artifactModelOf: artifactModelOf,
         artifactNseOf: artifactNseOf,
+        artifactFileUrl: artifactFileUrl,
         excludedReasonText: excludedReasonText,
         isExcludedModel: isExcludedModel,
         apiBase: API_BASE,

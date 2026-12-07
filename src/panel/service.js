@@ -604,9 +604,35 @@ export function createPanelService(input) {
     return detail
   }
 
+  /**
+   * 读产物里某个负载文件的原始字节（给面板显示图片用）。
+   *
+   * 只允许读**这个产物目录下、files 列表里真实存在**的文件：产物 id 与文件名
+   * 都做白名单校验，拼路径前先确认它出现在 `read()` 扫出来的清单里，
+   * 因此 `../` 之类的名字到不了磁盘。
+   *
+   * @param {string} artifactId
+   * @param {string} name
+   * @returns {Promise<{bytes: Buffer, contentType: string, fileName: string}>}
+   */
+  async function artifactFile(artifactId, name) {
+    const fileName = String(name ?? '')
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(fileName)) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '文件名不合法。')
+    }
+    const detail = await artifactDetail(artifactId)
+    const known = (Array.isArray(detail.files) ? detail.files : []).some((file) => file.name === fileName)
+    if (!known) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '这份产物里没有这个文件。')
+    }
+    const bytes = await io.fs.readFileBytes(join(detail.dir, fileName))
+    return { bytes: Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes), contentType: contentTypeOf(fileName), fileName }
+  }
+
   return {
     snapshot,
     checkDataset,
+    artifactFile,
     models,
     modelParams,
     modelCheck,
@@ -886,4 +912,29 @@ export function formatBytes(bytes) {
     index += 1
   }
   return `${index === 0 ? value : value.toFixed(value >= 100 ? 0 : 1)} ${units[index]}`
+}
+
+/** 图片/文本文件 → Content-Type（只服务于产物文件预览）。 */
+const CONTENT_TYPES = Object.freeze({
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  pdf: 'application/pdf',
+  json: 'application/json; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+})
+
+/**
+ * 按扩展名猜 Content-Type；未知类型一律按二进制流（`application/octet-stream`）。
+ * @param {string} fileName
+ * @returns {string}
+ */
+function contentTypeOf(fileName) {
+  const dot = String(fileName).lastIndexOf('.')
+  const ext = dot === -1 ? '' : String(fileName).slice(dot + 1).toLowerCase()
+  return CONTENT_TYPES[ext] ?? 'application/octet-stream'
 }

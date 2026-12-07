@@ -781,6 +781,51 @@ test('TC-17-21 结构示意图：10 个可率定模型都有模块链，且内�
   assert.equal(app.ModelShape({ t: app.t, model: 'no_such_model' }), null);
 });
 
+test('TC-17-32 结构示意：图示/公式两视图可切换；每个模块都有解释；公式覆盖 10 个模型', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  const zh = app.strings.zh;
+  for (const key of ['shapeFlow', 'shapeFormula', 'shapeFlowHint', 'shapeFormulaHint']) {
+    assert.ok(zh[key], `缺文案 ${key}`);
+    assert.ok(app.strings.en[key], `英文缺文案 ${key}`);
+  }
+
+  // 两个切换按钮都在（右上一个分段器，左右可切换）。
+  const tree = flatten(app.ModelShape({ t: app.t, model: 'gr4j' }));
+  assert.match(tree, /hyd-seg-item on[\s\S]*图示|图示/);
+  assert.match(tree, /公式/);
+  // 图示里每个模块是可点的按钮（不是死文字）：点开看解释。
+  assert.match(SOURCE, /className: 'hyd-node' \+ \(isOpen \? ' on' : ''\)/);
+  assert.match(SOURCE, /setOpen\(isOpen \? null : item\.key/);
+
+  // 模型链里的每个 key 都必须有解释，不能有「点了没反应」的模块。
+  const missing = [];
+  for (const [id, shape] of Object.entries(app.models)) {
+    for (const item of shape.main) {
+      if (typeof app.MODULE_NOTES[item.key] !== 'string' || app.MODULE_NOTES[item.key].length < 10) {
+        missing.push(id + ':' + item.key);
+      }
+    }
+  }
+  assert.deepEqual(missing, [], '这些模块没有解释：' + missing.join(', '));
+
+  // 公式视图按计算顺序给出步骤，参数名用模型真实参数名。
+  const calibratable = ['gr4j', 'xaj', 'xaj_mz', 'gr1a', 'gr2m', 'gr3j', 'gr5j', 'gr6j', 'hymod', 'dhf'];
+  for (const id of calibratable) {
+    const formulas = app.MODEL_FORMULAS[id];
+    assert.ok(formulas && Array.isArray(formulas.steps), `模型 ${id} 缺公式视图`);
+    assert.ok(formulas.steps.length >= 4, `模型 ${id} 的公式步骤太少`);
+    for (const step of formulas.steps) {
+      assert.ok(typeof step.label === 'string' && step.label.length > 0, `${id} 有步骤缺标题`);
+      assert.ok(typeof step.formula === 'string' && step.formula.length >= 4, `${id} 的「${step.label}」缺公式`);
+    }
+  }
+  // gr4j 的公式必须出现真实参数名（x1..x4），不能是空壳。
+  const gr4jFormula = flatten(app.ModelShape({ t: app.t, model: 'gr4j', initialView: 'formula' }));
+  assert.match(gr4jFormula, /x1/);
+  assert.match(gr4jFormula, /hyd-formula-body/);
+})
+
 test('TC-17-22 模型页接的是 Host 真实接口：目录、参数范围、计划、启动、取消', () => {
   assert.match(SOURCE, /apiGet\('\/models'\)/);
   assert.match(SOURCE, /apiGet\('\/model-params\?model=' \+ encodeURIComponent\(id\)\)/);
