@@ -921,3 +921,32 @@ test('TC-17-29 面板刷新时机可见：切页立刻刷、页面重新可见�
   // 后台标签页的定时器会被节流，切回来要补一次。
   assert.match(SOURCE, /addEventListener\('visibilitychange'/);
 })
+
+test('TC-17-30 核查区标题不换行、异常要说到「哪一列、什么问题」、卡片时间覆盖有回退', () => {
+  const { module } = loadClient();
+  const zh = module.__test.strings.zh;
+  const en = module.__test.strings.en;
+  // 标题「核查结果」四个字曾被挤成两行：不许换行，按钮不许拉伸。
+  assert.match(SOURCE, /'\.hyd-sec-h\{display:flex;align-items:baseline;gap:8px;flex-wrap:nowrap;\}'/);
+  assert.match(SOURCE, /\.hyd-sec-h h2\{[^}]*white-space:nowrap/);
+  assert.match(SOURCE, /\.hyd-sec-h \.hyd-btn\{margin-left:auto;flex:0 0 auto;\}/);
+  // 异常必须给「列 + 计数 + 例子」，不能只有一个数字。
+  assert.ok(zh.anomalyLabel.EXTREME_VALUES.includes('极端值'));
+  assert.ok(Object.prototype.hasOwnProperty.call(en.anomalyLabel, 'EXTREME_VALUES'));
+  assert.match(SOURCE, /function anomalyBrief\(/);
+  assert.match(SOURCE, /function anomalyLabelOf\(/);
+  assert.match(SOURCE, /className: 'hyd-anoms'/);
+  // 公开数据集登记表没有 timeRange/timeUnits：核查实测过一次就该填上。
+  assert.match(SOURCE, /checkedRange && checkedRange\.start && checkedRange\.end/);
+  assert.match(SOURCE, /lastCheck\.interval/);
+});
+
+test('TC-17-31 小按钮不许被表格样式拉满整行（`.hyd-mini` 曾重名）', () => {
+  const { module } = loadClient();
+  // `.hyd-mini` 同时被用作表格与按钮修饰类，表格的 width:100% 曾把「核查」拉成 504px 宽。
+  assert.ok(!/'\\.hyd-mini\{width:100%/.test(SOURCE), '裸 .hyd-mini 不许带 width:100%');
+  assert.match(SOURCE, /'table\.hyd-mini\{width:100%;border-collapse:collapse/);
+  assert.match(SOURCE, /'table\.hyd-mini th\{/);
+  assert.match(SOURCE, /'table\.hyd-mini td\{/);
+  assert.match(SOURCE, /'table\.hyd-mini \.num\{/);
+});

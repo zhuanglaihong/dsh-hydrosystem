@@ -399,3 +399,61 @@ test('TC-18-27 startEvaluate：只接受率定产物，从 meta 取参数起评�
   assert.equal(started.length, 1)
   service.dispose()
 })
+
+test('TC-18-28 核查把实测到的时间范围/步长补进登记表（公开数据集登记时是 null）', async () => {
+  const { service, io } = checkService({ record: checkRecord({ timeRange: null, timeUnits: null }) })
+  await service.checkDataset({ dataset: 'camels_us' })
+  const recordWrite = io.writes
+    .map((write) => {
+      try {
+        return JSON.parse(write.content)
+      } catch {
+        return null
+      }
+    })
+    .find((parsed) => parsed && parsed.id === 'camels_us')
+  assert.ok(recordWrite, '要写回登记表')
+  assert.deepEqual(recordWrite.timeRange, ['2000-01-01', '2000-12-31'], '用实测区间补上时间覆盖')
+  assert.deepEqual(recordWrite.timeUnits, ['1D'], '1d 归一成登记表认的 1D')
+  assert.equal(recordWrite.updatedAt, '2026-01-01T00:00:00.000Z')
+})
+
+test('TC-18-29 登记表已有时间范围/步长时不被核查覆盖', async () => {
+  const { service, io } = checkService({
+    record: checkRecord({ timeRange: ['1999-01-01', '1999-12-31'], timeUnits: ['3h'] }),
+  })
+  await service.checkDataset({ dataset: 'camels_us' })
+  const recordWrite = io.writes
+    .map((write) => {
+      try {
+        return JSON.parse(write.content)
+      } catch {
+        return null
+      }
+    })
+    .find((parsed) => parsed && parsed.id === 'camels_us')
+  assert.deepEqual(recordWrite.timeRange, ['1999-01-01', '1999-12-31'])
+  assert.deepEqual(recordWrite.timeUnits, ['3h'])
+})
+
+test('TC-18-30 核查汇总要能说清「哪一列、什么问题、几个例子」', async () => {
+  const inspectData = {
+    ...defaultInspectData,
+    anomalies: [
+      { code: 'EXTREME_VALUES', column: 'flow', count: 12, message: "列 'flow' 有 12 个极端值。", examples: ['1972-03-19', '1985-07-02'] },
+      { code: 'CONSTANT_COLUMN', column: 'date', count: 100, message: '列 date 的有限值全部相同。' },
+    ],
+  }
+  const { service } = checkService({ invoke: checkInvoke({ inspectData }) })
+  const result = await service.checkDataset({ dataset: 'camels_us', basinId: 'b1' })
+  const summary = result.summary
+  assert.equal(summary.interval, '1d', '步长要汇总出来，卡片才有东西显示')
+  assert.deepEqual(summary.timeRange, { start: '2000-01-01', end: '2000-12-31' })
+  const extreme = summary.anomalies.find((item) => item.code === 'EXTREME_VALUES')
+  assert.ok(extreme, '异常明细要留在汇总里')
+  assert.equal(extreme.column, 'flow', '必须带列名，否则用户不知道哪儿坏了')
+  assert.equal(extreme.count, 12)
+  assert.deepEqual(extreme.examples, ['1972-03-19', '1985-07-02'])
+  const constant = summary.anomalies.find((item) => item.code === 'CONSTANT_COLUMN')
+  assert.equal(constant.column, 'date')
+})

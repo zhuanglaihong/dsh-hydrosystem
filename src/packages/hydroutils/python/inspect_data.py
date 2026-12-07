@@ -822,6 +822,10 @@ def inspect_table(table, params, interval_fn=None):
     if value_indices is None:
         value_indices = set(index for index, kind in enumerate(types) if kind == 'number')
 
+    # 每行的位置标签：优先用时间列原文（用户要的是「哪一天」），没有时间列就退化成行号。
+    # 异常只报计数时用户无法定位，这一列标签就是为「例如 1972-03-19=412.3」准备的。
+    row_labels = _row_labels(columns[time_index] if time_index is not None else None, rows)
+
     profile_columns = []
     column_anomalies = []
     for index, name in enumerate(names):
@@ -846,7 +850,7 @@ def inspect_table(table, params, interval_fn=None):
         profile_columns.append(profile)
 
         if index in value_indices and types[index] == 'number':
-            column_anomalies.extend(_column_anomalies(name, finite, rows, cells, groups))
+            column_anomalies.extend(_column_anomalies(name, finite, rows, cells, groups, row_labels))
 
     # rows=0（只有表头）：任何列都没有可解析数值，必须显式说明，否则用户只看到
     # rows:0 与 min:null 会读成"零流量站点"（用户实测的 D3）。
@@ -1175,7 +1179,38 @@ def _missing_count(cells):
     return sum(1 for cell in cells if _is_missing_cell(cell))
 
 
-def _column_anomalies(name, finite, rows, cells, groups):
+def _row_labels(time_cells, rows):
+    """每行的位置标签：时间列原文，缺失/不可解析时退化为「第 N 行」。"""
+    labels = []
+    for offset in range(rows):
+        text = ''
+        if time_cells is not None and offset < len(time_cells):
+            text = _cell_text(time_cells[offset]).strip()
+        labels.append(text if text != '' else '第 %d 行' % (offset + 1))
+    return labels
+
+
+def _located_examples(labels, positions, values):
+    """把「第几个值」翻成「哪一行/哪一天 = 什么值」，最多 MAX_EXAMPLES 条。"""
+    examples = []
+    for position, value in zip(positions, values):
+        if len(examples) >= MAX_EXAMPLES:
+            break
+        label = labels[position] if labels is not None and position < len(labels) else '第 %d 行' % (position + 1)
+        examples.append('%s=%s' % (label, _format_value(value)))
+    return examples
+
+
+def _value_positions(cells):
+    """与 ``_finite_values`` 同序的「值在列里的位置」，用来把异常指回具体行。"""
+    positions = []
+    for offset, cell in enumerate(cells):
+        if _to_float(cell) is not None:
+            positions.append(offset)
+    return positions
+
+
+def _column_anomalies(name, finite, rows, cells, groups, labels=None):
     """单列的异常：全缺测 / 常量 / 脏 token / 哨兵 / 负值 / 极端值（specs/06 §2.3）。
 
     warning 不在这里直接写：按 code 记进 ``groups``，由
@@ -1216,7 +1251,9 @@ def _column_anomalies(name, finite, rows, cells, groups):
         })
 
     # W5：常见 nodata 哨兵只提示、不改统计（真实值也可能恰好是这些数）。
+    positions = _value_positions(cells)
     sentinel_hits = [value for value in finite if value in SENTINEL_VALUES]
+    sentinel_positions = [positions[k] for k, value in enumerate(finite) if value in SENTINEL_VALUES]
     if sentinel_hits:
         unique = []
         for value in sentinel_hits:
@@ -1229,11 +1266,12 @@ def _column_anomalies(name, finite, rows, cells, groups):
             'count': len(sentinel_hits),
             'message': '列 %r 有 %d 个疑似缺测哨兵值（%s）：统计未改动，请确认这些值是否应视为缺测。'
                        % (name, len(sentinel_hits), '、'.join(unique[:MAX_EXAMPLES])),
-            'examples': unique[:MAX_EXAMPLES],
+            'examples': _located_examples(labels, sentinel_positions, sentinel_hits),
         })
         _group_record(groups, 'SUSPECT_SENTINEL', column=name, total=len(sentinel_hits), examples=unique)
 
     negatives = [value for value in finite if value < 0]
+    negative_positions = [positions[k] for k, value in enumerate(finite) if value < 0]
     if negatives:
         anomalies.append({
             'code': 'NEGATIVE_VALUES',
@@ -1241,16 +1279,16 @@ def _column_anomalies(name, finite, rows, cells, groups):
             'count': len(negatives),
             'message': '列 %r 含 %d 个负值：径流/流量类序列通常非负，请确认正负号约定与单位。'
                        % (name, len(negatives)),
-            'examples': [_format_value(value) for value in negatives[:MAX_EXAMPLES]],
+            'examples': _located_examples(labels, negative_positions, negatives),
         })
 
-    extreme = _extreme_anomaly(name, finite, groups)
+    extreme = _extreme_anomaly(name, finite, groups, labels, positions)
     if extreme is not None:
         anomalies.append(extreme)
     return anomalies
 
 
-def _extreme_anomaly(name, finite, groups):
+def _extreme_anomaly(name, finite, groups, labels=None, positions=None):
     """极端值判定（specs/06 R11）：nearest-rank 分位数 + 最小样本数闸。"""
     count = len(finite)
     if count == 0:
@@ -1270,15 +1308,21 @@ def _extreme_anomaly(name, finite, groups):
         # 与"样本太少"分开记：常量/大量同值时样本可能很多，报"少于 1000"是假话。
         _group_record(groups, 'EXTREME_VALUES_DEGENERATE', column=name, total=count)
         return None
-    extreme_values = [value for value in finite
-                      if (upper_meaningful and value > high) or (lower_meaningful and value < low)]
+    extreme_positions = []
+    extreme_values = []
+    for k, value in enumerate(finite):
+        if (upper_meaningful and value > high) or (lower_meaningful and value < low):
+            extreme_values.append(value)
+            if positions is not None and k < len(positions):
+                extreme_positions.append(positions[k])
     return {
         'code': 'EXTREME_VALUES',
         'column': name,
         'count': len(extreme_values),
         'message': '列 %r 有 %d 个值超出 [p0.1=%.6g, p99.9=%.6g]。'
                    % (name, len(extreme_values), low, high),
-        'examples': [_format_value(value) for value in extreme_values[:MAX_EXAMPLES]],
+        'examples': _located_examples(labels, extreme_positions, extreme_values)
+                    if extreme_positions else [_format_value(value) for value in extreme_values[:MAX_EXAMPLES]],
     }
 
 

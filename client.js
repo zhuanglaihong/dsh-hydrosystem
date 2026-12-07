@@ -31,6 +31,26 @@
       kpiDatasets: '数据集',
       kpiCalibs: '率定',
       freshAt: '更新于',
+      anomalyLabel: {
+        EMPTY_TIMESTAMP: '空时间戳',
+        UNPARSEABLE_TIME_COLUMN: '时间列无法解析',
+        NON_MONOTONIC_TIME: '时间倒退',
+        DUPLICATE_TIMESTAMPS: '重复时间戳',
+        IRREGULAR_INTERVAL: '间隔不齐',
+        CONSTANT_COLUMN: '常数列',
+        ALL_MISSING_COLUMN: '整列缺测',
+        UNPARSEABLE_CELLS: '无法解析的单元格',
+        SUSPECT_SENTINEL: '疑似缺测哨兵值',
+        NEGATIVE_VALUES: '负值',
+        EXTREME_VALUES: '极端值',
+        RAGGED_ROWS: '字段数不齐',
+        COLUMN_LENGTH_MISMATCH: '列长不一致',
+      },
+      anomalyTitle: '有问题的地方',
+      anomalyAt: '列',
+      anomalyCountUnit: '处',
+      anomalyWholeColumn: '整列',
+      checkStepAt: '步长',
       freshHint: '点一下立刻刷新；面板打开时每 10 秒也会自动刷新（有率定在跑时 5 秒）',
       freshFailed: '没连上宿主，点这里重试',
       kpiArtifacts: '产物',
@@ -205,6 +225,26 @@
       kpiDatasets: 'Datasets',
       kpiCalibs: 'Calibrations',
       freshAt: 'Updated',
+      anomalyLabel: {
+        EMPTY_TIMESTAMP: 'Empty timestamp',
+        UNPARSEABLE_TIME_COLUMN: 'Unparseable time column',
+        NON_MONOTONIC_TIME: 'Time goes backwards',
+        DUPLICATE_TIMESTAMPS: 'Duplicate timestamps',
+        IRREGULAR_INTERVAL: 'Irregular interval',
+        CONSTANT_COLUMN: 'Constant column',
+        ALL_MISSING_COLUMN: 'Column entirely missing',
+        UNPARSEABLE_CELLS: 'Unparseable cells',
+        SUSPECT_SENTINEL: 'Suspected nodata sentinel',
+        NEGATIVE_VALUES: 'Negative values',
+        EXTREME_VALUES: 'Extreme values',
+        RAGGED_ROWS: 'Ragged rows',
+        COLUMN_LENGTH_MISMATCH: 'Column length mismatch',
+      },
+      anomalyTitle: 'What looks wrong',
+      anomalyAt: 'column',
+      anomalyCountUnit: 'places',
+      anomalyWholeColumn: 'whole column',
+      checkStepAt: 'step',
       freshHint: 'Click to refresh now. While the panel is open it also refreshes every 10s (5s while a calibration runs).',
       freshFailed: 'Not connected — click to retry',
       kpiArtifacts: 'Artifacts',
@@ -675,6 +715,29 @@
       ],
       basinsSample: ['01013500', '01022500', '01047000', '01052500', '02235200'],
       inspect: { rows: '12 784', missing: '8.7%', anomalies: '0' },
+      // 预览用：真实的核查结果形状（时间范围/步长是核查实测出来的，不是登记表里的）。
+      lastCheck: {
+        at: '2026-12-07T03:45:11.413Z',
+        variable: 'streamflow',
+        basinsChecked: 3,
+        basinsOk: 3,
+        basinCount: 671,
+        sampled: true,
+        ok: true,
+        anomalyCount: 10,
+        missingPctMax: 0,
+        timeRange: { start: '1980-01-01', end: '2014-09-30' },
+        interval: '1d',
+        anomalies: [
+          {
+            code: 'EXTREME_VALUES',
+            column: 'streamflow',
+            count: 10,
+            message: "列 'streamflow' 有 10 个值超出 [p0.1=2.407, p99.9=379.4]。",
+            examples: ['2002-09-10=2.3786', '2005-05-01=390.77'],
+          },
+        ],
+      },
     },
     {
       id: 'accept-selfmade',
@@ -723,6 +786,35 @@
       variables: [{ name: 'flow', unit: 'm³/s', missingPct: '2.1%' }],
       basinsSample: ['01013500', '01022500', '01031500'],
       inspect: { rows: '43 824', missing: '2.1%', anomalies: '3' },
+      lastCheck: {
+        at: '2026-12-06T22:10:04.000Z',
+        variable: 'flow',
+        basinsChecked: 3,
+        basinsOk: 2,
+        basinCount: 3,
+        sampled: true,
+        ok: false,
+        anomalyCount: 26,
+        missingPctMax: 2.1,
+        timeRange: { start: '2016-01-01', end: '2020-12-31' },
+        interval: '1h',
+        anomalies: [
+          {
+            code: 'SUSPECT_SENTINEL',
+            column: 'flow',
+            count: 24,
+            message: "列 'flow' 有 24 个疑似缺测哨兵值（-999）：统计未改动，请确认这些值是否应视为缺测。",
+            examples: ['2018-03-02=-999', '2019-07-14=-999'],
+          },
+          {
+            code: 'NEGATIVE_VALUES',
+            column: 'flow',
+            count: 2,
+            message: "列 'flow' 含 2 个负值：径流/流量类序列通常非负，请确认正负号约定与单位。",
+            examples: ['2017-11-08=-0.42'],
+          },
+        ],
+      },
     },
   ];
 
@@ -1181,6 +1273,13 @@ function publicAliasOf(value) {
       '.hyd-seg button.on{color:var(--hyd-fg);font-weight:600;background:var(--hyd-sunken);}' +
       '.hyd-pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--hyd-line2);border-radius:999px;' +
       'background:var(--hyd-panel);padding:4px 11px;font-size:12px;color:var(--hyd-mut);white-space:nowrap;}' +
+      '.hyd-anoms{margin-top:8px;font-size:11.5px;color:var(--hyd-fg);}' +
+      '.hyd-anoms-h{font-weight:600;margin-bottom:3px;}' +
+      '.hyd-anoms ul{margin:0;padding-left:16px;}' +
+      '.hyd-anoms li{margin:2px 0;line-height:1.5;}' +
+      '.hyd-anoms-meta{color:var(--hyd-cap);}' +
+      '.hyd-anoms-eg{color:var(--hyd-cap);}' +
+      '.hyd-anoms-msg{color:var(--hyd-cap);}' +
       '.hyd-fresh{font:inherit;font-size:11px;color:var(--dsw-alias-label-tertiary);background:none;border:0;padding:0 2px;cursor:pointer;' +
       'text-decoration:underline;text-underline-offset:2px;}' +
       '.hyd-fresh:hover{color:var(--dsw-alias-brand-primary);}' +
@@ -1206,10 +1305,11 @@ function publicAliasOf(value) {
       '.hyd-chip.on{background:var(--hyd-fg);border-color:var(--hyd-fg);color:var(--hyd-panel);font-weight:500;}' +
       '.hyd-body{flex:1;min-height:0;overflow:auto;padding:14px 22px 28px;display:flex;flex-direction:column;gap:20px;}' +
       '.hyd-sec{display:flex;flex-direction:column;gap:9px;}' +
-      '.hyd-sec-h{display:flex;align-items:baseline;gap:8px;}' +
-      '.hyd-sec-h h2{margin:0;font-size:13px;font-weight:650;}' +
-      '.hyd-sec-h em{font-style:normal;font-size:11.5px;color:var(--hyd-cap);}' +
-      '.hyd-sec-h .hyd-btn{margin-left:auto;}' +
+      '.hyd-sec-h{display:flex;align-items:baseline;gap:8px;flex-wrap:nowrap;}' +
+      '.hyd-sec-h h2{margin:0;font-size:13px;font-weight:650;white-space:nowrap;flex:0 0 auto;}' +
+      '.hyd-sec-h em{font-style:normal;font-size:11.5px;color:var(--hyd-cap);min-width:0;overflow:hidden;' +
+      'text-overflow:ellipsis;white-space:nowrap;}' +
+      '.hyd-sec-h .hyd-btn{margin-left:auto;flex:0 0 auto;}' +
       '.hyd-btn.hyd-mini{font-size:11.5px;padding:3px 10px;}' +
       '.hyd-note{font-size:11.5px;color:var(--hyd-mut);}' +
       '.hyd-note.dim{font-size:11px;color:var(--hyd-cap);margin-top:4px;}' +
@@ -1367,11 +1467,12 @@ function publicAliasOf(value) {
       '.hyd-field{display:grid;grid-template-columns:72px minmax(0,1fr);gap:10px;font-size:12px;align-items:baseline;}' +
       '.hyd-field>span{color:var(--hyd-cap);}' +
       '.hyd-field .hyd-mono{overflow-wrap:anywhere;}' +
-      '.hyd-mini{width:100%;border-collapse:collapse;font-size:11.5px;}' +
-      '.hyd-mini th{text-align:left;font-weight:500;color:var(--hyd-cap);padding:4px 6px;border-bottom:1px solid var(--hyd-line2);}' +
-      '.hyd-mini td{padding:5px 6px;border-bottom:1px solid var(--hyd-line);color:var(--hyd-fg2);}' +
-      '.hyd-mini tr:last-child td{border-bottom:0;}' +
-      '.hyd-mini .num{text-align:right;font-variant-numeric:tabular-nums;}' +
+      // 表格的类名与按钮修饰类重名过：`width:100%` 曾经把「核查」这类小按钮拉成整行。
+      'table.hyd-mini{width:100%;border-collapse:collapse;font-size:11.5px;}' +
+      'table.hyd-mini th{text-align:left;font-weight:500;color:var(--hyd-cap);padding:4px 6px;border-bottom:1px solid var(--hyd-line2);}' +
+      'table.hyd-mini td{padding:5px 6px;border-bottom:1px solid var(--hyd-line);color:var(--hyd-fg2);}' +
+      'table.hyd-mini tr:last-child td{border-bottom:0;}' +
+      'table.hyd-mini .num{text-align:right;font-variant-numeric:tabular-nums;}' +
       '.hyd-chipset{display:flex;flex-wrap:wrap;gap:5px;}' +
       '.hyd-bchip{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;padding:2px 7px;' +
       'border:1px solid var(--hyd-line2);border-radius:6px;color:var(--hyd-fg2);}' +
@@ -1492,8 +1593,18 @@ function publicAliasOf(value) {
           anomalies: String(anomalies),
           pct: pct,
         });
-        var meta = fillText(t('checkMeta'), { variable: check.variable || '—', range: check.range || '—' });
+        var checkedRange =
+          check.range && check.range !== '—'
+            ? check.range
+            : s.timeRange && s.timeRange.start && s.timeRange.end
+              ? String(s.timeRange.start) + ' ~ ' + String(s.timeRange.end)
+              : '—';
+        var meta = fillText(t('checkMeta'), { variable: check.variable || '—', range: checkedRange });
+        // 步长是用户判断「这份数据能不能拿来率定」的关键信息（日/小时差别很大），
+        // 有就写出来，没有就不编。
+        var stepText = s.interval ? ' · ' + t('checkStepAt') + ' ' + String(s.interval) : '';
         var at = check.at ? String(check.at).slice(0, 16).replace('T', ' ') : '';
+        var anomKinds = Array.isArray(s.anomalies) ? s.anomalies : [];
         return h(
           'div',
           { className: 'hyd-check' },
@@ -1502,7 +1613,7 @@ function publicAliasOf(value) {
             { className: 'hyd-check-h' },
             h('span', { className: 'hyd-tag ' + tone }, statusLabel),
             h('span', { className: 'hyd-check-meta' }, scope),
-            h('span', { className: 'hyd-check-meta' }, meta),
+            h('span', { className: 'hyd-check-meta' }, meta + stepText),
           ),
           h('div', { className: 'hyd-check-sum' }, summaryLine),
           at ? h('div', { className: 'hyd-check-meta' }, fillText(t('checkAt'), { at: at })) : null,
@@ -1537,14 +1648,66 @@ function publicAliasOf(value) {
                       h('td', { className: 'hyd-mono' }, String(basin.basinId)),
                       h('td', { className: 'num' }, bok ? String(basin.rows == null ? '—' : basin.rows) : '—'),
                       h('td', { className: 'num' }, bok ? bmissing : '—'),
-                      h('td', { className: 'num' }, bok ? String(basin.anomalyCount || 0) : '—'),
+                      h('td', null, bok ? anomalyBrief(t, basin.anomalies) : (basin.error && basin.error.message ? String(basin.error.message) : '—')),
                       h('td', null, h('span', { className: 'hyd-tag ' + bTone }, bLabel)),
                     );
                   }),
                 ),
               )
             : null,
+          anomKinds.length > 0
+            ? h(
+                'div',
+                { className: 'hyd-anoms' },
+                h('div', { className: 'hyd-anoms-h' }, t('anomalyTitle')),
+                h(
+                  'ul',
+                  null,
+                  anomKinds.map(function (item, index) {
+                    var label = anomalyLabelOf(t, item.code);
+                    var where = item.column ? t('anomalyAt') + ' ' + item.column : t('anomalyWholeColumn');
+                    var countText = (item.count || 0) + ' ' + t('anomalyCountUnit');
+                    return h(
+                      'li',
+                      { key: String(item.code) + '-' + String(item.column) + '-' + index },
+                      h('b', null, label),
+                      h('span', { className: 'hyd-anoms-meta' }, ' · ' + where + ' · ' + countText),
+                      item.examples && item.examples.length
+                        ? h('span', { className: 'hyd-anoms-eg' }, ' · 例如 ' + item.examples.join('、'))
+                        : null,
+                      item.message ? h('div', { className: 'hyd-anoms-msg' }, readableAnomaly(item.message)) : null,
+                    );
+                  }),
+                ),
+              )
+            : null,
         );
+      }
+
+      /** 异常代码 → 人话；不认识的代码原样显示（不编）。 */
+      function anomalyLabelOf(t, code) {
+        var table = t('anomalyLabel') || {};
+        return table[code] || String(code);
+      }
+
+      /** 每行的「问题」摘要：`极端值·flow 12 / 常数列·date 1`。 */
+      function anomalyBrief(t, anomalies) {
+        if (!Array.isArray(anomalies) || anomalies.length === 0) return '—';
+        return anomalies
+          .map(function (item) {
+            var label = anomalyLabelOf(t, item.code);
+            var column = item.column ? '·' + item.column : '';
+            return label + column + ' ' + String(item.count || 0);
+          })
+          .join(' / ');
+      }
+
+      /**
+       * 上游的 message 里带 `列 'flow' 有 …` 这种引号写法；直接把英文引号去掉换成中文标点，
+       * 免得和界面自己的「列 flow」重复。
+       */
+      function readableAnomaly(message) {
+        return String(message).replace(/列 '([^']+)'/g, '列「$1」').replace(/列 "([^"]+)"/g, '列「$1」');
       }
 
       /**
@@ -3479,12 +3642,21 @@ function publicAliasOf(value) {
 
       // 登记表一行 → 面板需要的形状。缺的字段显示「—」而不是编一个数字。
       function adaptDataset(item) {
+        var lastCheck = (item && item.lastCheck) || null;
+        var checkedRange = lastCheck && lastCheck.timeRange ? lastCheck.timeRange : null;
         var range = '—';
         if (item && item.timeRange && item.timeRange.length === 2) {
           range = String(item.timeRange[0]) + ' ~ ' + String(item.timeRange[1]);
+        } else if (checkedRange && checkedRange.start && checkedRange.end) {
+          // 公开数据集登记时不扫数据，登记表里没有时间范围；核查会实测一次，这里直接用。
+          range = String(checkedRange.start) + ' ~ ' + String(checkedRange.end);
         }
         var step = '—';
-        if (item && item.timeUnits && item.timeUnits.length > 0) step = item.timeUnits.join(' / ');
+        if (item && item.timeUnits && item.timeUnits.length > 0) {
+          step = item.timeUnits.join(' / ');
+        } else if (lastCheck && typeof lastCheck.interval === 'string' && lastCheck.interval !== '') {
+          step = lastCheck.interval;
+        }
         return {
           id: String((item && item.id) || ''),
           name: String((item && item.id) || ''),
@@ -3593,10 +3765,16 @@ function publicAliasOf(value) {
           };
         }
         if (typeof raw.basinsChecked === 'number') {
+          // 这是登记表里的 lastCheck：只有汇总，没有逐流域明细——但时间范围、步长、
+          // 异常明细都在里面，必须往下传，否则「时间覆盖」和「哪里有问题」又变回空白。
+          var lastRange =
+            raw.timeRange && raw.timeRange.start && raw.timeRange.end
+              ? String(raw.timeRange.start) + ' ~ ' + String(raw.timeRange.end)
+              : '—';
           return {
             at: raw.at || null,
             variable: raw.variable || null,
-            range: '—',
+            range: lastRange,
             summary: {
               basinsChecked: raw.basinsChecked,
               basinsOk: raw.basinsOk,
@@ -3605,6 +3783,9 @@ function publicAliasOf(value) {
               ok: raw.ok,
               anomalyCount: raw.anomalyCount,
               missingPctMax: raw.missingPctMax,
+              timeRange: raw.timeRange || null,
+              interval: raw.interval || null,
+              anomalies: Array.isArray(raw.anomalies) ? raw.anomalies : [],
             },
             basins: null,
           };
@@ -4205,6 +4386,8 @@ function publicAliasOf(value) {
         setDirectoryLister: setDirectoryLister,
         browseDirectory: browseDirectory,
         normalizeCheck: normalizeCheck,
+        anomalyLabelOf: anomalyLabelOf,
+        anomalyBrief: anomalyBrief,
         CheckResult: CheckResult,
         kindLabel: function (kind) {
           return kindLabel(translator('zh'), kind);

@@ -300,9 +300,20 @@ export function createPanelService(input) {
     const summary = summarizeCheck(results, basinIds.length)
     const checkedAt = new Date(io.now()).toISOString()
     const lastCheck = { at: checkedAt, variable: usedVariable, ...summary }
+    // 顺便把实测到的时间范围补进登记表（公开数据集登记时是 null）：
+    // 「时间覆盖」这一格不该永远是「—」，而用户已经为此等了一次核查。
+    const recordPatch = { ...record }
+    if (record.timeRange === null && summary.timeRange !== null) {
+      recordPatch.timeRange = [summary.timeRange.start, summary.timeRange.end]
+    }
+    if (record.timeUnits === null && summary.interval !== null) {
+      const unit = normalizeInterval(summary.interval)
+      // 只写上游认得的步长；`30m` 这类不规则间隔原样留在 lastCheck 里，不进登记表。
+      if (KNOWN_TIME_UNITS.has(unit)) recordPatch.timeUnits = [unit]
+    }
     // 写回登记表：刷新页面后「上次核查」还在。updatedAt 不动（核查不改数据，
     // 动了会让物化缓存键失效，白白重读）。
-    await safe(() => writeDatasetRecord(io, config.registryDir, { ...record, lastCheck }), null)
+    await safe(() => writeDatasetRecord(io, config.registryDir, { ...recordPatch, lastCheck }), null)
 
     return {
       dataset,
@@ -662,6 +673,23 @@ function isVariableMissing(error) {
  * @param {Record<string, any>} inspect
  * @returns {Record<string, any>}
  */
+/**
+ * 物化列名 `value` → 用户认得的变量名。`inText` 为 true 时做文本替换（用于 message）。
+ * @param {unknown} column
+ * @param {string} variable
+ * @param {boolean} [inText]
+ * @returns {string|null}
+ */
+function displayColumn(column, variable, inText = false) {
+  if (column === undefined || column === null) return inText ? String(column) : null
+  const text = String(column)
+  const name = typeof variable === 'string' && variable !== '' ? variable : null
+  if (inText) {
+    return name === null ? text : text.replace(/'value'/g, `'${name}'`)
+  }
+  return name !== null && text === 'value' ? name : text
+}
+
 function summarizeInspect(basinId, variable, inspect) {
   const columns = Array.isArray(inspect?.columns) ? inspect.columns : []
   const numeric = columns.filter((column) => column?.type === 'number')
@@ -680,7 +708,19 @@ function summarizeInspect(basinId, variable, inspect) {
     interval: typeof inspect?.interval === 'string' ? inspect.interval : null,
     missingPct: Number(missingPct.toFixed(4)),
     anomalyCount,
-    anomalies: anomalies.map((item) => ({ code: String(item?.code ?? ''), count: typeof item?.count === 'number' ? item.count : 0 })),
+    // 异常必须带「哪一列、什么情况、几个例子」：只给计数等于让用户自己猜哪里坏了。
+    // 物化出来的 CSV 只有 value 一列，直接显示「列 value」等于把内部实现漏给用户；
+    // 换成他选的变量名（streamflow / flow）。
+    anomalies: anomalies.map((item) => ({
+      code: String(item?.code ?? ''),
+      column: displayColumn(item?.column, variable),
+      count: typeof item?.count === 'number' ? item.count : 0,
+      message:
+        typeof item?.message === 'string'
+          ? displayColumn(item.message, variable, true)
+          : '',
+      examples: Array.isArray(item?.examples) ? item.examples.slice(0, 3).map(String) : [],
+    })),
     warnings: Array.isArray(inspect?.warnings) ? inspect.warnings.map(String) : [],
   }
 }
@@ -695,6 +735,60 @@ function summarizeCheck(results, basinCount) {
   const okResults = results.filter((item) => item.ok === true)
   const anomalyCount = okResults.reduce((sum, item) => sum + (item.anomalyCount ?? 0), 0)
   const missingPctMax = okResults.reduce((max, item) => Math.max(max, item.missingPct ?? 0), 0)
+
+  // 覆盖范围与步长取所有抽样流域的并集/众数：面板卡片要用它填「时间覆盖」「时间步长」，
+  // 公开数据集的登记表里这两项通常是 null（登记时不扫数据）。
+  let start = null
+  let end = null
+  /** @type {Map<string, number>} */
+  const intervals = new Map()
+  for (const item of okResults) {
+    const range = item.timeRange
+    if (isPlainObject(range)) {
+      const itemStart = typeof range.start === 'string' ? range.start.slice(0, 10) : null
+      const itemEnd = typeof range.end === 'string' ? range.end.slice(0, 10) : null
+      if (itemStart !== null && (start === null || itemStart < start)) start = itemStart
+      if (itemEnd !== null && (end === null || itemEnd > end)) end = itemEnd
+    }
+    if (typeof item.interval === 'string' && item.interval !== '') {
+      intervals.set(item.interval, (intervals.get(item.interval) ?? 0) + 1)
+    }
+  }
+  let interval = null
+  let best = 0
+  for (const [value, count] of intervals) {
+    if (count > best) {
+      best = count
+      interval = value
+    }
+  }
+
+  // 异常按「代码 + 列」合并，供界面直接列出来（哪种问题、在哪一列、共几处、例子）。
+  /** @type {Map<string, {code: string, column: string|null, count: number, message: string, examples: string[]}>} */
+  const kinds = new Map()
+  for (const item of okResults) {
+    const list = Array.isArray(item.anomalies) ? item.anomalies : []
+    for (const anomaly of list) {
+      const code = String(anomaly?.code ?? '')
+      const column = anomaly?.column === undefined || anomaly?.column === null ? null : String(anomaly.column)
+      if (code === '') continue
+      const key = `${code}|${column ?? ''}`
+      const hit = kinds.get(key)
+      if (hit) {
+        hit.count += typeof anomaly.count === 'number' ? anomaly.count : 0
+        if (hit.examples.length === 0 && Array.isArray(anomaly.examples)) hit.examples = anomaly.examples.slice(0, 3).map(String)
+      } else {
+        kinds.set(key, {
+          code,
+          column,
+          count: typeof anomaly.count === 'number' ? anomaly.count : 0,
+          message: typeof anomaly.message === 'string' ? anomaly.message : '',
+          examples: Array.isArray(anomaly.examples) ? anomaly.examples.slice(0, 3).map(String) : [],
+        })
+      }
+    }
+  }
+
   return {
     basinsChecked: results.length,
     basinsOk: okResults.length,
@@ -703,6 +797,9 @@ function summarizeCheck(results, basinCount) {
     ok: okResults.length === results.length && results.length > 0,
     anomalyCount,
     missingPctMax: Number(missingPctMax.toFixed(4)),
+    timeRange: start !== null && end !== null ? { start, end } : null,
+    interval,
+    anomalies: [...kinds.values()].sort((a, b) => b.count - a.count).slice(0, 12),
   }
 }
 
@@ -716,6 +813,21 @@ function errorInfo(error) {
     return { code: error.code, message: error.message }
   }
   return { code: 'INTERNAL', message: error instanceof Error ? error.message : String(error) }
+}
+
+/** 登记表允许的时间步长（与 dataset 工具的参数枚举一致）。 */
+const KNOWN_TIME_UNITS = new Set(['1h', '3h', '1D', '8D', '1M'])
+
+/**
+ * 把 inspect 的步长写法归一成登记表的 timeUnit 写法：`1d` → `1D`。
+ * 只处理「数字 + h/d」这一种；其它形态（30m、不规则）原样返回，不猜。
+ * @param {string} interval
+ * @returns {string}
+ */
+function normalizeInterval(interval) {
+  const match = /^(\d+)\s*([hd])$/i.exec(String(interval).trim())
+  if (match === null) return String(interval)
+  return match[1] + (match[2].toUpperCase() === 'D' ? 'D' : match[2].toLowerCase())
 }
 
 /**

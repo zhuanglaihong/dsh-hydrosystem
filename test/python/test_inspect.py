@@ -980,7 +980,10 @@ class NoisyInputTest(InspectTestBase):
         anomaly = data['anomalies'][self.codes(data).index('SUSPECT_SENTINEL')]
         self.assertEqual(anomaly['column'], 'q')
         self.assertGreaterEqual(anomaly['count'], 4)
-        self.assertIn('-9999', anomaly['examples'])
+        # 示例必须能定位到「哪一天」（之前只给值，用户还是要自己去找）：
+        # 格式是 `2020-01-02=-9999`。
+        self.assertIn('2020-01-02=-9999', anomaly['examples'], '示例要带日期：%r' % (anomaly['examples'],))
+        self.assertEqual(len(anomaly['examples']), len(set(anomaly['examples'])), '示例不得重复')
         q = self.column(data, 'q')
         self.assertEqual(q['min'], -32768, '哨兵只提示，不得改写统计')
         self.assertEqual(q['max'], 9999)
