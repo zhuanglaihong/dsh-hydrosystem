@@ -63,6 +63,7 @@ function warmupOf(q) {
  * @returns {(() => void)|null} 释放函数；宿主没有 `webServer` 时返回 null（面板降级为静态骨架）
  */
 export function registerPanelRoutes({ ctx, service, io }) {
+  const logger = io?.logger ?? {}
   const webServer = typeof ctx?.get === 'function' ? ctx.get('webServer') : undefined
   if (webServer === undefined || webServer === null || typeof webServer.register !== 'function') {
     io?.logger?.info?.('hydrosystem: 宿主没有 webServer 服务，面板保持静态（无法读取真实数据）。')
@@ -123,10 +124,19 @@ export function registerPanelRoutes({ ctx, service, io }) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return json(405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '这个端点只读。' } })
       }
+      const path = new URL(request.url).pathname
       try {
         const query = new URL(request.url).searchParams
-        return json(200, { ok: true, [key]: await run(query) })
+        const value = await run(query)
+        if (path.endsWith('/model-view')) {
+          logger.info?.(
+            `hydrosystem: 已下发模型视图 ${query.get('id') ?? '?'}（宽 ${query.get('w') ?? '?'}）`,
+          )
+        }
+        return json(200, { ok: true, [key]: value })
       } catch (error) {
+        // 面板取数失败时用户只看到「界面没变」，所以这里必须留一条能查的日志。
+        logger.warn?.(`hydrosystem: 面板端点失败 ${path}：${errorText(error)}`)
         const { status, body } = errorResponse(error)
         return json(status, body)
       }

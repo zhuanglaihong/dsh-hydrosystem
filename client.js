@@ -632,6 +632,8 @@
     reuseExisting: '已有相同结果就复用（默认）',
     modelParamsUnit: '个参数',
     diagramHint: '点任意模块看它在算什么。',
+    modelViewUnknown: '宿主没有返回可用的示意数据',
+    modelViewFailed: '结构示意没能从宿主取到（{reason}），下面是旧版示意。',
     formulaInputs: '输入',
     formulaOutputs: '输出',
   });
@@ -675,6 +677,8 @@
     reuseExisting: 'Reuse an existing result when the inputs match (default)',
     modelParamsUnit: 'params',
     diagramHint: 'Click any block to see what it computes.',
+    modelViewUnknown: 'the host returned no usable figure data',
+    modelViewFailed: 'Could not load the model figure from the host ({reason}); showing the older sketch.',
     formulaInputs: 'in',
     formulaOutputs: 'out',
   });
@@ -3977,27 +3981,35 @@ function publicAliasOf(value) {
        * 拉一个模型的分步视图。宿主没挂端点、模型没描述数据、网络失败都退回
        * `missing`，由调用方降级成原来的模块方框链——绝不把面板弄成空白。
        */
-      function useModelView(model, width) {
-        var [state, setState] = React.useState({ status: 'idle', view: null });
+      function useModelView(model, width, t) {
+        var [state, setState] = React.useState({ status: 'idle', view: null, error: '' });
         useEffectSafe(function () {
           if (!model || typeof fetch !== 'function') return undefined;
           var alive = true;
-          setState({ status: 'loading', view: null });
+          setState({ status: 'loading', view: null, error: '' });
           // 画布有下限：详情/正文再窄也不低于 360，宁可横滚也不把字缩小
           var canvasWidth = Math.max(360, Math.min(520, Math.round(Number(width) || 0) || 300));
           var url = MODEL_VIEW_BASE + '?id=' + encodeURIComponent(model) + '&w=' + String(canvasWidth);
           fetch(url)
-            .then(function (response) { return response.ok ? response.json() : null; })
+            .then(function (response) {
+              if (!response.ok) return { __status: response.status };
+              return response.json();
+            })
             .then(function (payload) {
               if (!alive) return;
               if (payload && payload.ok && payload.view && Array.isArray(payload.view.steps)) {
                 ensureKatexStyle();
-                setState({ status: 'ready', view: payload.view });
+                setState({ status: 'ready', view: payload.view, error: '' });
               } else {
-                setState({ status: 'missing', view: null });
+                var reason = payload && payload.__status
+                  ? 'HTTP ' + String(payload.__status)
+                  : (payload && payload.error && payload.error.message) || t('modelViewUnknown');
+                setState({ status: 'missing', view: null, error: String(reason) });
               }
             })
-            .catch(function () { if (alive) setState({ status: 'missing', view: null }); });
+            .catch(function (error) {
+              if (alive) setState({ status: 'missing', view: null, error: String((error && error.message) || error) });
+            });
           return function () { alive = false; };
         }, [model, width]);
         return state;
@@ -4327,7 +4339,7 @@ function publicAliasOf(value) {
         var model = String(props.model || '');
         var shape = MODEL_SHAPES[model] || null;
         var measured = useElementWidth(300);
-        var remote = useModelView(model, measured[1]);
+        var remote = useModelView(model, measured[1], t);
         // 静态预览/测试可以直接把宿主已渲染好的视图递进来（真实面板不传）。
         if (props.view && Array.isArray(props.view.steps)) {
           remote = { status: 'ready', view: props.view };
@@ -4342,6 +4354,11 @@ function publicAliasOf(value) {
         }
         if (!shape) return null;
 
+        // 取不到宿主下发的视图时，必须让用户看见原因：静默退回旧示意会让人以为「界面没更新」。
+        var failedNote = remote.status === 'missing'
+          ? h('div', { className: 'hyd-note dim' }, fillText(t('modelViewFailed'), { reason: String(remote.error || '') }))
+          : null;
+
         var formulas = MODEL_FORMULAS[model] || null;
         var steps = formulas && Array.isArray(formulas.steps) ? formulas.steps : [];
         var [view, setView] = React.useState(props.initialView === 'flow' ? 'flow' : 'formula');
@@ -4351,6 +4368,7 @@ function publicAliasOf(value) {
         return h(
           'div',
           { className: 'hyd-shape', ref: measured[0] },
+          failedNote,
           h(
             'div',
             { className: 'hyd-shape-h' },

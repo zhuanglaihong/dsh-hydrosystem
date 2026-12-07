@@ -1218,6 +1218,25 @@ test('TC-17-37 机理图画布不许被压缩：最小 360、最大 520、显式
   assert.equal(view.length, 1, '结构示意是独立的一段');
 });
 
+test('TC-17-38 取不到宿主视图时必须显示原因，不许静默退回旧示意', () => {
+  // 用户看到「界面没更新」时，最常见的原因是取数失败后悄悄画了旧版。
+  assert.match(SOURCE, /failedNote/);
+  assert.match(SOURCE, /modelViewFailed/);
+  assert.match(SOURCE, /remote\.status === 'missing'/);
+  // 失败原因来自真实响应：HTTP 码或后端给的消息
+  assert.match(SOURCE, /'HTTP ' \+ String\(payload\.__status\)/);
+  assert.match(SOURCE, /payload\.error\.message/);
+  // 翻译函数要显式传进去（模块里没有全局 t，用了会在运行时 ReferenceError）
+  assert.match(SOURCE, /function useModelView\(model, width, t\)/);
+  assert.match(SOURCE, /useModelView\(model, measured\[1\], t\)/);
+  const { module } = loadClient();
+  for (const key of ['modelViewFailed', 'modelViewUnknown']) {
+    assert.ok(module.__test.strings.zh[key], `缺中文文案 ${key}`);
+    assert.ok(module.__test.strings.en[key], `缺英文文案 ${key}`);
+  }
+  assert.match(module.__test.strings.zh.modelViewFailed, /\{reason\}/);
+});
+
 /** 组件树里的所有 class 名（假 React 把 props.className 放在 props 上） */
 function classesOf(tree) {
   return collect(tree).map((node) => (node.props && node.props.className) || '');
