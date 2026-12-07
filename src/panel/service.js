@@ -242,9 +242,12 @@ export function createPanelService(input) {
     }
 
     // 时间窗：用户给的 > 登记的 > 宽默认（物化会裁到真实交集并告警）。
-    const timeRange = normalizeRange(params?.timeRange)
-      ?? (Array.isArray(record.timeRange) && record.timeRange.length === 2 ? record.timeRange : null)
-      ?? [...DEFAULT_CHECK_RANGE]
+    const askedRange = normalizeRange(params?.timeRange)
+    const registryRange = Array.isArray(record.timeRange) && record.timeRange.length === 2 ? record.timeRange : null
+    const timeRange = askedRange ?? registryRange ?? [...DEFAULT_CHECK_RANGE]
+    // 只有「用户没指定 + 登记表也没有」时，这次查到的区间才等于数据集本身的覆盖范围；
+    // 用户若指定了 2000–2005，那只是他看的窗口，不能当成数据集的时间覆盖写回登记表。
+    const rangeIsDatasetCoverage = askedRange === null && registryRange === null
 
     // 抽样流域：用户指定单个 > 从 object_ids 取首/中/尾。
     /** @type {string[]} */
@@ -303,7 +306,7 @@ export function createPanelService(input) {
     // 顺便把实测到的时间范围补进登记表（公开数据集登记时是 null）：
     // 「时间覆盖」这一格不该永远是「—」，而用户已经为此等了一次核查。
     const recordPatch = { ...record }
-    if (record.timeRange === null && summary.timeRange !== null) {
+    if (rangeIsDatasetCoverage && summary.timeRange !== null) {
       recordPatch.timeRange = [summary.timeRange.start, summary.timeRange.end]
     }
     if (record.timeUnits === null && summary.interval !== null) {

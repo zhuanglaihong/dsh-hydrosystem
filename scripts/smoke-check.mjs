@@ -27,7 +27,10 @@ const service = createPanelService({
 })
 
 const dataset = process.argv[2] || 'camels_us'
-const timeRange = process.argv[3] ? process.argv[3].split(',') : ['2000-01-01', '2005-12-31']
+// 第三个参数：`start,end` 指定窗口；`none` 表示不传窗口（= 让服务用登记范围或宽默认窗，
+// 这时查到的区间才会被当成数据集的时间覆盖写回登记表）。
+const rangeArg = process.argv[3]
+const timeRange = rangeArg === 'none' ? null : rangeArg ? rangeArg.split(',') : ['2000-01-01', '2005-12-31']
 console.log('checkDataset', dataset, timeRange)
 const t0 = Date.now()
 try {

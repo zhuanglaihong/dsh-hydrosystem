@@ -418,6 +418,22 @@ test('TC-18-28 核查把实测到的时间范围/步长补进登记表（公开�
   assert.equal(recordWrite.updatedAt, '2026-01-01T00:00:00.000Z')
 })
 
+test('TC-18-28b 用户指定了窄时间窗时，不许把它当成数据集的时间覆盖写回', async () => {
+  const { service, io } = checkService({ record: checkRecord({ timeRange: null, timeUnits: null }) })
+  await service.checkDataset({ dataset: 'camels_us', timeRange: ['2000-01-01', '2002-12-31'] })
+  const recordWrite = io.writes
+    .map((write) => {
+      try {
+        return JSON.parse(write.content)
+      } catch {
+        return null
+      }
+    })
+    .find((parsed) => parsed && parsed.id === 'camels_us')
+  assert.equal(recordWrite.timeRange, null, '2000–2002 只是这次核查的窗口，不是数据集覆盖范围')
+  assert.deepEqual(recordWrite.lastCheck.timeRange, { start: '2000-01-01', end: '2000-12-31' }, '窗口仍记在 lastCheck 里')
+})
+
 test('TC-18-29 登记表已有时间范围/步长时不被核查覆盖', async () => {
   const { service, io } = checkService({
     record: checkRecord({ timeRange: ['1999-01-01', '1999-12-31'], timeUnits: ['3h'] }),
