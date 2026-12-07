@@ -47,10 +47,43 @@ import { registerSimulateTool } from './tools/simulate.js'
 export function registerHydromodel(ctx, deps) {
   const { config, io } = deps
   const isToolEnabled = deps.isToolEnabled ?? (() => true)
+  const core = createHydromodelCore({ config, io })
+  const { env, artifacts, datasets, system, pathsFor, runDeps } = core
 
+  /** @type {Array<() => void>} */
+  const disposers = []
+  if (isToolEnabled('hydro_model')) {
+    disposers.push(
+      registerModelTool(ctx, {
+        config,
+        env,
+        paths: pathsFor('model_info.py'),
+        invokePython: core.invoker,
+      }),
+    )
+  }
+  if (isToolEnabled('hydro_calibrate')) {
+    disposers.push(registerCalibrateTool(ctx, runDeps('model_run.py')))
+  }
+  if (isToolEnabled('hydro_simulate')) {
+    disposers.push(registerSimulateTool(ctx, runDeps('model_run.py')))
+  }
+  if (isToolEnabled('hydro_evaluate')) {
+    disposers.push(registerEvaluateTool(ctx, runDeps('model_run.py')))
+  }
+  return disposers
+}
+
+/**
+ * 率定能力域的共享内核：解释器解析、登记表读取、产物库、本机能力、脚本路径、
+ * 信封调用器。工具注册（registerHydromodel）与面板（panel/service.js）复用同一份，
+ * 避免「面板自己拼一套 deps」与工具行为漂移。
+ *
+ * @param {{config: any, io: any}} input
+ */
+export function createHydromodelCore({ config, io }) {
   /** 解释器路径在**调用时**解析：venv 可能在注册之后才装好。 */
   const runtime = { python: '' }
-
   const env = createEnvAdapter({ config, io, runtime })
 
   // 率定/模拟的产物不进工作区镜像（calibration 永久保留、simulation 30 天），
@@ -71,6 +104,11 @@ export function registerHydromodel(ctx, deps) {
       }
       return null
     },
+    async list() {
+      const { listDatasetRecords } = await import('../../data/registry.js')
+      const result = await listDatasetRecords(io, config.registryDir)
+      return result.items
+    },
   }
 
   const pathsFor = (scriptName) => ({
@@ -81,13 +119,12 @@ export function registerHydromodel(ctx, deps) {
   })
 
   // 本机能力：批量率定用它决定开几个进程（核数-1、留 2GB 余量，上限 8）。
-  // 每次装配取一次即可——核数与内存在一次会话里不会变，而 freemem 只是上限的
-  // 软约束，取快照比每次调用再测更稳定（否则同一批任务会算出不同并行度）。
   const system = {
     cpuCount: typeof availableParallelism === 'function' ? availableParallelism() : cpus().length,
     freeMemBytes: freemem(),
   }
 
+  const invoker = makeInvoker({ config, io, runtime })
   const runDeps = (scriptName) => ({
     config,
     io,
@@ -96,31 +133,10 @@ export function registerHydromodel(ctx, deps) {
     paths: pathsFor(scriptName),
     datasets,
     artifacts,
-    invokePython: makeInvoker({ config, io, runtime }),
+    invokePython: invoker,
   })
 
-  /** @type {Array<() => void>} */
-  const disposers = []
-  if (isToolEnabled('hydro_model')) {
-    disposers.push(
-      registerModelTool(ctx, {
-        config,
-        env,
-        paths: pathsFor('model_info.py'),
-        invokePython: makeInvoker({ config, io, runtime }),
-      }),
-    )
-  }
-  if (isToolEnabled('hydro_calibrate')) {
-    disposers.push(registerCalibrateTool(ctx, runDeps('model_run.py')))
-  }
-  if (isToolEnabled('hydro_simulate')) {
-    disposers.push(registerSimulateTool(ctx, runDeps('model_run.py')))
-  }
-  if (isToolEnabled('hydro_evaluate')) {
-    disposers.push(registerEvaluateTool(ctx, runDeps('model_run.py')))
-  }
-  return disposers
+  return { env, artifacts, datasets, system, pathsFor, invoker, runDeps, runtime }
 }
 
 /**
@@ -162,9 +178,13 @@ function createEnvAdapter({ config, io, runtime }) {
 /**
  * 收窄的 `invokePython`：每次调用前解析解释器，转发 `artifactDir`。
  *
+ * **对象签名** `invoke({script, params, options})`——与 `run.logic.js` 一致。
+ * `model.logic.js` 也按对象签名调用（曾误用位置签名导致真实装配下 describe/check
+ * 必挂，单测用位置 stub 掩盖了它；见 test/integration/model-assembly.test.mjs）。
+ *
  * @param {{config: any, io: any, runtime: {python: string}}} input
  */
-function makeInvoker({ config, io, runtime }) {
+export function makeInvoker({ config, io, runtime }) {
   /**
    * @param {{python?: string, script: string, operation?: string,
    *   params: Record<string, unknown>, options?: {artifactDir?: string, timeoutMs?: number, signal?: AbortSignal}}} call

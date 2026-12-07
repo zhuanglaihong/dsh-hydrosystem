@@ -50,7 +50,7 @@ export const MODEL_DESCRIPTION_TAIL = [
  * @param {{
  *   env?: {status?: () => Promise<unknown>},
  *   paths?: {python?: string, script?: string},
- *   invokePython?: (script: string, params: Record<string, unknown>, options?: Record<string, unknown>) => Promise<{data?: unknown, warnings?: unknown}>,
+ *   invokePython?: (call: {python?: string, script: string, params: Record<string, unknown>, options?: Record<string, unknown>}) => Promise<{data?: unknown, warnings?: unknown}>,
  * }} deps
  * @returns {Promise<Record<string, unknown>>}
  */
@@ -144,12 +144,14 @@ async function describeAction(args, deps) {
     }
   }
 
-  const { python, script } = assertWiring(deps)
+  // 先确认环境就绪（env.status 会把 venv 解释器写进 runtime.python），再读 paths.python；
+  // 顺序反了会在进程内首次 describe 时读到空解释器、误报「未接线」。
   await assertEnvironmentReady(deps)
+  const { python, script } = assertWiring(deps)
   /** @type {{data?: any, warnings?: unknown}} */
   let result
   try {
-    result = await deps.invokePython(script, { op: 'describe', model }, { python, timeoutMs: 120_000 })
+    result = await deps.invokePython({ python, script, params: { op: 'describe', model }, options: { timeoutMs: 120_000 } })
   } catch (error) {
     throw translatePythonError(error, `读取 ${model} 的参数范围失败`)
   }
@@ -224,7 +226,7 @@ async function checkAction(deps) {
   /** @type {{data?: any, warnings?: unknown}} */
   let result
   try {
-    result = await deps.invokePython(script, { op: 'check' }, { python, timeoutMs: 120_000 })
+    result = await deps.invokePython({ python, script, params: { op: 'check' }, options: { timeoutMs: 120_000 } })
   } catch (error) {
     throw translatePythonError(error, '探测率定依赖失败')
   }

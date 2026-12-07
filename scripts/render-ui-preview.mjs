@@ -14,6 +14,8 @@ const LANG = process.argv[2] === 'en' ? 'en' : 'zh';
 const ARG = process.argv[3] || '';
 const PENDING = ARG === 'confirm' ? 'download' : ARG === 'confirm-add' ? 'add' : null;
 const DIALOG = PENDING ? (PENDING === 'add' ? 'add' : 'download') : ARG === 'add' || ARG === 'download' ? ARG : null;
+// models / artifacts：直接渲「模型」页与「产物」页（App 首屏固定是数据页）。
+const TAB = ARG === 'models' || ARG === 'artifacts' || ARG === 'wizard' ? ARG : null;
 const OUT = new URL(
   `../.ui-preview/index-${LANG}${ARG ? '-' + ARG : ''}.html`,
   import.meta.url,
@@ -100,7 +102,80 @@ function renderNode(node) {
 }
 
 const css = styleNodes.map((node) => node.textContent).join('\n');
-const body = renderNode(render({}));
+// 模型页/产物页：直接渲对应组件，喂预览用的静态数据（不连宿主）。
+const PREVIEW_ARTIFACTS = [
+  // 与 src/artifacts/store.js 的 list() 同形：artifactId / basins[] / summary。
+  // 早期预览用的是 id / basin，把「字段不匹配导致产物页整体失灵」这个真 bug 藏住了。
+  { artifactId: 'camels_us__01013500__calibration__gr4j-1a2b3c4d', class: 'calibration', kind: 'gr4j-SCE_UA', dataset: 'camels_us', basins: ['01013500'], bytes: 4096, createdAt: '2026-12-06T14:02:00Z', summary: { model: 'gr4j', algorithm: 'SCE_UA', preset: 'fast', metrics: { NSE: 0.7812, KGE: 0.7345, RMSE: 1.2044 }, converged: true, diverged: false } },
+  { artifactId: 'camels_us__01052500__calibration__xaj-5e6f7a8b', class: 'calibration', kind: 'xaj-SCE_UA', dataset: 'camels_us', basins: ['01052500'], bytes: 6144, createdAt: '2026-12-06T11:20:00Z', summary: { model: 'xaj', algorithm: 'SCE_UA', preset: 'precise', metrics: { NSE: 0.6120, KGE: 0.5731, RMSE: 2.8810 }, converged: false, diverged: false } },
+  { artifactId: 'demo__b1__plot__timeseries-3c4d5e6f', class: 'plot', kind: 'timeseries', dataset: 'demo', basins: ['b1'], bytes: 94208, createdAt: '2026-12-05T09:00:00Z', summary: null },
+  { id: 'camels_us/_multi/diagnose/metrics-4', class: 'diagnose', kind: 'metrics', dataset: 'camels_us', basin: '_multi', bytes: 2048, createdAt: '2026-12-04T18:30:00Z' },
+];
+// 预览用的产物详情：形状与 GET /artifact 一致（notes 在 warnings 里）。
+const PREVIEW_ARTIFACT_DETAIL = {
+  result: {
+    model: 'gr4j',
+    algorithm: 'SCE_UA',
+    preset: 'fast',
+    metrics: { NSE: 0.7812, KGE: 0.7345, RMSE: 1.2044, Bias: -0.0312, ubRMSE: 1.1998, Corr: 0.8861, R2: 0.7701, FHV: 0.211, FLV: 0.104 },
+    bestParams: { x1: 412.33, x2: -0.812, x3: 88.04, x4: 1.742 },
+    evalWindow: { start: '1990-01-01', end: '2005-12-31' },
+    testPeriod: ['2006-01-01', '2010-12-31'],
+    nValid: 5480,
+    evaluationBudget: { plannedEvaluations: 1800, evaluations: 1800, converged: true },
+  },
+  warnings: ['预热期用了 365 天，前 365 天的模拟不参与指标计算。'],
+  files: [{ name: 'calibration.json', bytes: 4096 }, { name: 'params.yaml', bytes: 512 }],
+};
+
+const PREVIEW_SNAPSHOT = {
+  generatedAt: '2026-12-07T02:00:00Z',
+  env: { ready: true },
+  paths: {},
+  datasets: [],
+  artifacts: { total: 4, recent: PREVIEW_ARTIFACTS, byClass: { calibration: 2, plot: 1, diagnose: 1 }, skippedCorrupt: 0 },
+  jobs: [
+    { id: 'job-1', dataset: 'camels_us', model: 'gr4j', basins: ['01013500', '01052500'], preset: 'fast', status: 'running', elapsedSeconds: 42 },
+  ],
+};
+const tabNode = TAB === 'models'
+  ? module.__test.CalibrationTab({
+      t: module.__test.translator(LANG),
+      catalog: null,
+      datasets: module.__test.demo.datasets,
+      jobs: PREVIEW_SNAPSHOT.jobs,
+      modelParams: { state: {}, ensure() {} },
+      onStart: () => Promise.resolve(),
+      onCancel() {},
+    })
+  : TAB === 'artifacts'
+    ? module.__test.ArtifactsTab({ t: module.__test.translator(LANG), snapshot: PREVIEW_SNAPSHOT, detail: PREVIEW_ARTIFACT_DETAIL, onEvaluate: function () {}, evaluating: false })
+    : null;
+const wizardNode = TAB === 'wizard'
+  ? module.__test.CalibrationWizard({
+      t: module.__test.translator(LANG),
+      model: { id: 'gr4j', nParams: 4, summary: 'GR4J（4 参数），国际上最常用的日模型之一，单次模拟最快', badge: '快速上手' },
+      datasets: [
+        { id: 'camels_us', ready: true },
+        { id: 'demo_basin', ready: true },
+      ],
+      // 预览用：假装已经拿到流域列表、计划与默认时间窗（真实面板是 fetch 来的）。
+      basins: ['02202600', '02203900', '02204000'],
+      initialBasins: ['02202600'],
+      initialTrain: '1990-01-01 ~ 2005-12-31',
+      initialTest: '2006-01-01 ~ 2010-12-31',
+      plan: {
+        periods: { ok: true, trainPeriod: ['1990-01-01', '2005-12-31'], testPeriod: ['2006-01-01', '2010-12-31'] },
+        presets: [
+          { preset: 'fast', budget: { plannedEvaluations: 1800 } },
+          { preset: 'precise', budget: { plannedEvaluations: 7200 } },
+        ],
+      },
+      onClose() {},
+      onSubmit: () => Promise.resolve(),
+    })
+  : null;
+const body = TAB === 'wizard' ? renderNode(wizardNode) : TAB ? renderNode(tabNode) : renderNode(render({}));
 const overlay = DIALOG
   ? renderNode(
       module.__test.dialog({

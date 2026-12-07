@@ -219,6 +219,7 @@ export function calibrateBatchOutputSchema() {
             properties: {
               code: { type: 'string', required: true },
               message: { type: 'string', required: true },
+              cancelled: { type: 'boolean' },
             },
           },
           { type: 'null' },
@@ -243,6 +244,7 @@ export function calibrateBatchOutputSchema() {
           requested: { type: 'integer', required: true },
           succeeded: { type: 'integer', required: true },
           failed: { type: 'integer', required: true },
+          cancelled: { type: 'integer', required: true },
           workers: { type: 'integer', required: true },
           wallSeconds: { type: 'integer', required: true },
         },

@@ -12,13 +12,17 @@
  * 因此把端点敞开给任意来源。
  *
  * 端点（前缀 `/hydrosystem/api`）：
- *   GET  /snapshot  → 面板快照（环境 + 路径 + 数据集 + 产物汇总）
- *   POST /check     → { dataset, basinId?, variable?, timeRange? } 确定性核查
- *
- * 为什么核查走 POST 而不是交给 agent：核查是一次**有界、可重复、秒级**的只读
- * 分析（抽样流域→物化→体检），不需要模型推理，也不该让用户等一个会话。它调
- * 的是与 `hydro_inspect` 同一份 handleInspect，结果写回登记表 lastCheck。
- * 下载/登记这类**长时间、要决策**的动作仍由 client 开新会话交给 agent。
+ *   GET  /snapshot          → 面板快照（环境 + 路径 + 数据集 + 产物汇总 + 率定任务）
+ *   GET  /models            → 模型目录（纯函数）+ 率定就绪状态
+ *   GET  /model-params      → ?model= 某模型参数范围（describe，需 venv，缓存 60s）
+ *   GET  /model-check       → 率定依赖体检（check，需 venv，缓存 60s）
+ *   GET  /basins            → ?dataset=&limit= 流域 id 列表（需 venv）
+ *   GET  /calibration-plan  → ?dataset=&model= 默认时间窗 + 各档位预算预估
+ *   GET  /artifact          → ?id= 产物详情（含 extra.result 与 warnings）
+ *   POST /check             → { dataset, … } 确定性核查
+ *   POST /calibrate         → { model, dataset, … } 启动后台率定任务
+ *   POST /calibrate-cancel  → { jobId } 取消率定任务
+ *   POST /evaluate          → { artifactId } 用率定产物在验证期评估（后台任务）
  *
  * 为什么读用 resource、写用 handler：宿主的 `WebResourceRoute` 只把 GET/HEAD
  * 交给 resource（其它方法 405 且不读 body）；POST 必须用 handler 自己读 body、
@@ -48,11 +52,7 @@ export function registerPanelRoutes({ ctx, service, io }) {
   const connection = typeof ctx?.get === 'function' ? ctx.get('connection') : undefined
 
   /**
-   * 请求守门。
-   *
-   * `requestRejection` 由宿主给结论（Host/Origin fence + 已认证 peer）；它返回
-   * 非空即拒绝。服务缺失时只做最小检查：带 Origin 就必须与请求自身 host 同源。
-   *
+   * 请求守门。`requestRejection` 由宿主给结论；服务缺失时只做最小同源检查。
    * @param {Request} request
    * @returns {string|null} 拒绝原因；null 表示放行
    */
@@ -76,27 +76,43 @@ export function registerPanelRoutes({ ctx, service, io }) {
   }
 
   /**
-   * 读端点：GET /snapshot。
-   *
-   * @param {Request} request
-   * @returns {Promise<Response>}
+   * 业务错误 → HTTP 状态码与可行动的错误体（绝不把宿主英文原话直接抛给面板）。
+   * @param {unknown} error
+   * @returns {{status: number, body: unknown}}
    */
-  async function handleSnapshot(request) {
-    const rejection = rejectionFor(request)
-    if (rejection !== null) return json(403, { ok: false, error: { code: 'FORBIDDEN', message: rejection } })
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return json(405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '快照端点只读。' } })
+  function errorResponse(error) {
+    if (isHydroToolError(error)) {
+      const status = error.code === 'ENV_NOT_READY' ? 503 : 400
+      return { status, body: { ok: false, error: { code: error.code, message: error.message, details: error.details ?? {} } } }
     }
-    try {
-      return json(200, { ok: true, snapshot: await service.snapshot() })
-    } catch (error) {
-      return json(500, { ok: false, error: { code: 'INTERNAL', message: errorText(error) } })
+    return { status: 500, body: { ok: false, error: { code: 'INTERNAL', message: errorText(error) } } }
+  }
+
+  /**
+   * 读端点工厂：GET/HEAD，query 传给 run，结果包在 { ok:true, [key]: value }。
+   * @param {string} key
+   * @param {(query: URLSearchParams) => Promise<any>} run
+   * @returns {(request: Request) => Promise<Response>}
+   */
+  function readRoute(key, run) {
+    return async function handle(request) {
+      const rejection = rejectionFor(request)
+      if (rejection !== null) return json(403, { ok: false, error: { code: 'FORBIDDEN', message: rejection } })
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return json(405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '这个端点只读。' } })
+      }
+      try {
+        const query = new URL(request.url).searchParams
+        return json(200, { ok: true, [key]: await run(query) })
+      } catch (error) {
+        const { status, body } = errorResponse(error)
+        return json(status, body)
+      }
     }
   }
 
   /**
    * `node:http` 的 IncomingMessage → Fetch Request（守门只读方法/URL/头）。
-   *
    * @param {any} req
    * @returns {Request}
    */
@@ -130,53 +146,55 @@ export function registerPanelRoutes({ ctx, service, io }) {
   }
 
   /**
-   * 写端点：POST /check（确定性核查）。
-   *
-   * @param {any} req
-   * @param {any} res
-   * @returns {Promise<void>}
+   * 写端点工厂：POST，JSON body 传给 run，结果包在 { ok:true, [key]: value }。
+   * @param {string} key
+   * @param {(payload: any) => Promise<any>} run
+   * @returns {(req: any, res: any) => Promise<void>}
    */
-  async function handleCheck(req, res) {
-    const rejection = rejectionFor(toRequest(req))
-    if (rejection !== null) {
-      writeJson(res, 403, { ok: false, error: { code: 'FORBIDDEN', message: rejection } })
-      return
-    }
-    if (String(req.method ?? '').toUpperCase() !== 'POST') {
-      writeJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '核查入口只接受 POST。' } })
-      return
-    }
-    /** @type {any} */
-    let payload = {}
-    try {
-      const text = await readBody(req)
-      payload = text === '' ? {} : JSON.parse(text)
-    } catch {
-      writeJson(res, 400, { ok: false, error: { code: 'INVALID_INPUT', message: '请求体不是合法 JSON。' } })
-      return
-    }
-    try {
-      const check = await service.checkDataset(payload)
-      writeJson(res, 200, { ok: true, check })
-    } catch (error) {
-      // 业务错误（HydroToolError）带可行动的 code/message/hint，按语义选状态码；
-      // 其它一律 500，且绝不把宿主英文原话直接抛给面板。
-      if (isHydroToolError(error)) {
-        const status = error.code === 'ENV_NOT_READY' ? 503 : 400
-        writeJson(res, status, {
-          ok: false,
-          error: { code: error.code, message: error.message, details: error.details ?? {} },
-        })
+  function writeRoute(key, run) {
+    return async function handle(req, res) {
+      const rejection = rejectionFor(toRequest(req))
+      if (rejection !== null) {
+        writeJson(res, 403, { ok: false, error: { code: 'FORBIDDEN', message: rejection } })
         return
       }
-      writeJson(res, 500, { ok: false, error: { code: 'INTERNAL', message: errorText(error) } })
+      if (String(req.method ?? '').toUpperCase() !== 'POST') {
+        writeJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '这个入口只接受 POST。' } })
+        return
+      }
+      /** @type {any} */
+      let payload = {}
+      try {
+        const text = await readBody(req)
+        payload = text === '' ? {} : JSON.parse(text)
+      } catch {
+        writeJson(res, 400, { ok: false, error: { code: 'INVALID_INPUT', message: '请求体不是合法 JSON。' } })
+        return
+      }
+      try {
+        writeJson(res, 200, { ok: true, [key]: await run(payload) })
+      } catch (error) {
+        const { status, body } = errorResponse(error)
+        writeJson(res, status, body)
+      }
     }
   }
 
   /** @type {Array<() => void>} */
   const disposers = []
-  disposers.push(webServer.register({ kind: 'exact', path: `${API_PREFIX}/snapshot`, resource: handleSnapshot }))
-  disposers.push(webServer.register({ kind: 'exact', path: `${API_PREFIX}/check`, handler: handleCheck }))
+  const reg = (route) => { disposers.push(webServer.register(route)) }
+
+  reg({ kind: 'exact', path: `${API_PREFIX}/snapshot`, resource: readRoute('snapshot', () => service.snapshot()) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/models`, resource: readRoute('models', () => service.models()) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/model-params`, resource: readRoute('params', (q) => service.modelParams(q.get('model') ?? '')) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/model-check`, resource: readRoute('check', () => service.modelCheck()) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/basins`, resource: readRoute('basins', (q) => service.basins(q.get('dataset') ?? '', Number(q.get('limit') ?? 1000) || 1000)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/calibration-plan`, resource: readRoute('plan', (q) => service.calibrationPlan(q.get('dataset') ?? '', q.get('model') ?? undefined)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/artifact`, resource: readRoute('artifact', (q) => service.artifactDetail(q.get('id') ?? '')) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/check`, handler: writeRoute('check', (payload) => service.checkDataset(payload)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/calibrate`, handler: writeRoute('job', (payload) => service.startCalibration(payload)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/calibrate-cancel`, handler: writeRoute('result', (payload) => service.cancelCalibration(payload?.jobId)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/evaluate`, handler: writeRoute('job', (payload) => service.startEvaluate(payload?.artifactId)) })
 
   io?.logger?.info?.(`hydrosystem: 面板端点已挂载 ${API_PREFIX}`)
   return () => {

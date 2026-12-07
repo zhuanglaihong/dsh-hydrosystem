@@ -94,6 +94,17 @@ export const Config = z.object({
    */
   downloadTimeoutMs: z.natural().default(21_600_000),
 
+  /**
+   * 单次率定的超时上限（毫秒，默认 30 分钟）。
+   *
+   * 这是 fast/custom 档的安全网：fast 的评估预算本就按「约 30 分钟模型求值」反推，
+   * 正常几秒到几分钟就收敛，30 分钟只用来兜住跑飞的进程。
+   * **precise 档不受这个值限制**——它上限 10 万次评估、慢模型可能跑几小时，
+   * 由 `run.logic.js` 单独给一个更宽的上限（默认 6 小时），否则会在 30 分钟被
+   * SIGKILL、信封丢失、几小时计算全废（审阅 P0-4）。把它调大可同时放宽两档。
+   */
+  calibrateTimeoutMs: z.natural().default(1_800_000),
+
   /** 允许内联数组的最大样本数；超出时要求使用文件路径。 */
   maxInlineSamples: z.natural().default(4096),
   /**

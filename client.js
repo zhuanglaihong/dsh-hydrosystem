@@ -359,6 +359,256 @@
     },
   };
 
+  Object.assign(STRINGS.zh, {
+    modelsTitle: '可用模型',
+    modelsHint: '点一个看结构与参数',
+    modelQuick: '快速上手',
+    modelCjk: '中文流域常用',
+    modelExcludedTitle: '暂不支持率定',
+    modelExcludedHint: '这些是上游的模块或单位不同的模型，只能读，不能一键率定。',
+    modelSchematic: '结构示意',
+    modelSchematicHint: '只画模块与水流方向，不是实现细节。',
+    modelParams: '参数范围',
+    modelParamsLoading: '正在读参数范围…',
+    modelParamsNever: '读不到参数范围（环境未就绪或该模型没有参数表）。',
+    modelCalls: '{n} 次模型调用',
+    btnCalibrate: '开始率定',
+    btnStart: '开始率定',
+    btnCancel: '取消',
+    btnClose: '关闭',
+    wizardTitle: '新建一次率定',
+    wizardLead: '先选数据，其余用默认值就能跑；想细调再展开。',
+    wizardPickModel: '模型',
+    wizardPickDataset: '数据集',
+    wizardPickBasin: '流域',
+    wizardNoDataset: '还没有可用的数据集，先去「数据」页登记。',
+    wizardBasinsLoading: '正在读流域列表…',
+    wizardBasinsError: '读不出这个数据集的流域：可能数据集还没就绪，或运行环境还没装好。换个数据集，或先去数据页登记。',
+    wizardBasinsNever: '读不出流域列表（环境未就绪）。',
+    wizardTrain: '训练期',
+    wizardTest: '验证期',
+    wizardTrainHint: '用来调参的时段，至少 365 天',
+    wizardTestHint: '用来检验的时段，至少 30 天，必须在训练期之后',
+    wizardPeriodsNever: '时间范围算不出来，请手动填写两段日期。',
+    wizardMore: '更多设置',
+    wizardPreset: '档位',
+    wizardLoss: '目标函数',
+    wizardAlgorithm: '算法',
+    wizardAdvanced: '高级选项',
+    wizardWarmup: '预热天数',
+    wizardArea: '流域面积 km²',
+    wizardRiver: '主河道长度 km',
+    wizardRiverHint: '只有大伙房模型需要',
+    wizardParams: '参数范围（JSON，可留空）',
+    wizardParamsHint: '留空就用模型默认范围。想固定某个参数，写 {"x1":[200,800]}。',
+    wizardBudget: '预计 {n} 次模型调用',
+    wizardBudgetNone: '这个档位不做预估',
+    wizardBudgetHint: '调用次数与机器快慢无关；机器慢只是等得久。',
+    wizardMaxBasins: '一次最多 32 个流域。',
+    wizardAllBasins: '全部 {n} 个流域',
+    wizardPicked: '已选 {n} 个流域',
+    jobRunning: '运行中',
+    jobDone: '已完成',
+    jobFailed: '失败',
+    jobCancelled: '已取消',
+    jobInterrupted: '被中断',
+    jobElapsed: '已耗时 {s} 秒',
+    jobCancel: '取消',
+    jobBusy: '已有任务在跑，等它结束或取消后再启动。',
+    jobsTitle: '率定任务',
+    jobsHint: '关掉页面也会继续跑；进程退出会如实标记为被中断。',
+    artifactEmpty: '还没有产物。',
+    artifactEmptyHint: '跑一次率定，结果会出现在这里。',
+    artifactPick: '左边选一个产物看详情',
+    artifactMetrics: '精度指标',
+    artifactParams: '率定出的参数',
+    artifactWarnings: '需要注意的地方',
+    artifactFiles: '文件',
+    artifactBudget: '算了多少次',
+    artifactBudgets: '{planned} 次计划 · 实际 {actual} 次',
+    artifactReused: '这次复用了已有结果',
+    artifactFresh: '这次是新算的',
+    metricNSE: 'NSE',
+    metricKGE: 'KGE',
+    metricRMSE: 'RMSE',
+    classCalibration: '率定',
+    classSimulation: '模拟',
+    classPlot: '图',
+    classDiagnose: '指标',
+    classQc: '质检',
+    classSeries: '序列',
+    classConvert: '换算',
+    noVerdict: '没有判定',
+    artifactLoading: '正在读产物…',
+    envNotReady: '运行环境还没准备好，暂时不能率定。',
+    envNotReadyHint: '在对话里让我把环境装好（或等它自己装完），回来就能点。',
+  });
+
+  Object.assign(STRINGS.en, {
+    modelsTitle: 'Available models',
+    modelsHint: 'Pick one to see its structure and parameters',
+    modelQuick: 'Quick start',
+    modelCjk: 'Common in China',
+    modelExcludedTitle: 'Not calibratable',
+    modelExcludedHint: 'Upstream modules or different output units — readable, but no one-click calibration.',
+    modelSchematic: 'Structure',
+    modelSchematicHint: 'Modules and water flow only — not implementation detail.',
+    modelParams: 'Parameter ranges',
+    modelParamsLoading: 'Reading parameter ranges…',
+    modelParamsNever: 'No parameter ranges available (environment not ready, or the model has none).',
+    modelCalls: '{n} model calls',
+    btnCalibrate: 'Calibrate',
+    btnStart: 'Start',
+    btnCancel: 'Cancel',
+    btnClose: 'Close',
+    wizardTitle: 'New calibration',
+    wizardLead: 'Pick the data first; defaults are fine. Expand only if you want to tune.',
+    wizardPickModel: 'Model',
+    wizardPickDataset: 'Dataset',
+    wizardPickBasin: 'Basin',
+    wizardNoDataset: 'No datasets yet — register one on the Data tab first.',
+    wizardBasinsLoading: 'Reading basins…',
+    wizardBasinsError: 'Could not read basins for this dataset: it may not be ready, or the runtime is not installed. Try another dataset, or register one on the Data tab.',
+    wizardBasinsNever: 'Cannot read basins (environment not ready).',
+    wizardTrain: 'Training period',
+    wizardTest: 'Validation period',
+    wizardTrainHint: 'Used to fit parameters; at least 365 days',
+    wizardTestHint: 'Used to check the fit; at least 30 days, after training',
+    wizardPeriodsNever: 'No usable time range — type both periods.',
+    wizardMore: 'More settings',
+    wizardPreset: 'Preset',
+    wizardLoss: 'Objective',
+    wizardAlgorithm: 'Algorithm',
+    wizardAdvanced: 'Advanced',
+    wizardWarmup: 'Warm-up days',
+    wizardArea: 'Basin area km²',
+    wizardRiver: 'Main river length km',
+    wizardRiverHint: 'Only the DHF model needs this',
+    wizardParams: 'Parameter ranges (JSON, optional)',
+    wizardParamsHint: 'Empty = model defaults. To pin one: {"x1":[200,800]}.',
+    wizardBudget: 'about {n} model calls',
+    wizardBudgetNone: 'not estimated for this preset',
+    wizardBudgetHint: 'The call count is the same on any machine; a slower machine just waits longer.',
+    wizardMaxBasins: 'Up to 32 basins per run.',
+    wizardAllBasins: 'All {n} basins',
+    wizardPicked: '{n} basins selected',
+    jobRunning: 'Running',
+    jobDone: 'Done',
+    jobFailed: 'Failed',
+    jobCancelled: 'Cancelled',
+    jobInterrupted: 'Interrupted',
+    jobElapsed: '{s}s elapsed',
+    jobCancel: 'Cancel',
+    jobBusy: 'A run is already going — wait for it or cancel it first.',
+    jobsTitle: 'Calibration runs',
+    jobsHint: 'Keeps running if you close the page; a host exit is reported as interrupted.',
+    artifactEmpty: 'No artifacts yet.',
+    artifactEmptyHint: 'Run a calibration and the result shows up here.',
+    artifactPick: 'Pick an artifact on the left',
+    artifactMetrics: 'Skill metrics',
+    artifactParams: 'Calibrated parameters',
+    artifactWarnings: 'Worth knowing',
+    artifactFiles: 'Files',
+    artifactBudget: 'Evaluation count',
+    artifactBudgets: '{planned} planned · {actual} actual',
+    artifactReused: 'reused an existing result',
+    artifactFresh: 'computed fresh',
+    metricNSE: 'NSE',
+    metricKGE: 'KGE',
+    metricRMSE: 'RMSE',
+    classCalibration: 'Calibration',
+    classSimulation: 'Simulation',
+    classPlot: 'Plot',
+    classDiagnose: 'Metrics',
+    classQc: 'QC',
+    classSeries: 'Series',
+    classConvert: 'Convert',
+    noVerdict: 'no verdict',
+    artifactLoading: 'Reading artifact…',
+    envNotReady: 'The runtime is not ready yet, so calibration cannot start.',
+    envNotReadyHint: 'Ask me in the conversation to prepare it (or wait for it to finish), then come back.',
+  });
+
+  Object.assign(STRINGS.zh, {
+    artifactTrainMetrics: '训练期拟合（调参用，偏乐观）',
+    artifactWindow: '训练 {train} · 验证 {test} · 有效 {n} 天',
+    artifactConverged: '已收敛',
+    artifactNotConverged: '未收敛',
+    artifactEvaluate: '在验证期评估',
+    artifactEvaluateHint: '用这组参数在验证期再跑一遍，结果会另存一份产物。',
+    artifactFilesNone: '这份产物没有登记文件。',
+    artifactIdLabel: '产物 ID',
+    jobPartial: '部分完成',
+    jobEvaluate: '评估',
+    wizardSummary: '将用 {dataset} 的 {n} 个流域跑 {model}，训练 {train}，验证 {test}，{preset}档约 {calls} 次模型调用。',
+    wizardSummaryNoBudget: '将用 {dataset} 的 {n} 个流域跑 {model}，训练 {train}，验证 {test}。',
+    wizardPresetFast: '快速 · 先看看能不能拟合',
+    wizardPresetPrecise: '精细 · 更彻底，慢模型可能几小时',
+    wizardLossNSE: 'NSE · 最常用，看整体拟合',
+    wizardLossKGE: 'KGE · 同时看相关与偏差',
+    wizardLossLOGNSE: 'LOGNSE · 更看枯水段',
+    wizardLossRMSE: 'RMSE · 更看洪峰',
+    wizardLossMSE: 'MSE · 平方误差',
+    wizardLossMAE: 'MAE · 平均绝对误差',
+    wizardAlgoSCE: 'SCE-UA · 全局搜索（默认）',
+    wizardAlgoScipy: 'scipy · 局部优化，要有好初值',
+    wizardBasinQuery: '搜索或直接输入流域 id（多个用逗号分隔）',
+    wizardBasinAdd: '添加',
+    wizardBasinNone: '这个数据集里没有匹配的流域。',
+    wizardDhfHint: 'dhf 必须填流域面积与主河道长度（数据表里没有这两列）。',
+    wizardParamsToggle: '{n} 个参数 · 使用默认范围',
+    wizardParamsToggleOpen: '{n} 个参数 · 收起',
+    paramCol: '参数',
+    paramMin: '下限',
+    paramMax: '上限',
+    whyNoParams: '这个模型没有现成的参数范围，没法自动调参。',
+    whyIncompatible: '它的输入不是降雨—径流那套结构，不能单独率定。',
+    whyOutputUnit: '它直接输出 m³/s，还没接上单位换算。',
+    whyExcluded: '这一版先不开放率定。',
+    reuseExisting: '已有相同结果就复用（默认）',
+    modelParamsUnit: '个参数',
+  });
+
+  Object.assign(STRINGS.en, {
+    artifactTrainMetrics: 'Training fit (tuned on this, so optimistic)',
+    artifactWindow: 'train {train} · test {test} · {n} valid days',
+    artifactConverged: 'converged',
+    artifactNotConverged: 'not converged',
+    artifactEvaluate: 'Evaluate on the test period',
+    artifactEvaluateHint: 'Runs the calibrated parameters on the test period and saves a separate artifact.',
+    artifactFilesNone: 'No files registered for this artifact.',
+    artifactIdLabel: 'Artifact ID',
+    jobPartial: 'Partly done',
+    jobEvaluate: 'Evaluate',
+    wizardSummary: 'Will run {model} on {n} basins of {dataset}, train {train}, test {test}, about {calls} model calls at the {preset} level.',
+    wizardSummaryNoBudget: 'Will run {model} on {n} basins of {dataset}, train {train}, test {test}.',
+    wizardPresetFast: 'Fast · see whether it fits at all',
+    wizardPresetPrecise: 'Precise · more thorough, hours for slow models',
+    wizardLossNSE: 'NSE · most common, overall fit',
+    wizardLossKGE: 'KGE · correlation and bias together',
+    wizardLossLOGNSE: 'LOGNSE · weights low flows more',
+    wizardLossRMSE: 'RMSE · weights peaks more',
+    wizardLossMSE: 'MSE · squared error',
+    wizardLossMAE: 'MAE · mean absolute error',
+    wizardAlgoSCE: 'SCE-UA · global search (default)',
+    wizardAlgoScipy: 'scipy · local optimiser, needs a good start',
+    wizardBasinQuery: 'Search or type basin ids (comma separated)',
+    wizardBasinAdd: 'Add',
+    wizardBasinNone: 'No basin here matches that.',
+    wizardDhfHint: 'dhf needs basin area and main river length (not in the data table).',
+    wizardParamsToggle: '{n} parameters · default ranges',
+    wizardParamsToggleOpen: '{n} parameters · collapse',
+    paramCol: 'Parameter',
+    paramMin: 'Min',
+    paramMax: 'Max',
+    whyNoParams: 'No parameter ranges for this model, so parameters cannot be tuned automatically.',
+    whyIncompatible: 'Its input is not a rainfall-runoff structure, so it cannot be calibrated alone.',
+    whyOutputUnit: 'It outputs m³/s directly; unit conversion is not wired yet.',
+    whyExcluded: 'Not exposed for calibration in this version.',
+    reuseExisting: 'Reuse an existing result when the inputs match (default)',
+    modelParamsUnit: 'params',
+  });
+
   function readLocale() {
     try {
       var saved = localStorage.getItem(LOCALE_KEY);
@@ -839,6 +1089,26 @@ function publicAliasOf(value) {
     { model: 'gr4j', basin: '02235200', preset: 'fast', nse: -4.285, calls: 642, converged: null, params: 'x1 1160.9 · x2 -4.86 · x3 209.4', when: '3 天前' },
   ];
 
+  var DEMO_MODELS = [
+    { id: 'gr4j', nParams: 4, summary: 'GR4J（4 参数），国际上最常用的日模型之一，单次模拟最快', badge: '快速上手' },
+    { id: 'xaj', nParams: 15, summary: '新安江模型（15 参数），上游主力模型，日/小时步长都能跑', badge: '中文流域常用' },
+    { id: 'xaj_mz', nParams: 15, summary: '新安江的 mizuRoute 变体（15 参数，CSL 换成 A/THETA），与 xaj 同一实现' },
+    { id: 'gr1a', nParams: 1, summary: 'GR1A（1 参数），最简 GR 模型' },
+    { id: 'gr2m', nParams: 2, summary: 'GR2M（2 参数），月模型常用，日步长可跑' },
+    { id: 'gr3j', nParams: 3, summary: 'GR3J（3 参数）' },
+    { id: 'gr5j', nParams: 5, summary: 'GR5J（5 参数）' },
+    { id: 'gr6j', nParams: 6, summary: 'GR6J（6 参数），GR 系列最完整版本' },
+    { id: 'hymod', nParams: 5, summary: 'HYMOD（5 参数），经典概念性模型，首调较慢（JIT 编译）' },
+    { id: 'dhf', nParams: 18, summary: '大伙房模型（18 参数），需要额外提供 mainRiverLength 与 basinArea' },
+  ];
+  var DEMO_MODELS_EXCLUDED = [
+    { id: 'semi_xaj', summary: '半分布式新安江：无参数范围表，且签名要求 attributes/topo 等 7 个位置参数' },
+    { id: 'unit_hydrograph', summary: '单位线汇流模块：输入是汇流单位线而非降水序列，签名与概念性模型不同构' },
+    { id: 'categorized_unit_hydrograph', summary: '分类单位线模块：同上，输入是单位线而不是降水' },
+    { id: 'xaj_slw', summary: '新安江 SLW 变体：输出单位是 m³/s，与按 mm/d 计算的指标口径不一致' },
+  ];
+
+
   var DEMO_PLOTS = [
     { kind: 'timeseries', basin: '01013500', when: '2 小时前' },
     { kind: 'fdc', basin: '01052500', when: '昨天' },
@@ -1087,6 +1357,18 @@ function publicAliasOf(value) {
       '.hyd-misslist li{font-size:11.5px;}' +
       '.hyd-misslist .hyd-mono{color:var(--hyd-bad);overflow-wrap:anywhere;}' +
       '.hyd-empty{border:1px dashed var(--hyd-line2);border-radius:11px;padding:26px;text-align:center;color:var(--hyd-cap);font-size:12px;}'
+      + '.hyd-card.on{border-color:var(--hyd-fg);background:var(--hyd-sunken);}' +
+      '.hyd-bchip.on{background:var(--hyd-fg);border-color:var(--hyd-fg);color:var(--hyd-panel);font-weight:500;}' +
+      // 结构示意图：只是一条模块链，窄屏自动折行；箭头与方框都用 token 上色，跟随主题。
+      '.hyd-shape{display:flex;flex-direction:column;gap:7px;}' +
+      '.hyd-flow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}' +
+      '.hyd-flow-sub{margin-top:-1px;}' +
+      '.hyd-box{border:1px solid var(--hyd-line2);border-radius:8px;padding:5px 9px;font-size:11.5px;color:var(--hyd-fg);background:var(--hyd-sunken);white-space:nowrap;}' +
+      '.hyd-box.sub{color:var(--hyd-mut);border-style:dashed;background:transparent;}' +
+      '.hyd-arrow{color:var(--hyd-cap);font-size:11px;}' +
+      '.hyd-dialog-wide{max-width:620px;max-height:min(86vh,760px);overflow:auto;}' +
+      '.hyd-dialog-h{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;}' +
+      '.hyd-dialog-h h3{margin:0;font-size:14px;}'
     );
   }
 
@@ -2227,20 +2509,226 @@ function publicAliasOf(value) {
 
       // ---- 模型率定 ----
 
+      var LOSS_CHOICES = [
+        { id: 'NSE', label: 'wizardLossNSE' },
+        { id: 'KGE', label: 'wizardLossKGE' },
+        { id: 'LOGNSE', label: 'wizardLossLOGNSE' },
+        { id: 'RMSE', label: 'wizardLossRMSE' },
+        { id: 'MSE', label: 'wizardLossMSE' },
+        { id: 'MAE', label: 'wizardLossMAE' },
+      ];
+
+      var ALGORITHM_CHOICES = [
+        { id: 'SCE_UA', label: 'wizardAlgoSCE' },
+        { id: 'scipy', label: 'wizardAlgoScipy' },
+      ];
+
+      var MODEL_SHAPES = {
+        gr4j: { main: ['降水 P', '蒸散 E', '产流（x1 x3）', '单位线 UH1+UH2', '径流 Q（x2 x4）'] },
+        gr5j: { main: ['降水 P', '蒸散 E', '产流（x1 x3）', '单位线', '径流 Q（x2 x4）'], extra: ['层间交换 F（x5）'] },
+        gr6j: { main: ['降水 P', '蒸散 E', '产流（x1 x3）', '单位线', '径流 Q（x2 x4）'], extra: ['层间交换 F（x5）', '地下水交换（x6）'] },
+        gr1a: { main: ['降水 P', '蒸散 E', '土壤蓄水', '径流 Q'] },
+        gr2m: { main: ['降水 P', '蒸散 E', '土壤蓄水（x1）', '地下水交换（x2）', '径流 Q'] },
+        gr3j: { main: ['降水 P', '蒸散 E', '土壤蓄水（x1）', '汇流（x2 x3）', '径流 Q'] },
+        xaj: { main: ['降水 P', '蒸散（K）', '蓄满产流（WM W）', '水源划分（SM KI KG）', '坡面汇流（CI CG）', '河网汇流（CS）'] },
+        xaj_mz: { main: ['降水 P', '蒸散（K）', '蓄满产流', '水源划分', '坡面汇流', '河网汇流'] },
+        hymod: { main: ['降水 P', '土壤蓄水（cmax bexp）', '快水库（alpha）', '慢水库（ks）', '径流 Q'], extra: ['实际蒸散'] },
+        dhf: { main: ['降水 P', '蒸散', '蓄水（K）', '坡面汇流', '河网演进（需河道长度）'] },
+      };
+
+      function ModelShape(props) {
+        var t = props.t;
+        var shape = MODEL_SHAPES[String(props.model)] || null;
+        if (!shape) return null;
+        return h(
+          'div',
+          { className: 'hyd-shape' },
+          h('div', { className: 'hyd-flow' }, shape.main.map(function (label, index) {
+            return h(Frag, { key: label + index },
+              index > 0 ? h('span', { className: 'hyd-arrow', 'aria-hidden': 'true' }, '→') : null,
+              h('span', { className: 'hyd-box' }, label),
+            );
+          })),
+          shape.extra
+            ? h('div', { className: 'hyd-flow hyd-flow-sub' }, shape.extra.map(function (label, index) {
+                return h('span', { className: 'hyd-box sub', key: label + index }, label);
+              }))
+            : null,
+          h('div', { className: 'hyd-note dim' }, t('modelSchematicHint')),
+        );
+      }
+
+      function JobStrip(props) {
+        var t = props.t;
+        var jobs = props.jobs || [];
+        if (jobs.length === 0) return null;
+        return h(
+          'div',
+          { className: 'hyd-sec' },
+          h(SectionHead, { title: t('jobsTitle'), hint: t('jobsHint') }),
+          h(
+            'div',
+            { className: 'hyd-list' },
+            jobs.map(function (job) {
+              // done 才是绿的：partial / failed / interrupted 都是「没跑圆满」，不能冒充成功。
+              var tone = job.status === 'done' ? 'ok' : job.status === 'running' ? '' : 'warn';
+              var label = t('job' + job.status.charAt(0).toUpperCase() + job.status.slice(1));
+              var seconds = typeof job.elapsedSeconds === 'number' ? job.elapsedSeconds : 0;
+              var counts = job.summary && job.summary.requested > 1
+                ? ' · ' + String(job.summary.succeeded) + '/' + String(job.summary.requested)
+                : '';
+              var nse = job.result && job.result.metrics && typeof job.result.metrics.NSE === 'number'
+                ? ' · NSE ' + job.result.metrics.NSE.toFixed(2)
+                : '';
+              return h(
+                'div',
+                { className: 'hyd-card', key: job.id },
+                h(
+                  'div',
+                  { className: 'main' },
+                  h(
+                    'div',
+                    { className: 'line1' },
+                    h('b', null, job.model),
+                    h('span', { className: 'hyd-tag ' + tone }, label),
+                    job.kind === 'evaluate' ? h('span', { className: 'hyd-tag' }, t('jobEvaluate')) : null,
+                    h('span', { className: 'hyd-mono' }, String(job.dataset)),
+                    h('span', { className: 'hyd-tag' }, job.preset === 'precise' ? '精细' : '快速'),
+                  ),
+                  h('div', { className: 'line2' },
+                    (job.basins || []).join(' · '),
+                    counts,
+                    nse,
+                  ),
+                  job.error && job.error.message ? h('div', { className: 'line2' }, String(job.error.message)) : null,
+                  job.note ? h('div', { className: 'hyd-note dim' }, String(job.note)) : null,
+                ),
+                h('div', { className: 'hyd-when' }, fillText(t('jobElapsed'), { s: String(Math.round(seconds)) })),
+                job.status === 'running' && props.onCancel
+                  ? h('button', {
+                      type: 'button',
+                      className: 'hyd-btn ghost hyd-mini',
+                      onClick: function () {
+                        props.onCancel(job.id);
+                      },
+                    }, t('jobCancel'))
+                  : null,
+              );
+            }),
+          ),
+        );
+      }
+      
       function CalibrationTab(props) {
         var t = props.t;
-        var [filter, setFilter] = React.useState('all');
+        var env = props.env || null;
+        var envReady = env === null ? true : env.ready === true;
+        var catalog = props.catalog || null;
+        var models = catalog && Array.isArray(catalog.models)
+          ? catalog.models
+          : hasFetch()
+            ? []
+            : DEMO_MODELS;
+        var excluded = catalog && Array.isArray(catalog.excluded)
+          ? catalog.excluded
+          : hasFetch()
+            ? []
+            : DEMO_MODELS_EXCLUDED;
+        var [scope, setScope] = React.useState('calibratable');
+        var [picked, setPicked] = React.useState(null);
+        var [wizard, setWizard] = React.useState(false);
+        // 参数表默认折叠：15 个模型参数平铺会把主按钮压到折叠线以下。
+        var [paramsOpen, setParamsOpen] = React.useState(false);
+        var params = props.modelParams || { state: {}, ensure: function () {} };
+        var rows = scope === 'excluded' ? excluded : models;
+        var current = null;
+        if (picked !== null) {
+          current = rows.filter(function (item) { return item.id === picked; })[0] || null;
+        }
+        if (!current && rows.length > 0) current = rows[0];
+        // 选中哪个就去读哪个的参数范围（懒加载 + 缓存）。
+        var currentId = current ? current.id : null;
+        React.useEffect(function () {
+          if (currentId && params && typeof params.ensure === 'function') params.ensure(currentId);
+        }, [currentId]);
         var chips = [
-          { id: 'all', label: t('navAll') },
-          { id: 'converged', label: t('navConverged') },
-          { id: 'open', label: t('navUnconverged') },
+          { id: 'calibratable', label: t('modelsTitle') + '（' + String(models.length) + '）' },
+          { id: 'excluded', label: t('modelExcludedTitle') + '（' + String(excluded.length) + '）' },
         ];
-        var rows = DEMO_CALIBRATIONS.filter(function (item) {
-          if (filter === 'all') return true;
-          if (filter === 'converged') return item.converged === true;
-          return item.converged !== true;
-        });
-        return h(Frag,
+
+        var detail = null;
+        if (current) {
+          var info = params.state[current.id] || null;
+          var excludedHere = isExcludedModel(scope, current);
+          var reasonText = excludedReasonText(t, current.reason, current.summary);
+          var paramsCount = info && Array.isArray(info.parameters) ? info.parameters.length : Number(current.nParams || 0);
+          var cta = excludedHere
+            ? h('div', { className: 'hyd-note' }, reasonText)
+            : envReady
+              ? h('button', {
+                  type: 'button',
+                  className: 'hyd-btn hyd-mini',
+                  onClick: function () { setWizard(true); },
+                }, t('btnCalibrate'))
+              : h(
+                  Frag,
+                  null,
+                  h('span', { className: 'hyd-tag warn' }, t('envNotReady')),
+                  h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: true }, t('btnCalibrate')),
+                );
+          detail = h(
+            'div',
+            { className: 'hyd-detail' },
+            h(
+              'div',
+              { className: 'hyd-detail-h' },
+              h('b', null, current.id),
+              current.badge ? h('span', { className: 'hyd-tag' }, t(current.badge === '快速上手' ? 'modelQuick' : 'modelCjk')) : null,
+              h('span', { className: 'hyd-tag' }, String(current.nParams || 0) + ' 参数'),
+              h('span', { className: 'hyd-spacer' }),
+              cta,
+            ),
+            current.summary ? h('div', { className: 'hyd-note' }, String(current.summary)) : null,
+            envReady || excludedHere ? null : h('div', { className: 'hyd-note dim' }, t('envNotReadyHint')),
+            MODEL_SHAPES[current.id]
+              ? h(Frag, null,
+                  h('div', { className: 'hyd-sec-h' }, h('h2', null, t('modelSchematic'))),
+                  h(ModelShape, { t: t, model: current.id }),
+                )
+              : null,
+            h('div', { className: 'hyd-sec-h' },
+              h('h2', null, t('modelParams')),
+              h('button', {
+                type: 'button',
+                className: 'hyd-btn ghost hyd-mini',
+                onClick: function () { setParamsOpen(!paramsOpen); },
+              }, paramsOpen
+                ? fillText(t('wizardParamsToggleOpen'), { n: String(paramsCount) })
+                : fillText(t('wizardParamsToggle'), { n: String(paramsCount) })),
+            ),
+            paramsOpen
+              ? (info === null
+                  ? h('div', { className: 'hyd-note dim' }, t('modelParamsLoading'))
+                  : info.error
+                    ? h('div', { className: 'hyd-note' }, String(info.error))
+                    : h(
+                        'table',
+                        { className: 'hyd-table' },
+                        h('thead', null, h('tr', null, h('th', null, t('paramCol')), h('th', null, t('paramMin')), h('th', null, t('paramMax')))),
+                        h('tbody', null, (info.parameters || []).map(function (param) {
+                          return h('tr', { key: param.name },
+                            h('td', null, h('span', { className: 'hyd-mono' }, param.name)),
+                            h('td', { className: 'num' }, String(param.min)),
+                            h('td', { className: 'num' }, String(param.max)),
+                          );
+                        })),
+                      ))
+              : null,
+          );
+        }
+
+        return h(
+          Frag,
           null,
           h(
             'div',
@@ -2251,9 +2739,9 @@ function publicAliasOf(value) {
                 {
                   key: chip.id,
                   type: 'button',
-                  className: 'hyd-chip' + (filter === chip.id ? ' on' : ''),
+                  className: 'hyd-chip' + (scope === chip.id ? ' on' : ''),
                   onClick: function () {
-                    setFilter(chip.id);
+                    setScope(chip.id);
                   },
                 },
                 chip.label,
@@ -2265,123 +2753,625 @@ function publicAliasOf(value) {
             { className: 'hyd-body' },
             h(
               'div',
-              { className: 'hyd-sec' },
-              h(SectionHead, { title: t('sectionRecords'), hint: t('sectionRecordsHint') }),
+              { className: 'hyd-pane' },
               rows.length === 0
                 ? h('div', { className: 'hyd-empty' }, t('emptyFiltered'))
                 : h(
                     'div',
                     { className: 'hyd-list' },
                     rows.map(function (item, index) {
-                      var score = item.nse >= 0.5 ? 's1' : item.nse >= 0 ? 's2' : 's3';
-                      var conv = item.converged === true ? 'convergedYes' : item.converged === false ? 'convergedNo' : 'convergedUnknown';
+                      var isCurrent = current !== null && item.id === current.id;
                       return h(
                         'div',
-                        { className: 'hyd-card', key: item.model + item.basin + index },
+                        {
+                          className: 'hyd-card' + (isCurrent ? ' on' : ''),
+                          key: String(item.id) + index,
+                          onClick: function () {
+                            setPicked(item.id);
+                          },
+                        },
                         h('div', { className: 'main' },
                           h('div', { className: 'line1' },
-                            h('b', null, item.model),
-                            h('span', { className: 'hyd-tag' }, item.preset),
-                            h('span', { className: 'hyd-mono' }, item.basin),
-                            h('span', { className: 'hyd-tag' }, t(conv)),
+                            h('b', null, String(item.id).toUpperCase()),
+                            item.badge ? h('span', { className: 'hyd-tag' }, String(item.badge)) : null,
                           ),
-                          h('div', { className: 'line2' }, item.params),
+                          h('div', { className: 'line2' }, String(item.summary || '')),
                         ),
-                        h('div', { className: 'hyd-nse ' + score }, item.nse.toFixed(3)),
-                        h('div', { className: 'hyd-when' }, String(item.calls) + t('callsSuffix')),
-                        h('div', { className: 'hyd-when' }, item.when),
+                        h('div', { className: 'hyd-when' }, String(Number(item.nParams || 0)) + ' ' + t('modelParamsUnit')),
                       );
                     }),
                   ),
-              h('div', { className: 'hyd-note' }, t('calibIntro')),
+              detail,
+            ),
+          ),
+          wizard && current && !isExcludedModel(scope, current)
+            ? h(CalibrationWizard, {
+                t: t,
+                model: current.id,
+                datasets: props.datasets || [],
+                plan: props.plan,
+                onClose: function () {
+                  setWizard(false);
+                },
+                onSubmit: function (payload) {
+                  setWizard(false);
+                  if (props.onStart) props.onStart(payload);
+                },
+              })
+            : null,
+        );
+      }
+
+      function CalibrationWizard(props) {
+        var t = props.t;
+        var base = props.model;
+        var datasets = props.datasets || [];
+        var firstReady = datasets.filter(function (item) { return item.ready === true; })[0] || datasets[0] || null;
+        var [dataset, setDataset] = React.useState(firstReady ? firstReady.id : '');
+        // props.basins / props.plan / props.initial* 只给静态预览与测试用；
+        // 真实面板里一律走下面的 fetch 与 useEffect。
+        var [basins, setBasins] = React.useState(props.basins || []);
+        var [pickedBasins, setPickedBasins] = React.useState(props.initialBasins || []);
+        // 流域可能上千个：只列前 40 个等于「选不到想率的那个」，所以给搜索框 + 手输 id。
+        var [basinQuery, setBasinQuery] = React.useState('');
+        // 读流域失败不能一直显示「正在读…」——那是最容易被误读成卡死的状态。
+        var [basinsError, setBasinsError] = React.useState(false);
+        var [train, setTrain] = React.useState(props.initialTrain || '');
+        var [test, setTest] = React.useState(props.initialTest || '');
+        var [preset, setPreset] = React.useState('fast');
+        var [loss, setLoss] = React.useState('NSE');
+        var [algorithm, setAlgorithm] = React.useState('SCE_UA');
+        var [warmup, setWarmup] = React.useState('');
+        var [area, setArea] = React.useState('');
+        var [river, setRiver] = React.useState('');
+        var [ranges, setRanges] = React.useState('');
+        var [advanced, setAdvanced] = React.useState(false);
+        var [busy, setBusy] = React.useState(false);
+        var [error, setError] = React.useState('');
+        var hookPlan = useCalibrationPlan(dataset, base.id);
+        var plan = props.plan ? { state: props.plan } : hookPlan;
+
+        // 时间窗只从登记表的真实范围派生；用户之后仍可手改。
+        React.useEffect(function () {
+          var periods = plan.state && plan.state.periods ? plan.state.periods : null;
+          if (periods && periods.ok === true) {
+            setTrain(periods.trainPeriod[0] + ' ~ ' + periods.trainPeriod[1]);
+            setTest(periods.testPeriod[0] + ' ~ ' + periods.testPeriod[1]);
+          }
+        }, [plan.state]);
+
+        React.useEffect(function () {
+          if (!dataset || props.basins) return undefined;
+          var alive = true;
+          setBasins([]);
+          setPickedBasins([]);
+          setBasinsError(false);
+          apiGet('/basins?dataset=' + encodeURIComponent(dataset) + '&limit=1000')
+            .then(function (body) {
+              if (!alive) return;
+              var list = body.basins && Array.isArray(body.basins.ids) ? body.basins.ids : [];
+              setBasins(list);
+            })
+            .catch(function () {
+              if (!alive) return;
+              setBasins([]);
+              setBasinsError(true);
+            });
+          return function () { alive = false; };
+        }, [dataset]);
+
+        var budget = null;
+        if (plan.state && Array.isArray(plan.state.presets)) {
+          var hit = plan.state.presets.filter(function (item) { return item.preset === preset; })[0];
+          if (hit) budget = hit.budget;
+        }
+
+        // 搜索词里带逗号就当成手输 id 列表（研究生会照工具文档写 id）；否则按子串过滤。
+        var typedBasins = basinQuery.indexOf(',') >= 0
+          ? basinQuery.split(',').map(function (item) { return item.trim(); }).filter(function (item) { return item !== ''; })
+          : [];
+        var needle = typedBasins.length > 0 ? '' : basinQuery.trim();
+        var candidateBasins = (needle === ''
+          ? basins
+          : basins.filter(function (id) { return id.indexOf(needle) >= 0; })
+        ).slice(0, 40);
+
+        function parsePeriod(text) {
+          var parts = String(text || '').split('~');
+          if (parts.length !== 2) return null;
+          var from = parts[0].trim();
+          var to = parts[1].trim();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return null;
+          return [from, to];
+        }
+
+        function toggleBasin(id) {
+          setPickedBasins(function (prev) {
+            var exists = prev.indexOf(id) >= 0;
+            if (exists) return prev.filter(function (item) { return item !== id; });
+            if (prev.length >= 32) return prev;
+            return prev.concat([id]);
+          });
+        }
+
+        function submit() {
+          var trainPeriod = parsePeriod(train);
+          var testPeriod = parsePeriod(test);
+          if (!dataset) { setError(t('wizardNoDataset')); return; }
+          if (pickedBasins.length === 0) { setError(t('wizardPickBasin')); return; }
+          if (trainPeriod === null || testPeriod === null) { setError(t('wizardPeriodsNever')); return; }
+          var payload = {
+            model: base.id,
+            dataset: dataset,
+            basins: pickedBasins,
+            trainPeriod: trainPeriod,
+            testPeriod: testPeriod,
+            preset: preset,
+            loss: loss,
+            algorithm: algorithm,
+          };
+          if (warmup.trim() !== '' && /^\d+$/.test(warmup.trim())) payload.warmupLength = Number(warmup.trim());
+          if (area.trim() !== '' && isFinite(Number(area))) payload.basinArea = Number(area);
+          if (river.trim() !== '' && isFinite(Number(river))) payload.mainRiverLength = Number(river);
+          if (ranges.trim() !== '') {
+            try {
+              payload.paramRanges = JSON.parse(ranges);
+            } catch (parseError) {
+              setError(t('wizardParams') + '：' + String(parseError.message || parseError));
+              return;
+            }
+          }
+          setBusy(true);
+          setError('');
+          props.onSubmit(payload)
+            .then(function () {
+              setBusy(false);
+              props.onClose();
+            })
+            .catch(function (failure) {
+              setBusy(false);
+              setError(String(failure && failure.message ? failure.message : failure));
+            });
+        }
+
+        return h(
+          'div',
+          { className: 'hyd-modal' },
+          h('div', { className: 'hyd-dialog hyd-dialog-wide' },
+            h('div', { className: 'hyd-dialog-h' }, h('h3', null, t('wizardTitle')), h('div', { className: 'hyd-note dim' }, t('wizardLead'))),
+            h(
+              'div',
+              { className: 'hyd-fields' },
+              h(Field, { label: t('wizardPickModel'), value: base.id + ' · ' + String(base.nParams || 0) + ' 参数' }),
+              h(
+                'div',
+                { className: 'hyd-field' },
+                h('span', { className: 'lab' }, t('wizardPickDataset')),
+                datasets.length === 0
+                  ? h('div', { className: 'hyd-note' }, t('wizardNoDataset'))
+                  : h('select', {
+                      className: 'hyd-select',
+                      value: dataset,
+                      onChange: function (event) { setDataset(event.target.value); },
+                    }, datasets.map(function (item) {
+                      return h('option', { key: item.id, value: item.id }, item.id + (item.ready ? '' : '（未就绪）'));
+                    })),
+              ),
+              h(
+                'div',
+                { className: 'hyd-field' },
+                h('span', { className: 'lab' }, t('wizardPickBasin') + ' · ' + fillText(t('wizardPicked'), { n: String(pickedBasins.length) })),
+                basinsError
+                  ? h('div', { className: 'hyd-note' }, t('wizardBasinsError'))
+                  : basins.length === 0
+                  ? h('div', { className: 'hyd-note dim' }, t('wizardBasinsLoading'))
+                  : h(Frag, null,
+                      h('input', {
+                        type: 'search',
+                        className: 'hyd-input',
+                        value: basinQuery,
+                        placeholder: t('wizardBasinQuery'),
+                        onChange: function (event) { setBasinQuery(event.target.value); },
+                      }),
+                      h('div', { className: 'hyd-chipset' },
+                        candidateBasins.map(function (id) {
+                          return h('button', {
+                            key: id,
+                            type: 'button',
+                            className: 'hyd-bchip' + (pickedBasins.indexOf(id) >= 0 ? ' on' : ''),
+                            onClick: function () { toggleBasin(id); },
+                          }, id);
+                        }),
+                        typedBasins.filter(function (id) { return pickedBasins.indexOf(id) < 0 && basins.indexOf(id) < 0; }).length > 0
+                          ? h('button', {
+                              type: 'button',
+                              className: 'hyd-btn ghost hyd-mini',
+                              onClick: function () { typedBasins.forEach(toggleBasin); setBasinQuery(''); },
+                            }, t('wizardBasinAdd'))
+                          : null,
+                        candidateBasins.length === 0 && typedBasins.length === 0
+                          ? h('span', { className: 'hyd-note dim' }, t('wizardBasinNone'))
+                          : null,
+                        h('span', { className: 'hyd-note dim' }, t('wizardMaxBasins')),
+                      ),
+                    ),
+              ),
+              h(Field, { label: t('wizardTrain'), value: train, hint: t('wizardTrainHint'), editable: setTrain }),
+              h(Field, { label: t('wizardTest'), value: test, hint: t('wizardTestHint'), editable: setTest }),
+              // dhf 的两个必填项如果留在「高级」里，用户选完模型直接点开始必然失败。
+              base.id === 'dhf'
+                ? h(Frag, null,
+                    h('div', { className: 'hyd-note' }, t('wizardDhfHint')),
+                    h(Field, { label: t('wizardArea'), value: area, editable: setArea }),
+                    h(Field, { label: t('wizardRiver'), value: river, hint: t('wizardRiverHint'), editable: setRiver }),
+                  )
+                : null,
+            ),
+            h('div', { className: 'hyd-sec-h' }, h('h2', null, t('wizardMore'))),
+            h(
+              'div',
+              { className: 'hyd-fields' },
+              h(
+                'div',
+                { className: 'hyd-field' },
+                h('span', { className: 'lab' }, t('wizardPreset')),
+                h('div', { className: 'hyd-seg' },
+                  (plan.state && Array.isArray(plan.state.presets) ? plan.state.presets : [{ preset: 'fast' }, { preset: 'precise' }]).map(function (item) {
+                    return h('button', {
+                      key: item.preset,
+                      type: 'button',
+                      className: preset === item.preset ? 'on' : '',
+                      onClick: function () { setPreset(item.preset); },
+                    }, t(item.preset === 'fast' ? 'wizardPresetFast' : 'wizardPresetPrecise'));
+                  }),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'hyd-field' },
+                h('span', { className: 'lab' }, t('wizardLoss')),
+                h('select', {
+                  className: 'hyd-select',
+                  value: loss,
+                  onChange: function (event) { setLoss(event.target.value); },
+                }, LOSS_CHOICES.map(function (item) {
+                  return h('option', { key: item.id, value: item.id }, t(item.label));
+                })),
+              ),
+              h(
+                'div',
+                { className: 'hyd-field' },
+                h('span', { className: 'lab' }, t('wizardAlgorithm')),
+                h('select', {
+                  className: 'hyd-select',
+                  value: algorithm,
+                  onChange: function (event) { setAlgorithm(event.target.value); },
+                }, ALGORITHM_CHOICES.map(function (item) {
+                  return h('option', { key: item.id, value: item.id }, t(item.label));
+                })),
+              ),
+            ),
+            h('div', { className: 'hyd-note' },
+              budget
+                ? fillText(t('wizardBudget'), { n: String(budget.plannedEvaluations) })
+                : t('wizardBudgetNone'),
+              h('span', { className: 'dim' }, ' ' + t('wizardBudgetHint')),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'hyd-btn ghost hyd-mini',
+              onClick: function () { setAdvanced(!advanced); },
+            }, t('wizardAdvanced')),
+            advanced
+              ? h(
+                  'div',
+                  { className: 'hyd-fields' },
+                  h(Field, { label: t('wizardWarmup'), value: warmup, editable: setWarmup }),
+                  h(Field, { label: t('wizardArea'), value: area, editable: setArea }),
+                  h(Field, { label: t('wizardRiver'), value: river, hint: t('wizardRiverHint'), editable: setRiver }),
+                  h(Field, { label: t('wizardParams'), value: ranges, hint: t('wizardParamsHint'), editable: setRanges }),
+                )
+              : null,
+            error ? h('div', { className: 'hyd-note' }, error) : null,
+            h('div', { className: 'hyd-note' }, fillText(
+              budget ? t('wizardSummary') : t('wizardSummaryNoBudget'),
+              {
+                dataset: dataset || '—',
+                n: String(pickedBasins.length),
+                model: base.id,
+                train: String(train || '—'),
+                test: String(test || '—'),
+                preset: preset === 'fast' ? '快速' : '精细',
+                calls: budget ? String(budget.plannedEvaluations) : '—',
+              },
+            )),
+            h('div', { className: 'hyd-confirm' },
+              h('span', null, t('btnStart') + '？'),
+              h('div', { className: 'hyd-actions' },
+                h('button', { type: 'button', className: 'hyd-btn ghost', onClick: props.onClose }, t('btnCancel')),
+                h('button', {
+                  type: 'button',
+                  className: 'hyd-btn',
+                  disabled: busy === true,
+                  onClick: submit,
+                }, busy ? t('jobRunning') : t('btnStart')),
+              ),
             ),
           ),
         );
       }
 
-      // ---- 产物 ----
+      // ---- 产物页 ----
+
+      /** 这条模型是不是「只能看、不能率定」：靠 scope 判定，不依赖模型对象上的字段。 */
+      function isExcludedModel(scope, model) {
+        if (scope === 'excluded') return true;
+        return Boolean(model && model.calibratable === false);
+      }
+
+      /** 不可率定的原因码 → 一句人话（没码就用上游给的 summary，再不行给通用句）。 */
+      function excludedReasonText(t, reason, fallback) {
+        if (reason === 'no-param-range') return t('whyNoParams');
+        if (reason === 'incompatible-signature') return t('whyIncompatible');
+        if (reason === 'output-unit-m3s') return t('whyOutputUnit');
+        if (typeof fallback === 'string' && fallback !== '') return fallback;
+        return t('whyExcluded');
+      }
+
+      function classLabel(t, value) {
+        var key = 'class' + String(value || '').charAt(0).toUpperCase() + String(value || '').slice(1);
+        var label = t(key);
+        return label === key ? String(value) : label;
+      }
+
+      function MetricList(props) {
+        var metrics = props.metrics || {};
+        var names = Object.keys(metrics);
+        if (names.length === 0) return h('div', { className: 'hyd-note dim' }, props.t('noVerdict'));
+        return h(
+          'table',
+          { className: 'hyd-table' },
+          h('tbody', null, names.map(function (name) {
+            var value = metrics[name];
+            return h('tr', { key: name },
+              h('td', null, String(name)),
+              h('td', { className: 'num' }, typeof value === 'number' ? value.toFixed(4) : '—'),
+            );
+          })),
+        );
+      }
+
+      function artifactIdOf(item) {
+        // 宿主快照里的字段是 artifactId / basins[]（不是 id / basin）——
+        // 这里集中适配一次，别在渲染里到处猜字段名。
+        return item && typeof item.artifactId === 'string' ? item.artifactId : '';
+      }
+
+      function artifactBasinsText(item) {
+        var basins = item && Array.isArray(item.basins) ? item.basins : [];
+        return basins.length === 0 ? '—' : basins.join('、');
+      }
+
+      /** 率定产物的 kind 是 `${model}-${algorithm}`，从摘要里优先取模型名。 */
+      function artifactModelOf(item) {
+        var summary = item && item.summary ? item.summary : null;
+        if (summary && typeof summary.model === 'string' && summary.model !== '') return summary.model;
+        var kind = item && typeof item.kind === 'string' ? item.kind : '';
+        var dash = kind.indexOf('-');
+        return dash > 0 ? kind.slice(0, dash) : kind;
+      }
+
+      function artifactNseOf(item) {
+        var summary = item && item.summary ? item.summary : null;
+        var metrics = summary && summary.metrics ? summary.metrics : null;
+        return metrics && typeof metrics.NSE === 'number' ? metrics.NSE : null;
+      }
 
       function ArtifactsTab(props) {
         var t = props.t;
-        var [filter, setFilter] = React.useState('all');
-        var chips = [
-          { id: 'all', label: t('navAll') },
-          { id: 'plot', label: t('navPlot') },
-          { id: 'metric', label: t('navMetric') },
-          { id: 'qc', label: t('navQc') },
-          { id: 'series', label: t('navSeries') },
-        ];
-        var showPlots = filter === 'all' || filter === 'plot';
-        var others = DEMO_OTHERS.filter(function (item) {
-          return filter === 'all' || item.group === filter;
+        var snapshot = props.snapshot;
+        var items = snapshot && snapshot.artifacts && Array.isArray(snapshot.artifacts.recent) ? snapshot.artifacts.recent : [];
+        var byClass = snapshot && snapshot.artifacts && snapshot.artifacts.byClass ? snapshot.artifacts.byClass : {};
+        var [scope, setScope] = React.useState('all');
+        var [picked, setPicked] = React.useState(null);
+        var classes = Object.keys(byClass);
+        var rows = items.filter(function (item) {
+          return scope === 'all' || item.class === scope;
         });
-        var showOthers = filter !== 'plot';
-        var empty = (showPlots ? DEMO_PLOTS.length : 0) + (showOthers ? others.length : 0) === 0;
-        return h(Frag,
-          null,
-          h(
+        var current = null;
+        if (picked !== null) {
+          current = rows.filter(function (item) { return artifactIdOf(item) === picked; })[0]
+            || items.filter(function (item) { return artifactIdOf(item) === picked; })[0]
+            || null;
+        }
+        if (!current && rows.length > 0) current = rows[0];
+        // 详情按当前选中的产物取（只读一次，切走再取）。
+        var detail = useArtifact(current ? artifactIdOf(current) : null);
+
+        var chips = [{ id: 'all', label: t('navAll') + '（' + String(items.length) + '）' }].concat(
+          classes.map(function (name) { return { id: name, label: classLabel(t, name) + '（' + String(byClass[name]) + '）' }; }),
+        );
+
+        if (items.length === 0) {
+          return h(
             'div',
-            { className: 'hyd-subnav' },
-            chips.map(function (chip) {
-              return h(
-                'button',
-                {
-                  key: chip.id,
-                  type: 'button',
-                  className: 'hyd-chip' + (filter === chip.id ? ' on' : ''),
-                  onClick: function () {
-                    setFilter(chip.id);
-                  },
-                },
-                chip.label,
-              );
-            }),
-          ),
+            { className: 'hyd-body' },
+            h('div', { className: 'hyd-empty' }, t('artifactEmpty')),
+            h('div', { className: 'hyd-note dim' }, t('artifactEmptyHint')),
+          );
+        }
+
+        // props.detail 只给静态预览用：真实路径一律走 useArtifact 拉 /artifact。
+        var info = props.detail ? props.detail : detail.state || null;
+        var result = info && info.result ? info.result : null;
+        var budget = result && result.evaluationBudget ? result.evaluationBudget : null;
+        // 宿主存的训练期是 evalWindow{start,end}，验证期是 testPeriod[2]；
+        // 面板必须把它写出来，否则「NSE 0.78」会被当成验证精度。
+        var windowText = null;
+        var evalWindow = result && result.evalWindow ? result.evalWindow : null;
+        if (evalWindow && typeof evalWindow.start === 'string' && typeof evalWindow.end === 'string') {
+          windowText = fillText(t('artifactWindow'), {
+            train: evalWindow.start + ' ~ ' + evalWindow.end,
+            test: Array.isArray(result.testPeriod) && result.testPeriod.length === 2 ? result.testPeriod.join(' ~ ') : '—',
+            n: String(result.nValid === null || result.nValid === undefined ? '—' : result.nValid),
+          });
+        }
+        return h(
+          Frag,
+          null,
+          h('div', { className: 'hyd-subnav' }, chips.map(function (chip) {
+            return h('button', {
+              key: chip.id,
+              type: 'button',
+              className: 'hyd-chip' + (scope === chip.id ? ' on' : ''),
+              onClick: function () { setScope(chip.id); },
+            }, chip.label);
+          })),
           h(
             'div',
             { className: 'hyd-body' },
-            empty ? h('div', { className: 'hyd-empty' }, t('emptyFiltered')) : null,
-            showPlots && DEMO_PLOTS.length > 0
-              ? h(
+            h(JobStrip, { t: t, jobs: props.jobs, onCancel: props.onCancel }),
+            h(
+              'div',
+              { className: 'hyd-sec' },
+              h(SectionHead, { title: t('tabArtifacts'), hint: t('sectionRecordsHint') }),
+              h(
+                'div',
+                { className: 'hyd-pane' },
+                h(
                   'div',
-                  { className: 'hyd-sec' },
-                  h(SectionHead, { title: t('sectionGallery'), hint: t('sectionGalleryHint') }),
-                  h(
-                    'div',
-                    { className: 'hyd-grid' },
-                    DEMO_PLOTS.map(function (item, index) {
-                      return h(
+                  { className: 'hyd-list' },
+                  rows.map(function (item) {
+                    var id = artifactIdOf(item);
+                    var nse = artifactNseOf(item);
+                    return h(
+                      'div',
+                      {
+                        className: 'hyd-card' + (current && artifactIdOf(current) === id ? ' on' : ''),
+                        key: id,
+                        onClick: function () { setPicked(id); },
+                      },
+                      h(
                         'div',
-                        { className: 'hyd-thumb', key: item.kind + index },
-                        h('div', { className: 'img' }),
-                        h('div', { className: 'cap' }, item.kind + ' · ' + item.basin),
-                      );
-                    }),
-                  ),
-                )
-              : null,
-            showOthers && others.length > 0
-              ? h(
-                  'div',
-                  { className: 'hyd-sec' },
-                  h(SectionHead, { title: t('sectionOthers') }),
-                  h(
-                    'div',
-                    { className: 'hyd-list' },
-                    others.map(function (item, index) {
-                      return h(
-                        'div',
-                        { className: 'hyd-card', key: item.kind + index },
-                        h('div', { className: 'main' },
-                          h('div', { className: 'line1' }, h('span', { className: 'hyd-tag' }, item.kind), h('span', null, item.title)),
-                          h('div', { className: 'line2' }, item.sub),
+                        { className: 'main' },
+                        h(
+                          'div',
+                          { className: 'line1' },
+                          h('span', { className: 'hyd-tag' }, classLabel(t, item.class)),
+                          h('b', null, item.class === 'calibration' ? artifactModelOf(item) : String(item.dataset || '—')),
+                          h('span', { className: 'hyd-mono' }, artifactBasinsText(item)),
                         ),
-                        h('div', { className: 'hyd-when' }, item.when),
-                      );
-                    }),
-                  ),
-                )
-              : null,
+                        h(
+                          'div',
+                          { className: 'line2' },
+                          nse === null ? null : h('span', { className: 'hyd-nse' }, 'NSE ' + nse.toFixed(2)),
+                          h('span', null, String(item.dataset || '') + ' · ' + formatBytesText(item.bytes)),
+                        ),
+                      ),
+                      h('div', { className: 'hyd-when' }, String(item.createdAt || '').slice(0, 16).replace('T', ' ')),
+                    );
+                  }),
+                ),
+                current
+                  ? h(
+                      'div',
+                      { className: 'hyd-detail' },
+                      h(
+                        'div',
+                        { className: 'hyd-detail-h' },
+                        h('b', null, current.class === 'calibration' ? artifactModelOf(current) : classLabel(t, current.class)),
+                        h('span', { className: 'hyd-tag' }, String(current.kind || '')),
+                        h('span', { className: 'hyd-mono' }, artifactBasinsText(current)),
+                      ),
+                      info === null
+                        ? h('div', { className: 'hyd-note dim' }, t('artifactLoading'))
+                        : info.error
+                          ? h('div', { className: 'hyd-note' }, String(info.error))
+                          : h(
+                              Frag,
+                              null,
+                              h('div', { className: 'hyd-fields' },
+                                h(Field, { label: t('wizardPickDataset'), value: String(current.dataset || '—'), mono: true }),
+                                h(Field, { label: t('artifactIdLabel'), value: artifactIdOf(current), mono: true }),
+                              ),
+                              windowText === null
+                                ? null
+                                : h('div', { className: 'hyd-note dim' },
+                                    windowText,
+                                    budget && typeof budget.converged === 'boolean'
+                                      ? h('span', { className: 'hyd-tag' }, budget.converged ? t('artifactConverged') : t('artifactNotConverged'))
+                                      : null,
+                                  ),
+                              // warnings 放在指标前面：先看「哪里不对劲」比先看 9 个小数更要紧。
+                              Array.isArray(info.warnings) && info.warnings.length > 0
+                                ? h(Frag, null,
+                                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('artifactWarnings'))),
+                                    h('div', { className: 'hyd-list' }, info.warnings.map(function (text, index) {
+                                      return h('div', { className: 'hyd-note', key: String(index) }, String(text));
+                                    })),
+                                  )
+                                : null,
+                              // 注意：这里的指标是**训练期**拟合值。参数就是在这一段上调出来的，
+                              // 所以它系统性偏乐观；不写清楚，用户会把它当成验证精度。
+                              result && result.metrics
+                                ? h(Frag, null,
+                                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('artifactTrainMetrics'))),
+                                    h(MetricList, { t: t, metrics: result.metrics }),
+                                  )
+                                : null,
+                              result && budget
+                                ? h('div', { className: 'hyd-note' }, fillText(t('artifactBudgets'), {
+                                    planned: String(budget.plannedEvaluations ?? '—'),
+                                    actual: String(budget.evaluations ?? '—'),
+                                  }))
+                                : null,
+                              result && result.bestParams
+                                ? h(Frag, null,
+                                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('artifactParams'))),
+                                    h(
+                                      'table',
+                                      { className: 'hyd-table' },
+                                      h('tbody', null, Object.keys(result.bestParams).map(function (name) {
+                                        var value = result.bestParams[name];
+                                        return h('tr', { key: name },
+                                          h('td', null, h('span', { className: 'hyd-mono' }, name)),
+                                          h('td', { className: 'num' }, typeof value === 'number' ? String(Number(value.toFixed(4))) : String(value)),
+                                        );
+                                      })),
+                                    ),
+                                  )
+                                : null,
+                              Array.isArray(info.files) && info.files.length > 0
+                                ? h(Frag, null,
+                                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('artifactFiles'))),
+                                    h(
+                                      'table',
+                                      { className: 'hyd-table' },
+                                      h('tbody', null, info.files.map(function (file) {
+                                        return h('tr', { key: String(file.name || '') },
+                                          h('td', null, h('span', { className: 'hyd-mono' }, String(file.name || ''))),
+                                          h('td', { className: 'num' }, formatBytesText(file.bytes)),
+                                        );
+                                      })),
+                                    ),
+                                  )
+                                : h('div', { className: 'hyd-note dim' }, t('artifactFilesNone')),
+                              current.class === 'calibration' && props.onEvaluate
+                                ? h(Frag, null,
+                                    h('button', {
+                                      type: 'button',
+                                      className: 'hyd-btn',
+                                      disabled: props.evaluating === true,
+                                      onClick: function () { props.onEvaluate(artifactIdOf(current)); },
+                                    }, props.evaluating === true ? t('jobRunning') : t('artifactEvaluate')),
+                                    h('div', { className: 'hyd-note dim' }, t('artifactEvaluateHint')),
+                                  )
+                                : null,
+                            ),
+                    )
+                  : h('div', { className: 'hyd-detail' }, h('div', { className: 'hyd-note dim' }, t('artifactPick'))),
+              ),
+            ),
           ),
         );
       }
@@ -2571,6 +3561,104 @@ function publicAliasOf(value) {
         return null;
       }
 
+      function useCatalog() {
+        var [state, setState] = React.useState(null);
+        React.useEffect(function () {
+          if (!hasFetch()) return undefined;
+          var alive = true;
+          apiGet('/models')
+            .then(function (body) {
+              if (alive) setState(body && body.models ? body.models : null);
+            })
+            .catch(function () {
+              if (alive) setState(null);
+            });
+          return function () { alive = false; };
+        }, []);
+        return state;
+      }
+
+      function useModelParams() {
+        var [state, setState] = React.useState({});
+        function ensure(id) {
+          if (!id || !hasFetch()) return;
+          setState(function (prev) {
+            if (prev[id] !== undefined) return prev;
+            var next = Object.assign({}, prev);
+            next[id] = null;
+            return next;
+          });
+          apiGet('/model-params?model=' + encodeURIComponent(id))
+            .then(function (body) {
+              setState(function (prev) {
+                var next = Object.assign({}, prev);
+                next[id] = (body && body.params) || { parameters: [] };
+                return next;
+              });
+            })
+            .catch(function (error) {
+              setState(function (prev) {
+                var next = Object.assign({}, prev);
+                next[id] = { error: String(error && error.message ? error.message : error), parameters: [] };
+                return next;
+              });
+            });
+        }
+        return { state: state, ensure: ensure };
+      }
+
+      // 率定计划：数据集 + 模型确定后取一次（真实时间范围派生 + 各档位预算）。
+      function useCalibrationPlan(dataset, model) {
+        var [state, setState] = React.useState(null);
+        React.useEffect(function () {
+          if (!dataset || !model || !hasFetch()) {
+            setState(null);
+            return undefined;
+          }
+          var alive = true;
+          setState(null);
+          apiGet('/calibration-plan?dataset=' + encodeURIComponent(dataset) + '&model=' + encodeURIComponent(model))
+            .then(function (body) {
+              if (alive) setState((body && body.plan) || null);
+            })
+            .catch(function () {
+              if (alive) setState(null);
+            });
+          return function () { alive = false; };
+        }, [dataset, model]);
+        return { state: state };
+      }
+
+      // 产物详情：只读一次，切到别的产物再取。
+      function useArtifact(id) {
+        var [state, setState] = React.useState(null);
+        React.useEffect(function () {
+          if (!id || !hasFetch()) {
+            setState(null);
+            return undefined;
+          }
+          var alive = true;
+          setState(null);
+          apiGet('/artifact?id=' + encodeURIComponent(id))
+            .then(function (body) {
+              if (!alive) return;
+              var artifact = body && body.artifact ? body.artifact : null;
+              var meta = artifact && artifact.meta ? artifact.meta : {};
+              var extra = meta.extra && meta.extra.result ? meta.extra.result : {};
+              setState({
+                files: artifact && Array.isArray(artifact.files) ? artifact.files : [],
+                result: extra,
+                warnings: Array.isArray(extra.warnings) ? extra.warnings : [],
+              });
+            })
+            .catch(function (error) {
+              if (alive) setState({ error: String(error && error.message ? error.message : error), result: null, warnings: [], files: [] });
+            });
+          return function () { alive = false; };
+        }, [id]);
+        return { state: state };
+      }
+
       // ---- 外壳 ----
 
       function App() {
@@ -2595,6 +3683,48 @@ function publicAliasOf(value) {
         var check = useCheck(function () {
           void live.refresh();
         });
+        var catalog = useCatalog();
+        var modelParams = useModelParams();
+        // 有任务在跑就快一点轮询（5 秒），否则 10 秒够了。
+        var jobs = snapshot && Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+        var running = jobs.filter(function (job) { return job.status === 'running'; }).length;
+        React.useEffect(function () {
+          if (running === 0) return undefined;
+          var timer = setInterval(function () {
+            void live.refresh();
+          }, 5000);
+          return function () {
+            clearInterval(timer);
+          };
+        }, [running]);
+        var startCalibration = function (payload) {
+          return apiPost('/calibrate', payload).then(function (body) {
+            void live.refresh();
+            return body && body.job ? body.job : null;
+          });
+        };
+        var [evaluatingId, setEvaluatingId] = React.useState(null);
+        var startEvaluate = function (artifactId) {
+          setEvaluatingId(artifactId);
+          return apiPost('/evaluate', { artifactId: artifactId })
+            .then(function () {
+              setEvaluatingId(null);
+              void live.refresh();
+            })
+            .catch(function (error) {
+              setEvaluatingId(null);
+              console.warn('[hydrosystem] 评估没能启动：', error);
+            });
+        };
+        var cancelCalibration = function (jobId) {
+          return apiPost('/calibrate-cancel', { jobId: jobId })
+            .then(function () {
+              void live.refresh();
+            })
+            .catch(function (error) {
+              console.warn('[hydrosystem] 取消失败：', error);
+            });
+        };
         // 只有静态预览（没有 fetch）才显示演示数据；真实环境里没连上就是空的，
         // 宁可显示「没连上」也不编造数据集。
         var datasets =
@@ -2612,7 +3742,15 @@ function publicAliasOf(value) {
 
         var stats = [
           { value: snapshot !== null ? String(datasets.length) : hasFetch() ? '—' : String(DEMO_DATASETS.length), label: t('kpiDatasets') },
-          { value: snapshot !== null ? String(0) : hasFetch() ? '—' : String(DEMO_CALIBRATIONS.length), label: t('kpiCalibs') },
+          {
+            value:
+              snapshot !== null
+                ? String((snapshot.artifacts && snapshot.artifacts.byClass && snapshot.artifacts.byClass.calibration) || 0)
+                : hasFetch()
+                  ? '—'
+                  : String(DEMO_CALIBRATIONS.length),
+            label: t('kpiCalibs'),
+          },
           { value: snapshot !== null ? String(snapshot.artifacts.total) : hasFetch() ? '—' : String(DEMO_PLOTS.length + DEMO_OTHERS.length), label: t('kpiArtifacts') },
         ];
 
@@ -2709,12 +3847,31 @@ function publicAliasOf(value) {
                 offline: live.state.error === 'no-fetch' || (!hasFetch()),
               })
             : null,
-          tab === 'calib' ? h(CalibrationTab, { t: t }) : null,
-          tab === 'artifacts' ? h(ArtifactsTab, { t: t }) : null,
+          tab === 'calib'
+            ? h(CalibrationTab, {
+                t: t,
+                catalog: catalog,
+                env: snapshot ? snapshot.env : null,
+                datasets: datasets,
+                jobs: jobs,
+                modelParams: modelParams,
+                onStart: startCalibration,
+                onCancel: cancelCalibration,
+              })
+            : null,
+          tab === 'artifacts'
+            ? h(ArtifactsTab, {
+                t: t,
+                snapshot: snapshot,
+                jobs: jobs,
+                onCancel: cancelCalibration,
+                onEvaluate: startEvaluate,
+                evaluating: evaluatingId !== null,
+              })
+            : null,
         );
       }
 
-      // 侧栏图标：只有水纹，尺寸由宿主给（ownerProps.size）。
       function SideGlyph(props) {
         return h(WaterWaves, { size: props && props.size ? props.size : 18 });
       }
@@ -2913,6 +4070,18 @@ function publicAliasOf(value) {
           domains: DEMO_DOMAINS,
         },
         dialog: DataDialog,
+        models: MODEL_SHAPES,
+        CalibrationTab: CalibrationTab,
+        CalibrationWizard: CalibrationWizard,
+        ArtifactsTab: ArtifactsTab,
+        ModelShape: ModelShape,
+        classLabel: classLabel,
+        artifactIdOf: artifactIdOf,
+        artifactBasinsText: artifactBasinsText,
+        artifactModelOf: artifactModelOf,
+        artifactNseOf: artifactNseOf,
+        excludedReasonText: excludedReasonText,
+        isExcludedModel: isExcludedModel,
         apiBase: API_BASE,
         startAgentPrompt: startAgentPrompt,
         setSessionStarter: setSessionStarter,

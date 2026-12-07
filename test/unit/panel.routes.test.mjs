@@ -129,15 +129,35 @@ async function callCheck(h, service, reqOptions = {}) {
   }
 }
 
-test('TC-18-10 两个端点挂在前缀上：快照是 resource、核查是 handler', () => {
+test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => {
   const h = harness()
   const dispose = registerPanelRoutes({ ctx: h.ctx, service: stubService, io })
   assert.equal(API_PREFIX, '/hydrosystem/api')
-  assert.deepEqual(Array.from(h.routes.keys()).sort(), ['/hydrosystem/api/check', '/hydrosystem/api/snapshot'])
-  assert.equal(typeof h.route('/hydrosystem/api/snapshot').resource, 'function')
-  assert.equal(h.route('/hydrosystem/api/snapshot').handler, undefined)
-  assert.equal(typeof h.route('/hydrosystem/api/check').handler, 'function')
-  assert.equal(h.route('/hydrosystem/api/check').resource, undefined)
+  const READ_PATHS = [
+    '/hydrosystem/api/snapshot',
+    '/hydrosystem/api/models',
+    '/hydrosystem/api/model-params',
+    '/hydrosystem/api/model-check',
+    '/hydrosystem/api/basins',
+    '/hydrosystem/api/calibration-plan',
+    '/hydrosystem/api/artifact',
+  ]
+  const WRITE_PATHS = [
+    '/hydrosystem/api/check',
+    '/hydrosystem/api/calibrate',
+    '/hydrosystem/api/calibrate-cancel',
+    '/hydrosystem/api/evaluate',
+  ]
+  assert.deepEqual(Array.from(h.routes.keys()).sort(), [...READ_PATHS, ...WRITE_PATHS].sort())
+  // 读端点走 resource（宿主只把 GET/HEAD 交给它）；写端点必须走 handler（自己读 body）。
+  for (const path of READ_PATHS) {
+    assert.equal(typeof h.route(path).resource, 'function', `${path} 应该是 resource`)
+    assert.equal(h.route(path).handler, undefined, `${path} 不该走 handler`)
+  }
+  for (const path of WRITE_PATHS) {
+    assert.equal(typeof h.route(path).handler, 'function', `${path} 应该是 handler`)
+    assert.equal(h.route(path).resource, undefined, `${path} 不该走 resource`)
+  }
   assert.equal(typeof dispose, 'function')
   dispose()
   assert.equal(h.routes.size, 0, '卸载必须撤掉路由，否则插件重载会撞 duplicate path')
@@ -274,4 +294,194 @@ test('TC-18-19 核查业务错误按语义选状态码：ENV_NOT_READY 503、INV
   const broken = await callCheck(harness(), brokenService, { body: '{}' })
   assert.equal(broken.status, 500)
   assert.equal(broken.body.error.code, 'INTERNAL')
+})
+/* ------------------------------------------------------------------ *
+ * TC-22-*：模型 / 率定 / 产物端点
+ * ------------------------------------------------------------------ */
+
+/**
+ * 造一个带全部新方法的 service 替身。
+ * @param {Record<string, Function>} [overrides]
+ */
+function fullService(overrides = {}) {
+  return {
+    snapshot: stubService.snapshot,
+    checkDataset: stubService.checkDataset,
+    async models() {
+      return { models: [{ id: 'gr4j' }], excluded: [], ready: true }
+    },
+    async modelParams(model) {
+      return { model, parameters: [{ name: 'x1', min: 100, max: 1200 }] }
+    },
+    async modelCheck() {
+      return { ready: true }
+    },
+    async basins(dataset, limit) {
+      return { dataset, ids: ['b1', 'b2'], total: 2, limit }
+    },
+    async calibrationPlan(dataset, model) {
+      return { dataset, model: model ?? null, periods: { ok: true } }
+    },
+    async artifactDetail(id) {
+      return { artifactId: id, meta: { extra: { result: { metrics: { NSE: 0.72 } } } }, files: [] }
+    },
+    async startCalibration(payload) {
+      return { id: 'cal-1', status: 'running', dataset: payload.dataset, model: payload.model, basins: payload.basins ?? [] }
+    },
+    async startEvaluate(artifactId) {
+      return { ok: true, id: 'ev-1', kind: 'evaluate', artifactId }
+    },
+    async cancelCalibration(jobId) {
+      return { ok: true, jobId }
+    },
+    ...overrides,
+  }
+}
+
+/**
+ * 调一个读端点（resource 形式）。
+ * @param {any} h
+ * @param {string} path
+ * @param {string} [query]
+ */
+async function callRead(h, path, query = '') {
+  return h.route(`${API_PREFIX}${path}`).resource(
+    new Request(`http://127.0.0.1:5000${API_PREFIX}${path}${query}`),
+  )
+}
+
+/**
+ * 调一个写端点（handler 形式）。
+ * @param {any} h
+ * @param {string} path
+ * @param {any} body
+ */
+async function callWrite(h, path, body) {
+  const res = fakeRes()
+  await h.route(`${API_PREFIX}${path}`).handler(
+    fakeReq({ method: 'POST', url: `${API_PREFIX}${path}`, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+    res,
+  )
+  return { status: res.out.status, body: res.out.body === '' ? null : JSON.parse(res.out.body) }
+}
+
+test('TC-22-01 GET /models 与 /model-params 透传到 service（query 正确解析）', async () => {
+  const h = harness()
+  registerPanelRoutes({ ctx: h.ctx, service: fullService(), io })
+
+  const models = await (await callRead(h, '/models')).json()
+  assert.equal(models.ok, true)
+  assert.equal(models.models.models[0].id, 'gr4j')
+
+  const params = await (await callRead(h, '/model-params', '?model=xaj')).json()
+  assert.equal(params.ok, true)
+  assert.equal(params.params.model, 'xaj')
+})
+
+test('TC-22-02 GET /basins 与 /calibration-plan 的 query 都进 service', async () => {
+  const h = harness()
+  registerPanelRoutes({ ctx: h.ctx, service: fullService(), io })
+
+  const basins = await (await callRead(h, '/basins', '?dataset=camels_us&limit=50')).json()
+  assert.equal(basins.basins.dataset, 'camels_us')
+  assert.equal(basins.basins.limit, 50)
+
+  const plan = await (await callRead(h, '/calibration-plan', '?dataset=camels_us&model=gr4j')).json()
+  assert.equal(plan.plan.model, 'gr4j')
+})
+
+test('TC-22-03 GET /artifact：合法 id 返回详情，非法 id 的 INVALID_INPUT → 400', async () => {
+  const h = harness()
+  registerPanelRoutes({
+    ctx: h.ctx,
+    service: fullService({
+      async artifactDetail(id) {
+        if (id === 'bad') throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '产物 id 不合法。')
+        return { artifactId: id, meta: { extra: { result: { metrics: { NSE: 0.72 } } } }, files: [] }
+      },
+    }),
+    io,
+  })
+
+  const ok = await (await callRead(h, '/artifact', '?id=demo/b1/calibration/run-deadbeef')).json()
+  assert.equal(ok.ok, true)
+  assert.equal(ok.artifact.meta.extra.result.metrics.NSE, 0.72)
+
+  const bad = await callRead(h, '/artifact', '?id=bad')
+  assert.equal(bad.status, 400)
+  assert.equal((await bad.json()).error.code, 'INVALID_INPUT')
+})
+
+test('TC-22-04 POST /calibrate 启动任务；POST /calibrate-cancel 取消（都走 handler）', async () => {
+  const h = harness()
+  registerPanelRoutes({ ctx: h.ctx, service: fullService(), io })
+
+  const started = await callWrite(h, '/calibrate', { model: 'gr4j', dataset: 'camels_us', basins: ['b1'] })
+  assert.equal(started.status, 200)
+  assert.equal(started.body.ok, true)
+  assert.equal(started.body.job.status, 'running')
+
+  const cancelled = await callWrite(h, '/calibrate-cancel', { jobId: 'cal-1' })
+  assert.equal(cancelled.status, 200)
+  assert.deepEqual(cancelled.body.result, { ok: true, jobId: 'cal-1' })
+})
+
+test('TC-22-05 写端点并发上限（BUSY）→ 400 且带人说清楚的原因', async () => {
+  const h = harness()
+  registerPanelRoutes({
+    ctx: h.ctx,
+    service: fullService({
+      async startCalibration() {
+        throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '已有 2 个率定在跑（上限 2）。请等一个完成，或取消后再启动。')
+      },
+    }),
+    io,
+  })
+  const result = await callWrite(h, '/calibrate', { model: 'gr4j', dataset: 'camels_us' })
+  assert.equal(result.status, 400)
+  assert.match(result.body.error.message, /上限 2/)
+})
+
+test('TC-22-05b /evaluate 用 artifactId 起一个评估任务（不是重跑率定）', async () => {
+  const h = harness()
+  let seen = null
+  registerPanelRoutes({
+    ctx: h.ctx,
+    service: fullService({
+      async startEvaluate(artifactId) {
+        seen = artifactId
+        return { ok: true, id: 'ev-1', kind: 'evaluate' }
+      },
+    }),
+    io,
+  })
+  const result = await callWrite(h, '/evaluate', { artifactId: 'camels_us__01013500__calibration__gr4j-1a2b3c4d' })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.ok, true)
+  assert.equal(result.body.job.kind, 'evaluate')
+  assert.equal(seen, 'camels_us__01013500__calibration__gr4j-1a2b3c4d')
+})
+
+test('TC-22-06 读端点不接受 POST（405），写端点不接受 GET（405）', async () => {
+  const h = harness()
+  registerPanelRoutes({ ctx: h.ctx, service: fullService(), io })
+
+  const readAsPost = await h.route(`${API_PREFIX}/models`).resource(
+    new Request(`http://127.0.0.1:5000${API_PREFIX}/models`, { method: 'POST' }),
+  )
+  assert.equal(readAsPost.status, 405)
+
+  const writeAsGet = fakeRes()
+  await h.route(`${API_PREFIX}/calibrate`).handler(fakeReq({ method: 'GET', url: `${API_PREFIX}/calibrate`, body: '' }), writeAsGet)
+  assert.equal(writeAsGet.out.status, 405)
+})
+
+test('TC-22-07 跨站请求被守门挡在所有端点上（读与写同样）', async () => {
+  const h = harness({ reject: () => '这个请求不是来自本机 DSH 页面，已拒绝。' })
+  registerPanelRoutes({ ctx: h.ctx, service: fullService(), io })
+
+  const read = await callRead(h, '/models')
+  assert.equal(read.status, 403)
+  const write = await callWrite(h, '/calibrate', {})
+  assert.equal(write.status, 403)
 })

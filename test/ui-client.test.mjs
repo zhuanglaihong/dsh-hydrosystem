@@ -743,3 +743,165 @@ test('TC-17-21 新会话落在当前工作区、用标准模式', () => {
   assert.match(SOURCE, /workspaceId: resolved, agentPreset: AGENT_PRESET/)
   assert.match(SOURCE, /cwd: projectPath, agentPreset: AGENT_PRESET/)
 })
+
+/* ------------------------------------------------------------------ *
+ * TC-17-21…24：模型页与产物页（第七轮）
+ * ------------------------------------------------------------------ */
+
+/** 把 createElement 树摊平成字符串，便于断言「这句话出现在页面上」。 */
+function flatten(node) {
+  if (node === null || node === undefined || node === false) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(flatten).join(' ')
+  if (typeof node === 'object' && node.props) {
+    // 假 React 的 createElement 把子节点放在 node.children（不是 props.children）。
+    return [
+      flatten(node.children),
+      Object.values(node.props).filter((v) => typeof v === 'string').join(' '),
+    ].join(' ')
+  }
+  return ''
+}
+
+test('TC-17-21 结构示意图：10 个可率定模型都有模块链，且内容说人话（不是变量名堆）', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  const calibratable = [
+    'gr4j', 'xaj', 'xaj_mz', 'gr1a', 'gr2m', 'gr3j', 'gr5j', 'gr6j', 'hymod', 'dhf',
+  ];
+  for (const id of calibratable) {
+    assert.ok(app.models[id], `模型 ${id} 缺结构示意`);
+    assert.ok(app.models[id].main.length >= 4, `模型 ${id} 的模块链太短`);
+  }
+  const gr4j = flatten(app.ModelShape({ t: app.t, model: 'gr4j' }));
+  assert.match(gr4j, /降水/);
+  assert.match(gr4j, /单位线/);
+  assert.match(gr4j, /径流/);
+  // 未知模型不画（宁可空着，也不要画一张假的图）。
+  assert.equal(app.ModelShape({ t: app.t, model: 'no_such_model' }), null);
+});
+
+test('TC-17-22 模型页接的是 Host 真实接口：目录、参数范围、计划、启动、取消', () => {
+  assert.match(SOURCE, /apiGet\('\/models'\)/);
+  assert.match(SOURCE, /apiGet\('\/model-params\?model=' \+ encodeURIComponent\(id\)\)/);
+  assert.match(SOURCE, /apiGet\('\/calibration-plan\?dataset=' \+ encodeURIComponent\(dataset\)/);
+  assert.match(SOURCE, /apiPost\('\/calibrate', payload\)/);
+  assert.match(SOURCE, /apiPost\('\/calibrate-cancel', \{ jobId: jobId \}\)/);
+  // 预算与档位来自 Host（不许 client 自己写死 1800 这类数字）。
+  assert.doesNotMatch(SOURCE, /plannedEvaluations\s*[:=]\s*\d{3,}/);
+  assert.match(SOURCE, /budget\.plannedEvaluations/);
+});
+
+test('TC-17-23 率定向导：必填只三件套，默认值能直接跑；高级项全部折叠', () => {
+  const { module } = loadClient();
+  const zh = module.__test.strings.zh;
+  for (const key of ['wizardPickModel', 'wizardPickDataset', 'wizardPickBasin', 'wizardTrain', 'wizardTest']) {
+    assert.ok(zh[key], `缺文案 ${key}`);
+  }
+  // 提交体的字段名必须与工具参数一致（否则 Host 侧校验会全红）。
+  assert.match(SOURCE, /trainPeriod: trainPeriod/);
+  assert.match(SOURCE, /testPeriod: testPeriod/);
+  assert.match(SOURCE, /basins: pickedBasins/);
+  assert.match(SOURCE, /preset: preset/);
+  assert.match(SOURCE, /loss: loss/);
+  assert.match(SOURCE, /algorithm: algorithm/);
+  // 高级项（预热/面积/河道/参数范围）只在展开后渲染。
+  assert.match(SOURCE, /advanced\s*\?\s*h\(\s*'div'/);
+  assert.match(SOURCE, /wizardMaxBasins/);
+});
+
+test('TC-17-24 产物页：指标/参数/注意事项/文件四块，缺数据时显示「没有判定」', () => {
+  const { module } = loadClient();
+  const zh = module.__test.strings.zh;
+  for (const key of ['artifactMetrics', 'artifactParams', 'artifactWarnings', 'artifactFiles', 'artifactEmpty', 'noVerdict']) {
+    assert.ok(zh[key], `缺文案 ${key}`);
+  }
+  assert.match(SOURCE, /apiGet\('\/artifact\?id=' \+ encodeURIComponent\(id\)\)/);
+  // 指标标题必须写明是训练期：参数就是在这一段上调的，数字系统性偏乐观。
+  assert.ok(zh.artifactTrainMetrics.includes('训练期'), '指标标题要写明训练期');
+  assert.match(SOURCE, /result\.metrics/);
+  assert.match(SOURCE, /result\.bestParams/);
+  assert.match(SOURCE, /info\.warnings/);
+  // warnings 必须排在指标之前（先看哪里不对劲，再看好不好）——只在产物页函数体里比。
+  const artifactsBody = SOURCE.slice(SOURCE.indexOf('function ArtifactsTab(props)'), SOURCE.indexOf('function hasFetch()'));
+  assert.ok(
+    artifactsBody.indexOf("t('artifactWarnings')") < artifactsBody.indexOf("t('artifactTrainMetrics')"),
+    '注意事项要排在指标前面',
+  );
+  // 产物分类标签本地化（不能把 calibration 这种英文直接怼到界面上）。
+  assert.equal(module.__test.classLabel(module.__test.t, 'calibration'), '率定');
+});
+
+test('TC-17-25 环境没就绪时，模型页明确说原因并禁用「开始率定」，不给出假按钮', () => {
+  const { module } = loadClient();
+  const zh = module.__test.strings.zh;
+  assert.ok(zh.envNotReady.includes('不能率定'), '要先说清为什么不能点');
+  assert.ok(zh.envNotReadyHint.length > 0, '还要说怎么才能点上');
+  assert.match(SOURCE, /var envReady = env === null \? true : env\.ready === true;/);
+  assert.match(SOURCE, /className: 'hyd-btn hyd-mini', disabled: true \}, t\('btnCalibrate'\)/);
+  // 不可率定的模型只给一句人话原因，不给按钮（靠 scope 判定，不依赖模型对象上有没有 calibratable 字段）。
+  assert.match(SOURCE, /var excludedHere = isExcludedModel\(scope, current\);/);
+});
+
+test('TC-17-26 产物列表按宿主真实字段适配：artifactId / basins[]（不是 id / basin）', () => {
+  const { module } = loadClient();
+  const { artifactIdOf, artifactBasinsText, artifactModelOf, artifactNseOf } = module.__test;
+  // 与 src/artifacts/store.js 的 list() 同形。
+  const item = {
+    artifactId: 'camels_us__01013500__calibration__gr4j-1a2b3c4d',
+    path: '/artifacts/camels_us/01013500/calibration/gr4j-1a2b3c4d',
+    class: 'calibration',
+    kind: 'gr4j-SCE_UA',
+    dataset: 'camels_us',
+    basins: ['01013500'],
+    createdAt: '2026-12-07T01:00:00.000Z',
+    bytes: 4096,
+    files: [{ name: 'calibration.json', bytes: 4096 }],
+    summary: { model: 'gr4j', algorithm: 'SCE_UA', preset: 'fast', metrics: { NSE: 0.7812, KGE: null, RMSE: 1.2 }, converged: true, diverged: false },
+  };
+  assert.equal(artifactIdOf(item), item.artifactId);
+  assert.equal(artifactBasinsText(item), '01013500');
+  assert.equal(artifactModelOf(item), 'gr4j');
+  assert.equal(artifactNseOf(item), 0.7812);
+  // 没有 summary 时退回 kind 前缀（kind 是 `${model}-${algorithm}`）。
+  assert.equal(artifactModelOf({ artifactId: 'x', kind: 'xaj_mz-SCE_UA' }), 'xaj_mz');
+  assert.equal(artifactNseOf({ artifactId: 'x', kind: 'gr4j-SCE_UA' }), null);
+  assert.equal(artifactBasinsText({ artifactId: 'x', basins: [] }), '—');
+  // 空对象不能抛，也不能编出 id。
+  assert.equal(artifactIdOf({}), '');
+  assert.equal(artifactIdOf(null), '');
+})
+
+test('TC-17-27 不可率定模型不给「开始率定」按钮，改为一句人话原因', () => {
+  const { module } = loadClient();
+  const { isExcludedModel, excludedReasonText, t } = module.__test;
+  // 关键：excluded 项没有 calibratable 字段，必须靠 scope 判定，否则按钮会漏出来。
+  assert.equal(isExcludedModel('excluded', { id: 'xaj_slw' }), true);
+  assert.equal(isExcludedModel('calibratable', { id: 'gr4j', nParams: 4 }), false);
+  assert.equal(isExcludedModel('calibratable', { id: 'x', calibratable: false }), true);
+  assert.equal(excludedReasonText(t, 'no-param-range', ''), t('whyNoParams'));
+  assert.equal(excludedReasonText(t, 'incompatible-signature', ''), t('whyIncompatible'));
+  assert.equal(excludedReasonText(t, 'output-unit-m3s', ''), t('whyOutputUnit'));
+  assert.equal(excludedReasonText(t, undefined, '上游的一句话'), '上游的一句话');
+  assert.equal(excludedReasonText(t, undefined, ''), t('whyExcluded'));
+  // 结构图只对画得出的模型渲染标题（否则会出现只有标题的空块）。
+  assert.equal(module.__test.models.semi_xaj, undefined);
+})
+
+test('TC-17-28 率定向导：流域可搜索/可手输，提交前给一句「将要跑什么」', () => {
+  const { module } = loadClient();
+  const zh = module.__test.strings.zh;
+  assert.match(SOURCE, /wizardBasinQuery/);
+  assert.match(SOURCE, /typedBasins/);
+  // 不能再把「只列前 40 个」当唯一入口。
+  assert.ok(!/basins\.slice\(0, 40\)\.map\(function \(id\)/.test(SOURCE), '流域列表不能只截前 40 个当入口');
+  assert.ok(zh.wizardSummary.includes('流域'));
+  assert.ok(zh.wizardSummary.includes('训练'));
+  assert.ok(zh.wizardSummary.includes('验证'));
+  // dhf 的两个必填项必须在第一层出现（条件是模型 id）。
+  assert.match(SOURCE, /base\.id === 'dhf'/);
+  // 档位与目标函数不能再把英文代号怼到按钮上。
+  assert.ok(zh.wizardPresetFast.includes('快速'));
+  assert.ok(zh.wizardLossNSE.includes('NSE'));
+  assert.match(SOURCE, /LOSS_CHOICES/);
+})

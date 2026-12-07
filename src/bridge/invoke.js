@@ -71,6 +71,16 @@ export async function invokePython(options) {
   assertNonEmpty('artifactDir', artifactDir)
   if (!io) throw new HydroToolError(ERROR_CODES.INTERNAL, 'invoke 缺少 io 注入')
 
+  // 预检取消（审阅 P0-3）：signal 已经 aborted 时，'abort' 事件不会再触发，
+  // 若照常起子进程它会跑满整个率定才结束。这里在分配目录/起进程**之前**即抛，
+  // 已取消的任务一个子进程都不起。
+  if (signal?.aborted === true) {
+    throw new HydroToolError(ERROR_CODES.INTERNAL, '执行已取消', {
+      retryable: true,
+      details: { operation, cancelled: true },
+    })
+  }
+
   // 先分配目录再进入 try：目录一旦创建，就必须在 finally 里回收。
   const dir = await io.fs.mkdtemp('dsh-hydro-')
   try {

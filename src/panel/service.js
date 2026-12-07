@@ -18,6 +18,7 @@
  * @module dsh-hydrosystem/panel/service
  */
 
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ERROR_CODES, HydroToolError } from '../bridge/errors.js'
@@ -31,6 +32,10 @@ import {
 import { handleCatalogAction } from '../packages/hydrodataset/tools/catalog.logic.js'
 import { handleDatasetAction } from '../packages/hydrodataset/tools/dataset.logic.js'
 import { handleInspect } from '../packages/hydroutils/tools/inspect.logic.js'
+import { handleModelAction } from '../packages/hydromodel/tools/model.logic.js'
+import { handleCalibrate, handleEvaluate } from '../packages/hydromodel/tools/run.logic.js'
+import { createJobManager } from './jobs.js'
+import { derivePeriods, estimateBudget, modelCatalog, validatePeriods } from './calibration-plan.js'
 
 /** 核查默认时间窗：足够宽以覆盖绝大多数水文数据集；物化时会裁到真实交集。 */
 const DEFAULT_CHECK_RANGE = Object.freeze(['1900-01-01', '2030-12-31'])
@@ -49,6 +54,8 @@ const INSPECT_SCRIPT = fileURLToPath(new URL('../packages/hydroutils/python/insp
  * @property {{collect: () => Promise<any>}} data - 数据层核查（与 hydro_workspace 同源）。
  * @property {{list: (filter?: Record<string, unknown>) => Promise<any>}} artifacts - 产物库。
  * @property {(script: string, params: Record<string, unknown>, options?: Record<string, unknown>) => Promise<any>} [invoke] - Python 调用器（核查需要）。
+ * @property {any} [hydromodel] - 率定内核（createHydromodelCore）：env/datasets/artifacts/runDeps/invoker/pathsFor。
+ * @property {string} [jobsDir] - 率定任务持久化目录（绝对路径）。
  * @property {{warn: Function}} [logger]
  */
 
@@ -56,13 +63,44 @@ const INSPECT_SCRIPT = fileURLToPath(new URL('../packages/hydroutils/python/insp
  * 建立面板服务。
  *
  * @param {PanelServiceInput} input
- * @returns {{snapshot: () => Promise<any>, checkDataset: (params: Record<string, unknown>) => Promise<any>, dispose: () => void}}
  */
 export function createPanelService(input) {
-  const { config, io, env, data, artifacts, invoke } = input
+  const { config, io, env, data, artifacts, invoke, hydromodel, jobsDir } = input
   let disposed = false
 
   const datasetDeps = { config, io }
+
+  // 率定任务管理器：后台跑 handleCalibrate（与工具同源），可取消、刷新不丢。
+  // runDeps 来自率定内核，signal 透传到 invokePython → 子进程。
+  const jobManager = hydromodel && typeof jobsDir === 'string'
+    ? createJobManager({
+      io,
+      jobsDir,
+      logger: input.logger,
+      now: () => io.now(),
+      // 两种任务共用一套任务管理：率定与「在验证期评估」都是长跑 + 可取消。
+      runCalibration: (payload, signal, kind) => kind === 'evaluate'
+        ? handleEvaluate(payload, { ...hydromodel.runDeps('model_run.py'), signal })
+        : handleCalibrate(payload, { ...hydromodel.runDeps('model_run.py'), signal }),
+    })
+    : null
+  if (jobManager) void safe(() => jobManager.reconcile(), null)
+
+  // describe/check 探针缓存（TTL 60s）：面板反复刷新不该每次都起 1.5s 的 Python。
+  /** @type {Map<string, {at: number, value: any}>} */
+  const probeCache = new Map()
+  const PROBE_TTL_MS = 60_000
+  /**
+   * @param {string} key
+   * @param {() => Promise<any>} run
+   */
+  async function cachedProbe(key, run) {
+    const hit = probeCache.get(key)
+    if (hit && io.now() - hit.at < PROBE_TTL_MS) return hit.value
+    const value = await run()
+    probeCache.set(key, { at: io.now(), value })
+    return value
+  }
 
   // 核查复用工具层同一份 handleInspect：物化走 createDatasetResolver，体检脚本走
   // invoke 适配器（相对 hydrodataset/index.js 解析到 hydroutils/python/inspect_data.py）。
@@ -160,6 +198,7 @@ export function createPanelService(input) {
         byClass,
         skippedCorrupt: artifactList?.skippedCorrupt ?? 0,
       },
+      jobs: jobManager ? jobManager.list() : [],
     }
   }
 
@@ -272,11 +311,177 @@ export function createPanelService(input) {
     }
   }
 
+  /**
+   * 模型目录（纯函数，无需 venv）+ 率定能力是否就绪。
+   * @returns {Promise<Record<string, any>>}
+   */
+  async function models() {
+    const catalog = modelCatalog()
+    const status = await safe(() => env.status(), null)
+    return { ...catalog, ready: status?.ready === true, provisioning: status?.provisioning ?? null }
+  }
+
+  /**
+   * 某模型的参数范围（describe，需 venv；缓存 60s）。
+   * @param {string} model
+   */
+  async function modelParams(model) {
+    if (!hydromodel) throw new HydroToolError(ERROR_CODES.INTERNAL, '率定内核未接线。')
+    const id = String(model ?? '')
+    if (!/^[a-z0-9_]+$/.test(id)) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '模型 id 不合法。')
+    return cachedProbe(`params:${id}`, () => handleModelAction(
+      { action: 'describe', model: id },
+      { env: hydromodel.env, paths: hydromodel.pathsFor('model_info.py'), invokePython: hydromodel.invoker },
+    ))
+  }
+
+  /**
+   * 率定依赖体检（check，需 venv；缓存 60s）。
+   */
+  async function modelCheck() {
+    if (!hydromodel) throw new HydroToolError(ERROR_CODES.INTERNAL, '率定内核未接线。')
+    return cachedProbe('check', () => handleModelAction(
+      { action: 'check' },
+      { env: hydromodel.env, paths: hydromodel.pathsFor('model_info.py'), invokePython: hydromodel.invoker },
+    ))
+  }
+
+  /**
+   * 某数据集的流域 id 列表（需 venv）。
+   * @param {string} dataset
+   * @param {number} [limit]
+   */
+  async function basins(dataset, limit = 1000) {
+    const id = String(dataset ?? '')
+    if (!DATASET_ID_PATTERN.test(id)) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `数据集 id 不合法：${id || '（空）'}。`)
+    const status = await env.status()
+    if (status?.ready !== true) {
+      throw new HydroToolError(ERROR_CODES.ENV_NOT_READY, '运行环境还没就绪，读不出流域列表。', {
+        details: { hint: '环境就绪后即可选择流域；也可在对话里让 agent 跑 hydro_workspace ensure。' },
+      })
+    }
+    const catalog = await handleCatalogAction({ action: 'object_ids', dataset: id, limit }, { config, io, invoke })
+    return { dataset: id, ids: Array.isArray(catalog?.ids) ? catalog.ids.map(String) : [], total: catalog?.total ?? 0, truncated: catalog?.truncated === true }
+  }
+
+  /**
+   * 率定向导的默认计划：从登记表真实 timeRange 派生时间窗 + 各档位预算预估。
+   * @param {string} dataset
+   * @param {string} [model]
+   */
+  async function calibrationPlan(dataset, model) {
+    const id = String(dataset ?? '')
+    if (!DATASET_ID_PATTERN.test(id)) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `数据集 id 不合法：${id || '（空）'}。`)
+    const found = await readDatasetRecord(io, config.registryDir, id)
+    const record = found.ok === true ? found.record : null
+    const timeRange = record && Array.isArray(record.timeRange) && record.timeRange.length === 2
+      ? { start: record.timeRange[0], end: record.timeRange[1] }
+      : null
+    const periods = derivePeriods(timeRange)
+    const presets = ['fast', 'precise'].map((preset) => ({
+      preset,
+      budget: model ? estimateBudget(String(model), preset) : null,
+    }))
+    return { dataset: id, timeRange, periods, presets, basinCount: record?.basinCount ?? null }
+  }
+
+  /**
+   * 启动一次率定（后台任务）。先校验时间窗，再交给任务管理器。
+   * @param {Record<string, unknown>} payload
+   */
+  async function startCalibration(payload) {
+    if (!jobManager) throw new HydroToolError(ERROR_CODES.INTERNAL, '率定任务管理器未接线。')
+    const status = await env.status()
+    if (status?.ready !== true) {
+      throw new HydroToolError(ERROR_CODES.ENV_NOT_READY, '运行环境还没就绪，无法率定。', {
+        details: { hint: '环境就绪后即可启动；也可在对话里让 agent 跑 hydro_workspace ensure。' },
+      })
+    }
+    const check = validatePeriods(payload?.trainPeriod, payload?.testPeriod)
+    if (check.ok !== true) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, check.message)
+    const basins = Array.isArray(payload?.basins) ? payload.basins : []
+    if (basins.length > 32) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '一次最多率定 32 个流域，请分批。')
+    }
+    const result = await jobManager.start(payload)
+    if (result.ok !== true) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, result.message, { details: { code: result.code } })
+    return result.job
+  }
+
+  /**
+   * 取消一个率定任务。
+   * @param {string} jobId
+   */
+  async function cancelCalibration(jobId) {
+    if (!jobManager) throw new HydroToolError(ERROR_CODES.INTERNAL, '率定任务管理器未接线。')
+    const result = await jobManager.cancel(String(jobId ?? ''))
+    if (result.ok !== true) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, result.message ?? '无法取消。')
+    return { ok: true, jobId: String(jobId) }
+  }
+
+  /**
+   * 用一份率定产物在验证期评估一次（后台任务）。
+   *
+   * 为什么面板要能做这件事：率定产出的指标是**训练期**拟合值，本身偏乐观；
+   * 不跑验证期就说「模型精度 0.78」会误导用户。handleEvaluate 已存在，
+   * 这里只是把它接上任务队列，参数从产物 meta 里取，用户只点一下。
+   *
+   * @param {string} artifactId
+   */
+  async function startEvaluate(artifactId) {
+    if (!jobManager) throw new HydroToolError(ERROR_CODES.INTERNAL, '任务管理器未接线。')
+    const status = await env.status()
+    if (status?.ready !== true) {
+      throw new HydroToolError(ERROR_CODES.ENV_NOT_READY, '运行环境还没就绪，无法评估。')
+    }
+    const detail = await artifactDetail(artifactId)
+    if (detail.meta?.class !== 'calibration') {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '只有率定产物能做验证期评估。')
+    }
+    const calibrated = (Array.isArray(detail.files) ? detail.files : []).find((file) => file.name === 'calibration.json')
+    if (!calibrated) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '这份产物里没有 calibration.json，可能是旧版本产物。')
+    }
+    const result = detail.meta?.extra?.result ?? {}
+    const basins = Array.isArray(detail.meta?.basins) ? detail.meta.basins : []
+    const payload = {
+      fromCalibration: join(detail.dir, 'calibration.json'),
+      model: typeof result.model === 'string' ? result.model : undefined,
+      dataset: typeof detail.meta?.dataset === 'string' ? detail.meta.dataset : undefined,
+      basinId: basins[0],
+      period: Array.isArray(result.testPeriod) && result.testPeriod.length === 2 ? result.testPeriod : undefined,
+      force: true,
+    }
+    return jobManager.start(payload, { kind: 'evaluate' })
+  }
+
+  /**
+   * 产物详情：读回完整 meta（含 extra.result 与 warnings）。
+   * @param {string} artifactId
+   */
+  async function artifactDetail(artifactId) {
+    const detail = await artifacts.read(String(artifactId ?? ''))
+    if (detail === null) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '找不到这个产物（可能已被清理）。')
+    }
+    return detail
+  }
+
   return {
     snapshot,
     checkDataset,
+    models,
+    modelParams,
+    modelCheck,
+    basins,
+    calibrationPlan,
+    startCalibration,
+    cancelCalibration,
+    startEvaluate,
+    artifactDetail,
     dispose() {
       disposed = true
+      if (jobManager) jobManager.dispose()
     },
   }
 }

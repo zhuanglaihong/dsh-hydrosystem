@@ -36,7 +36,8 @@ function makeDeps(overrides = {}) {
     config: {},
     env: { status: async () => ({ ready: true }) },
     paths: { python: '/venv/bin/python', script: '/pkg/python/model_info.py' },
-    invokePython: async (_script, params) => {
+    invokePython: async (call) => {
+      const params = call.params
       if (params.op === 'check') {
         return invokeResult({
           ready: true,

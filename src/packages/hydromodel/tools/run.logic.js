@@ -46,6 +46,32 @@ const INSTALL_HINT =
 const ENSURE_HINT = '先调用 hydro_workspace {action:"ensure"} 准备运行环境；或跑 hydro_model {action:"check"} 看缺什么。'
 
 /**
+ * precise 档的超时上限（毫秒，默认 6 小时）。
+ *
+ * precise 上限 10 万次评估、慢模型可能跑几小时；沿用 fast 的 30 分钟会在中途
+ * SIGKILL、信封丢失、staging 被 bridge 清掉，几小时计算全废（审阅 P0-4）。
+ */
+const PRECISE_CALIBRATE_TIMEOUT_MS = 21_600_000
+
+/**
+ * 按档位选率定超时上限。
+ *
+ * fast/custom 用 `config.calibrateTimeoutMs`（默认 30 分钟，与 fast「约 30 分钟
+ * 模型求值」的预算设计对齐，正常几秒到几分钟收敛，超时只兜跑飞的进程）；
+ * precise 至少给 6 小时。用户把 `calibrateTimeoutMs` 调得更大时两档都放宽。
+ *
+ * @param {string} preset
+ * @param {any} config
+ * @returns {number}
+ */
+export function calibrateTimeoutFor(preset, config) {
+  const base = Number(config?.calibrateTimeoutMs ?? 1_800_000)
+  const safeBase = Number.isFinite(base) && base > 0 ? base : 1_800_000
+  if (preset === 'precise') return Math.max(safeBase, PRECISE_CALIBRATE_TIMEOUT_MS)
+  return safeBase
+}
+
+/**
  * @typedef {object} RunDeps
  * @property {any} config
  * @property {any} io
@@ -54,6 +80,9 @@ const ENSURE_HINT = '先调用 hydro_workspace {action:"ensure"} 准备运行环
  * @property {(options: any) => Promise<any>} [invokePython]
  * @property {{ get?: (id: string) => Promise<any>, list?: () => Promise<any> }} [datasets]
  * @property {{ find?: Function, newStaging?: Function, commit?: Function }} [artifacts]
+ * @property {AbortSignal} [signal] - 取消信号（面板任务用）；aborted 时不起子进程、批量不再起剩余流域。
+ * @property {{ cpuCount?: number, freeMemBytes?: number }} [system]
+ * @property {() => number} [now]
  */
 
 /* ------------------------------------------------------------------ *
@@ -91,7 +120,7 @@ function readEnum(value, field, allowed) {
  * @param {string} field
  * @returns {[string, string]}
  */
-function readPeriod(value, field) {
+export function readPeriod(value, field) {
   if (value === undefined || value === null) {
     throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `缺少参数 ${field}（"起 始日","结束日"）。`)
   }
@@ -510,7 +539,11 @@ async function calibrateOne(basinId, input, deps) {
       script,
       operation: 'hydromodel-calibrate',
       params,
-      options: { artifactDir: staging.dir, timeoutMs: Number(deps.config?.calibrateTimeoutMs ?? 1_800_000) },
+      options: {
+        artifactDir: staging.dir,
+        timeoutMs: calibrateTimeoutFor(preset, deps.config),
+        ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+      },
     })
     data = isPlainObject(response?.data) ? response.data : {}
     // 警告在信封顶层（`{ok,data,artifacts,warnings}`），不在 data 里——读错层会让
@@ -938,7 +971,7 @@ export function readBasins(input) {
  * @param {(item: T, index: number) => Promise<R>} worker
  * @returns {Promise<R[]>}
  */
-async function runWithLimit(items, limit, worker) {
+async function runWithLimit(items, limit, worker, signal) {
   const results = new Array(items.length)
   let next = 0
   const runners = []
@@ -946,6 +979,8 @@ async function runWithLimit(items, limit, worker) {
   for (let slot = 0; slot < size; slot += 1) {
     runners.push((async () => {
       for (;;) {
+        // 取消后不再取新任务（审阅 P0-3）：剩余流域一个子进程都不起。
+        if (signal?.aborted === true) return
         const index = next
         next += 1
         if (index >= items.length) return
@@ -993,6 +1028,24 @@ function batchItemFromError(basinId, error) {
   }
 }
 
+/** 取消时尚未起跑的流域：不是失败，是被用户停掉（审阅 P0-3）。 */
+function batchItemCancelled(basinId) {
+  return {
+    basinId,
+    ok: false,
+    state: 'cancelled',
+    preset: null,
+    bestParams: null,
+    metrics: null,
+    artifactId: null,
+    evaluationBudget: null,
+    reused: false,
+    warnings: [],
+    hints: [],
+    error: { code: ERROR_CODES.INTERNAL, message: '率定已取消，这个流域没有起跑。', cancelled: true },
+  }
+}
+
 /**
  * 多流域率定：一次调用里按 parallel 跑多个流域。
  *
@@ -1011,32 +1064,47 @@ export async function handleCalibrateBatch(input, deps) {
   })
   const startedAt = typeof deps.now === 'function' ? deps.now() : Date.now()
   const results = await runWithLimit(basins, workers, async (basinId) => {
+    // 取消后不再起子进程（审阅 P0-3）：先于 calibrateOne 检查。
+    if (deps.signal?.aborted === true) return batchItemCancelled(basinId)
     try {
       return batchItemFromResult(basinId, await calibrateOne(basinId, input, deps))
     } catch (error) {
+      if (deps.signal?.aborted === true) return batchItemCancelled(basinId)
       // 单个流域失败是**数据问题**（流域不存在、全是负值、数据太短），
       // 不该让另外 9 个流域的结果一起丢掉。
       return batchItemFromError(basinId, error)
     }
-  })
+  }, deps.signal)
   const finishedAt = typeof deps.now === 'function' ? deps.now() : Date.now()
-  const succeeded = results.filter((item) => item.ok).length
-  const failed = results.length - succeeded
+  // runWithLimit 取消后不再取新任务，未排到的槽位是空洞 → 补成「已取消」。
+  // 用 Array.from 而非 .map：稀疏数组的 .map 会跳过空洞，留下 undefined。
+  const items = Array.from({ length: basins.length }, (_, index) => results[index] ?? batchItemCancelled(basins[index]))
+  const cancelled = deps.signal?.aborted === true
+  const succeeded = items.filter((item) => item.ok).length
+  const cancelledCount = items.filter((item) => item.state === 'cancelled').length
+  const failed = items.length - succeeded - cancelledCount
+  const state = cancelled
+    ? 'cancelled'
+    : (failed === 0 ? 'done' : (succeeded === 0 ? 'failed' : 'partial'))
+  const warnings = []
+  if (cancelled) warnings.push('率定已取消：尚未起跑的流域没有起子进程，已跑完的流域结果仍已入库。')
+  if (failed > 0) warnings.push(`${failed} 个流域没有跑成功，逐条见 items[].error；成功的流域结果已入库。`)
   return {
     action: 'calibrate',
     mode: 'batch',
-    state: failed === 0 ? 'done' : (succeeded === 0 ? 'failed' : 'partial'),
+    state,
     workers,
     parallel: parallel === 'auto' ? `auto(${workers})` : String(parallel),
-    items: results,
+    items,
     summary: {
       requested: basins.length,
       succeeded,
       failed,
+      cancelled: cancelledCount,
       workers,
       wallSeconds: Math.max(0, Math.round((finishedAt - startedAt) / 1000)),
     },
-    warnings: failed === 0 ? [] : [`${failed} 个流域没有跑成功，逐条见 items[].error；成功的流域结果已入库。`],
+    warnings,
     hints: [],
   }
 }
@@ -1145,7 +1213,11 @@ export async function handleSimulate(input, deps, options = {}) {
       script,
       operation: params.op === 'evaluate' ? 'hydromodel-evaluate' : 'hydromodel-simulate',
       params,
-      options: { artifactDir: staging.dir, timeoutMs: Number(deps.config?.calibrateTimeoutMs ?? 1_800_000) },
+      options: {
+        artifactDir: staging.dir,
+        timeoutMs: calibrateTimeoutFor('fast', deps.config),
+        ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+      },
     })
     data = isPlainObject(response?.data) ? response.data : {}
     envelopeWarnings = Array.isArray(response?.warnings) ? response.warnings.map(String) : []

@@ -103,7 +103,9 @@ test('TC-18-01 snapshot：环境、路径、数据集、产物四块一次给全
   assert.equal(snapshot.artifacts.skippedCorrupt, 1)
   assert.deepEqual(snapshot.artifacts.byClass, { plot: 1, diagnose: 1 })
   assert.deepEqual(snapshot.datasets, [])
-  assert.equal('jobs' in snapshot, false, '面板不再有自己跑的后台任务')
+  // 率定任务列表随快照下发（没有接线率定内核时是空数组，不是缺字段——
+  // 界面靠它决定「运行中」区块显不显示，缺字段会让界面报 undefined）。
+  assert.deepEqual(snapshot.jobs, [], '未接线率定内核时任务列表为空数组')
   assert.match(snapshot.generatedAt, /^\d{4}-\d{2}-\d{2}T/)
 })
 
@@ -345,4 +347,55 @@ test('TC-18-26 核查：某流域物化失败时该流域记 ok:false，其余�
   const failed = result.basins.find((item) => item.basinId === 'b3')
   assert.equal(failed.ok, false)
   assert.equal(failed.error.code, 'UPSTREAM_ERROR')
+})
+test('TC-18-27 startEvaluate：只接受率定产物，从 meta 取参数起评估任务', async () => {
+  /** @type {any[]} */
+  const started = []
+  const service = createPanelService({
+    config: { ...baseConfig, stateRoot: '/data/state' },
+    io: fakeIo({}),
+    env: { status: async () => ({ ready: true }) },
+    data: { collect: async () => ({ ready: true, registeredDatasets: 0, datasetDirBytes: 0, orphanDirs: [], hints: [] }) },
+    artifacts: {
+      list: async () => ({ items: [], total: 0, skippedCorrupt: 0 }),
+      read: async (id) => {
+        if (id !== 'ok-artifact') return null
+        return {
+          artifactId: id,
+          dir: '/art/cal',
+          meta: {
+            class: 'calibration',
+            dataset: 'camels_us',
+            basins: ['01013500'],
+            extra: { result: { model: 'gr4j', testPeriod: ['2006-01-01', '2010-12-31'], metrics: { NSE: 0.7 } } },
+          },
+          files: [{ name: 'calibration.json', bytes: 100 }],
+        }
+      },
+    },
+    hydromodel: {
+      runDeps: () => ({ config: baseConfig, io: fakeIo({}) }),
+    },
+    jobsDir: '/data/state/panel-jobs',
+    logger: { warn() {}, info() {} },
+  })
+
+  // 找不到产物 → INVALID_INPUT
+  await assert.rejects(
+    () => service.startEvaluate('missing'),
+    (error) => error instanceof HydroToolError && error.code === ERROR_CODES.INVALID_INPUT,
+  )
+
+  const before = service.snapshot
+  assert.equal(typeof before, 'function')
+  // 真起任务要 spawn Python，这里只验证「参数能从产物里恢复出来」：runDeps 是假的，
+  // 所以任务会立刻失败——但 payload 已经落盘，可用 disk 内容断言。
+  const startedJob = await service.startEvaluate('ok-artifact')
+  assert.equal(startedJob.ok, true)
+  assert.equal(startedJob.job.kind, 'evaluate')
+  assert.equal(startedJob.job.dataset, 'camels_us')
+  assert.equal(startedJob.job.model, 'gr4j')
+  started.push(startedJob.job)
+  assert.equal(started.length, 1)
+  service.dispose()
 })

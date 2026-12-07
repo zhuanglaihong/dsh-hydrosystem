@@ -23,7 +23,7 @@ import { createPanelService } from './panel/service.js'
 import { registerPanelRoutes } from './panel/routes.js'
 import { registerSkillProvider } from './skills/index.js'
 import { makeDatasetInvoker, registerHydrodataset } from './packages/hydrodataset/index.js'
-import { registerHydromodel } from './packages/hydromodel/index.js'
+import { createHydromodelCore, registerHydromodel } from './packages/hydromodel/index.js'
 import { createEnvAdapter, registerHydroutils } from './packages/hydroutils/index.js'
 
 /**
@@ -146,10 +146,10 @@ export function apply(ctx, config) {
       }
     }
 
-    // 面板（侧栏 UI）：只读快照 + 确定性核查，数据与工具**同一份来源**——环境看
-    // `createEnvAdapter`、登记表看 `hydro_dataset list`、产物看产物库、核查看
-    // `hydro_inspect` 同一份 handleInspect。面板不跑长任务：下载/登记这类要决策、
-    // 要可见过程的动作，用户点「确定」后由面板开一个新会话交给 agent 执行。
+    // 面板（侧栏 UI）：只读快照 + 确定性核查 + 率定任务，数据与工具**同一份来源**——
+    // 环境看 `createEnvAdapter`、登记表看 `hydro_dataset list`、产物看产物库、核查看
+    // `hydro_inspect` 同一份 handleInspect、率定看 `hydro_calibrate` 同一份 handleCalibrate。
+    // 下载/登记这类要决策、要可见过程的动作，用户点「确定」后由面板开一个新会话交给 agent。
     // 宿主没有 `webServer` 时只 warn，工具照常可用（面板退化为静态骨架）。
     const panelService = createPanelService({
       config: resolved,
@@ -158,6 +158,9 @@ export function apply(ctx, config) {
       data,
       artifacts: createArtifactStore({ config: resolved, io }),
       invoke: makeDatasetInvoker({ config: resolved, io }),
+      hydromodel: createHydromodelCore({ config: resolved, io }),
+      jobsDir: join(resolved.stateRoot, 'panel-jobs'),
+      logger: io.logger,
     })
     const panelDisposer = registerPanelRoutes({ ctx, service: panelService, io })
     if (panelDisposer !== null) disposers.push(panelDisposer, () => panelService.dispose())

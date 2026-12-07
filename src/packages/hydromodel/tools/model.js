@@ -36,7 +36,7 @@ import {
  * @property {any} config
  * @property {{status?: () => Promise<unknown>}} env
  * @property {{python?: string, script?: string}} paths
- * @property {(script: string, params: Record<string, unknown>, options?: Record<string, unknown>) => Promise<{data?: unknown, warnings?: unknown}>} [invokePython]
+ * @property {(call: {python?: string, script: string, params: Record<string, unknown>, options?: Record<string, unknown>}) => Promise<{data?: unknown, warnings?: unknown}>} [invokePython]
  */
 
 /* ------------------------------------------------------------------ *

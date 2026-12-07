@@ -187,6 +187,11 @@ export function createNodeIo(options = {}) {
       const { timeoutMs = 0, signal } = opts
       const [command, ...args] = argv
       if (command === undefined) return Promise.reject(new Error('run 缺少可执行文件'))
+      // 预检取消（审阅 P0-3）：signal 已 aborted 时 'abort' 事件不会再触发，
+      // 照常 spawn 会让子进程跑满。这里直接以 aborted 结果返回，一个进程都不起。
+      if (signal?.aborted === true) {
+        return Promise.resolve({ code: null, stdout: '', stderr: '', aborted: true })
+      }
 
       return new Promise((resolve, reject) => {
         /** @type {import('node:child_process').ChildProcess} */

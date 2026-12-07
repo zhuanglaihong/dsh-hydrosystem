@@ -819,6 +819,23 @@ export async function listArtifacts(filter) {
     const files = (Array.isArray(meta.files) ? meta.files : [])
       .filter((file) => isPlainObject(file) && typeof file.name === 'string')
       .map((file) => ({ name: file.name, bytes: Math.max(0, Math.trunc(Number(file.bytes) || 0)) }))
+    // 面板要在卡片上直接读到「哪个模型、训练期 NSE 多少」，所以把 extra.result 里
+    // 少数几个字段摘要出来（不整个塞进列表，避免 meta 一大就把快照撑爆）。
+    const extra = isPlainObject(meta.extra) ? meta.extra : {}
+    const outcome = isPlainObject(extra.result) ? extra.result : null
+    const metrics = outcome && isPlainObject(outcome.metrics) ? outcome.metrics : null
+    const budget = outcome && isPlainObject(outcome.evaluationBudget) ? outcome.evaluationBudget : null
+    const summary = outcome === null
+      ? null
+      : {
+          model: typeof outcome.model === 'string' ? outcome.model : null,
+          algorithm: typeof outcome.algorithm === 'string' ? outcome.algorithm : null,
+          preset: typeof outcome.preset === 'string' ? outcome.preset : null,
+          metrics: metrics === null ? null : { NSE: numberOrNull(metrics.NSE), KGE: numberOrNull(metrics.KGE), RMSE: numberOrNull(metrics.RMSE) },
+          converged: budget === null || typeof budget.converged !== 'boolean' ? null : budget.converged,
+          diverged: outcome.diverged === true,
+        }
+
     items.push({
       artifactId: slot.artifactId,
       path: slot.dir,
@@ -829,6 +846,7 @@ export async function listArtifacts(filter) {
       createdAt,
       bytes: files.reduce((total, file) => total + file.bytes, 0),
       files,
+      summary,
     })
   }
 
@@ -836,6 +854,12 @@ export async function listArtifacts(filter) {
   const limit = Number(filter.limit)
   const page = Number.isFinite(limit) && limit >= 0 ? items.slice(0, Math.trunc(limit)) : items
   return { items: page, total: items.length, skippedCorrupt }
+}
+
+/** 指标摘要只留有限数字：NaN/Inf 在 JSON 里会变成 null，不如这里就说清楚。 */
+function numberOrNull(value) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
 }
 
 /* ------------------------------------------------------------------ *
@@ -1086,7 +1110,40 @@ export function createArtifactStore(options) {
     }
   }
 
-  return { resolve, find, newStaging, commit, mirror, list, prune }
+  /**
+   * 按产物 id 读回完整 meta（含 extra.result）与文件清单，供面板详情用。
+   * id 先经 parseArtifactId 校验（拒 `..`/非法段），再从段重建目录，绝不拼接用户输入。
+   * @param {string} artifactId
+   * @returns {Promise<{artifactId: string, dir: string, meta: ArtifactMeta, files: Array<{name: string, bytes: number}>}|null>}
+   */
+  async function read(artifactId) {
+    const parsed = parseArtifactId(artifactId)
+    if (parsed === null) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '产物 id 不合法。', { details: { artifactId } })
+    }
+    const dir = join(artifactRoot(config), ...String(artifactId).split('/'))
+    const meta = await readMeta(dir, io)
+    if (meta === null) return null
+    /** @type {Array<{name: string, bytes: number}>} */
+    const files = []
+    try {
+      const names = await io.fs.readdir(dir)
+      for (const name of names) {
+        if (String(name) === META_FILE) continue
+        try {
+          const st = await io.fs.stat(join(dir, String(name)))
+          files.push({ name: String(name), bytes: Number(st?.size) || 0 })
+        } catch {
+          // 单个文件读不到就跳过。
+        }
+      }
+    } catch {
+      // 目录读不到时仍返回 meta。
+    }
+    return { artifactId: String(artifactId), dir, meta, files }
+  }
+
+  return { resolve, find, newStaging, commit, mirror, list, prune, read }
 }
 
 /**

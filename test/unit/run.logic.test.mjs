@@ -863,7 +863,7 @@ test('TC-15-59 批量：流域逐个入库、结果按输入顺序、summary 计
   assert.equal(result.workers, 3)
   assert.deepEqual(result.items.map((item) => item.basinId), ['b1', 'b2', 'b3'])
   assert.deepEqual(result.items.map((item) => item.ok), [true, true, true])
-  assert.deepEqual(result.summary, { requested: 3, succeeded: 3, failed: 0, workers: 3, wallSeconds: 0 })
+  assert.deepEqual(result.summary, { requested: 3, succeeded: 3, failed: 0, cancelled: 0, workers: 3, wallSeconds: 0 })
   assert.equal(calls.length, 3, '每个流域各起一次 Python')
   assert.deepEqual(calls.map((call) => call.params.basinId), ['b1', 'b2', 'b3'])
 })
@@ -882,12 +882,52 @@ test('TC-15-60 批量：单个流域失败不影响其它，state 变 partial �
   })
   const result = await handleCalibrate({ ...BASE, basinId: undefined, basins: ['ok1', 'bad', 'ok2'] }, deps)
   assert.equal(result.state, 'partial')
-  assert.deepEqual(result.summary, { requested: 3, succeeded: 2, failed: 1, workers: 3, wallSeconds: 0 })
+  assert.deepEqual(result.summary, { requested: 3, succeeded: 2, failed: 1, cancelled: 0, workers: 3, wallSeconds: 0 })
   assert.deepEqual(result.items.map((item) => item.ok), [true, false, true])
   assert.equal(result.items[1].error.code, 'INVALID_INPUT')
   assert.equal(result.items[1].error.message, '数据集目录还没就绪')
   assert.equal(result.items[0].artifactId.includes('ok1'), true)
   assert.equal(result.warnings.length, 1)
+})
+
+test('TC-15-60a 批量：信号已 aborted 时一个子进程都不起，全部记为已取消', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const { deps, calls } = makeDeps({
+    signal: controller.signal,
+    system: { cpuCount: 15, freeMemBytes: 48 * 1024 * 1024 * 1024 },
+  })
+  const result = await handleCalibrate({ ...BASE, basinId: undefined, basins: ['b1', 'b2', 'b3'] }, deps)
+  assert.equal(calls.length, 0, '取消后绝不起 Python 子进程')
+  assert.equal(result.state, 'cancelled')
+  assert.deepEqual(result.items.map((item) => item.state), ['cancelled', 'cancelled', 'cancelled'])
+  assert.equal(result.summary.cancelled, 3)
+  assert.equal(result.summary.succeeded, 0)
+  assert.equal(result.summary.failed, 0, '取消不是失败')
+  assert.equal(result.items[0].error.cancelled, true)
+})
+
+test('TC-15-60b 批量：跑到一半取消，剩余流域不再起进程（串行回退）', async () => {
+  const controller = new AbortController()
+  const { deps, calls } = makeDeps({
+    signal: controller.signal,
+    invokePython: async (call) => {
+      // 第一个流域跑完后用户按下取消
+      controller.abort()
+      return { data: { ...CALIBRATE_DATA, basinId: call.params.basinId }, warnings: [] }
+    },
+  })
+  const result = await handleCalibrate(
+    { ...BASE, basinId: undefined, basins: ['b1', 'b2', 'b3'], parallel: 'off' },
+    deps,
+  )
+  assert.equal(calls.length, 1, '只有第一个流域起了进程，剩余两个被取消拦下')
+  assert.equal(result.state, 'cancelled')
+  assert.equal(result.items[0].ok, true, '已跑完的流域结果保留')
+  assert.equal(result.items[1].state, 'cancelled')
+  assert.equal(result.items[2].state, 'cancelled')
+  assert.equal(result.summary.succeeded, 1)
+  assert.equal(result.summary.cancelled, 2)
 })
 
 test('TC-15-61 批量 parallel:"off" 串行执行（同一时刻只有一个在跑）', async () => {
