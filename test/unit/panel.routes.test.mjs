@@ -548,3 +548,21 @@ test('TC-22-07 跨站请求被守门挡在所有端点上（读与写同样）',
   const write = await callWrite(h, '/calibrate', {})
   assert.equal(write.status, 403)
 })
+
+test('TC-22-08 /model-view 交出去的就是视图本身（不能再套一层 ok/view）', async () => {
+  const h = harness()
+  registerPanelRoutes({ ctx: h.ctx, service: fullService(), io })
+
+  const good = await callRead(h, '/model-view', '?id=gr4j&w=413')
+  assert.equal(good.status, 200)
+  const body = await good.json()
+  assert.equal(body.ok, true)
+  // 前端读的是 body.view.steps：多包一层会变成 view.view，界面就会一直显示「取不到」
+  assert.ok(Array.isArray(body.view.steps) && body.view.steps.length > 0, '必须直接给出 steps')
+  assert.equal(body.view.view, undefined, '不许多包一层 view')
+  assert.ok(Array.isArray(body.view.diagram.nodes) && body.view.diagram.nodes.length > 0)
+
+  const missing = await callRead(h, '/model-view', '?id=nope')
+  assert.equal(missing.status, 400)
+  assert.equal((await missing.json()).error.code, 'INVALID_INPUT')
+})

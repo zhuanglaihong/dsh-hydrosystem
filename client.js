@@ -1407,7 +1407,8 @@ function publicAliasOf(value) {
       '.hyd-math-line .katex .hyd-param{color:var(--hyd-brand);font-weight:600;}' +
       '.hyd-math-raw{display:block;padding:6px 8px;border-radius:6px;background:var(--hyd-sunken);' +
       'font-size:10.8px;color:var(--hyd-fg2);overflow-x:auto;}' +
-      '.hyd-view{margin-top:14px;min-width:0;}' +
+      '.hyd-view{margin-top:14px;min-width:0;padding-top:12px;border-top:1px solid var(--hyd-line);}' +
+      '.hyd-view .hyd-diagram,.hyd-view .hyd-steps{max-height:min(58vh,460px);overflow-y:auto;overscroll-behavior:contain;}' +
       '.hyd-diagram{margin-top:12px;overflow-x:auto;overflow-y:hidden;}' +
       // 机理图不做等比缩小：宽度不足就横向滚动，否则 12px 字会缩成 7px 看不清
       '.hyd-diagram-svg{display:block;width:auto;max-width:none;height:auto;overflow:visible;}' +

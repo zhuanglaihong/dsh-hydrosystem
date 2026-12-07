@@ -35,7 +35,7 @@
  * @module dsh-hydrosystem/panel/routes
  */
 
-import { isHydroToolError } from '../bridge/errors.js'
+import { HydroToolError, isHydroToolError } from '../bridge/errors.js'
 import { buildModelView } from './model-views/index.js'
 import { readKatexCss, katexFontDir } from './model-views/math.js'
 import { join } from 'node:path'
@@ -255,9 +255,20 @@ export function registerPanelRoutes({ ctx, service, io }) {
    */
   function modelViewOf(query) {
     const width = Number(query.get('w') ?? 0)
-    return buildModelView(query.get('id') ?? '', {
+    const result = buildModelView(query.get('id') ?? '', {
       width: Number.isFinite(width) && width > 0 ? Math.min(720, Math.max(160, Math.round(width))) : undefined,
     })
+    // 一定要把 view 本身交出去：`readRoute` 已经包了一层 { ok, view }，
+    // 这里再返回 { ok, view } 就会变成 view.view，前端永远读不到 steps。
+    if (result?.ok !== true || !result.view) {
+      const unknown = result?.code === 'UNKNOWN_MODEL_VIEW'
+      throw new HydroToolError(
+        'INVALID_INPUT',
+        unknown ? '这个模型还没有示意数据。' : '模型示意数据不可用。',
+        { details: { reason: result?.code ?? 'UNKNOWN' } },
+      )
+    }
+    return result.view
   }
 
   /**
