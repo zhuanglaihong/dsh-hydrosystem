@@ -100,14 +100,15 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
    */
   async function start(payload, options = {}) {
     if (disposed) return { ok: false, code: 'INTERNAL', message: '面板已关闭。' }
-    const kind = options.kind === 'evaluate' ? 'evaluate' : 'calibrate'
+    const kind = options.kind === 'evaluate' ? 'evaluate' : options.kind === 'provision' ? 'provision' : 'calibrate'
     const running = [...jobs.values()].filter((entry) => entry.view.status === 'running').length
     if (running >= cap) {
       return { ok: false, code: 'BUSY', message: `已有 ${running} 个率定在跑（上限 ${cap}）。请等一个完成，或取消后再启动。` }
     }
     const dataset = String(payload?.dataset ?? '')
     const model = String(payload?.model ?? '')
-    if (!dataset || !model) {
+    // 准备环境不需要数据集与模型；率定/评估必须给。
+    if (kind !== 'provision' && (!dataset || !model)) {
       return { ok: false, code: 'INVALID_INPUT', message: '率定任务需要 dataset 与 model。' }
     }
     const basins = Array.isArray(payload?.basins) && payload.basins.length > 0
@@ -163,8 +164,10 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
             cancelled: Number(result.summary.cancelled) || 0,
           }
         : null
+      const isProvision = kind === 'provision'
       let note = null
-      if (batchCancelled) note = '已取消，剩余流域没有起跑。'
+      if (isProvision) note = result && result.ok === true ? '率定依赖已装好，可以开始率定了。' : null
+      else if (batchCancelled) note = '已取消，剩余流域没有起跑。'
       else if (diverged) note = '率定发散，没有保存结果。换目标函数或先做质检再试。'
       else if (batchPartial) note = `${summary?.failed ?? 0} 个流域失败，成功的已入库。`
       else if (batchFailed) note = '全部流域都失败了，逐条原因可以交给会话排查。'
@@ -186,7 +189,11 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
         status: aborted ? 'cancelled' : 'failed',
         endedAt: new Date(clock()).toISOString(),
         error: { code, message },
-        note: aborted ? null : '率定失败。可点开详情看原因，或交给会话排查。',
+        note: aborted
+          ? null
+          : kind === 'provision'
+            ? '率定依赖没装成。可以重试，或把这段错误贴到会话里让 agent 排查。'
+            : '率定失败。可点开详情看原因，或交给会话排查。',
       })
     }
   }

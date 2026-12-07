@@ -54,6 +54,7 @@ function makeService(options = {}) {
   }
   const io = {
     now: () => 1_700_000_000_000,
+    run: options.ioExtras?.run ?? (async () => ({ code: 0, stdout: '{"missing": []}', stderr: '' })),
     logger: { warn() {}, info() {} },
     fs: {
       async exists(path) { return registryFiles.has(path) },
@@ -92,10 +93,10 @@ function makeService(options = {}) {
       list: async () => ({ items: [], total: 0, skippedCorrupt: 0 }),
       read: options.read ?? (async () => null),
     },
-    invoke: async (script, params) => {
+    invoke: options.invoke ?? (async (script, params) => {
       calls.push({ script, params })
       return { data: { ids: ['01013500', '06278300'], total: 2, idKind: 'basin' }, artifacts: [], warnings: [] }
-    },
+    }),
     hydromodel,
     jobsDir: '/state/panel-jobs',
     logger: { warn() {}, info() {} },
@@ -160,18 +161,71 @@ test('TC-21-07 calibrationPlan：从登记表真实 timeRange 派生时间窗，
   assert.deepEqual(plan.timeRange, { start: '1980-01-01', end: '2014-12-31' })
   assert.equal(plan.periods.ok, true)
   if (plan.periods.ok === true) {
-    assert.equal(plan.periods.trainPeriod[0], '1980-01-01')
+    // 训练期从数据开头留出 365 天预热（2027 真机踩过：不留就会一开跑就失败）。
+    assert.equal(plan.periods.trainPeriod[0], '1980-12-31')
     assert.equal(plan.periods.testPeriod[1], '2014-12-31')
   }
   const fast = plan.presets.find((item) => item.preset === 'fast')
   assert.equal(fast.budget.plannedEvaluations, 1800)
   assert.equal(plan.basinCount, 671)
+  assert.equal(plan.timeRangeSource, 'registry')
 })
 
-test('TC-21-08 calibrationPlan：登记表没有时间范围时如实说「手动指定」，不给假默认窗', async () => {
-  const { service } = makeService({ record: { schemaVersion: 1, id: 'camels_us', kind: 'public', reader: 'camels_us', path: '/x', timeUnits: ['1D'], variables: null, basinCount: 671, timeRange: null, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', lastCheck: null } })
+test('TC-21-08 公开数据集没登记时间范围时，去读一个流域取真实首尾日期，而不是让用户自己填', async () => {
+  // 公开数据集（camels_us 等）登记时不扫时间范围，登记表里就是 null。
+  // 面板不能因此走不下去，也不能编一个默认年代——读一个流域出来看真实首尾。
+  const record = { schemaVersion: 1, id: 'camels_us', kind: 'public', reader: 'camels_us', path: '/x', timeUnits: ['1D'], variables: null, basinCount: 671, timeRange: null, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', lastCheck: null }
+  const seen = []
+  const { service } = makeService({
+    record,
+    invoke: async (script, params) => {
+      seen.push({ script, params })
+      if (String(script).includes('inspect_data')) {
+        return {
+          ok: true,
+          data: {
+            rows: 12692,
+            timeRange: { start: '1980-01-01', end: '2014-09-30' },
+            interval: '1d',
+            columns: [],
+            anomalies: [],
+            warnings: [],
+          },
+          artifacts: [],
+          warnings: [],
+        }
+      }
+      // dataset 形态的 DataSpec 要先物化成两列 CSV：给一条真实形状的成功响应。
+      if (params && params.op === 'materialize_vector') {
+        return { ok: true, data: { path: '/cache/series/abc123.csv', column: 'value', timeColumn: 'time' }, artifacts: [], warnings: [] }
+      }
+      return { ok: true, data: { ids: ['01013500', '06278300'], total: 2, idKind: 'basin' }, artifacts: [], warnings: [] }
+    },
+  })
+  const plan = await service.calibrationPlan('camels_us', 'gr4j')
+  assert.equal(plan.timeRangeSource, 'probe')
+  assert.deepEqual(plan.timeRange, { start: '1980-01-01', end: '2014-09-30' })
+  assert.equal(plan.periods.ok, true)
+  if (plan.periods.ok === true) assert.equal(plan.periods.trainPeriod[0], '1980-12-31')
+  const inspected = seen.filter((item) => String(item.script).includes('inspect_data'))
+  assert.equal(inspected.length, 1, '只读一个流域就够，不要给 671 个流域各跑一遍')
+  const materialized = seen.filter((item) => item.params && item.params.op === 'materialize_vector')
+  assert.equal(materialized.length, 1)
+  assert.equal(materialized[0].params.basinId, '01013500', '取列表里第一个流域就够了')
+})
+
+test('TC-21-08b 探测也读不出来时，如实说「手动指定」，不编默认窗', async () => {
+  const record = { schemaVersion: 1, id: 'camels_us', kind: 'public', reader: 'camels_us', path: '/x', timeUnits: ['1D'], variables: null, basinCount: 671, timeRange: null, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', lastCheck: null }
+  const { service } = makeService({
+    record,
+    invoke: async (script) => {
+      if (String(script).includes('inspect_data')) throw new Error('读不出来')
+      return { data: { ids: ['01013500'], total: 1, idKind: 'basin' }, artifacts: [], warnings: [] }
+    },
+  })
   const plan = await service.calibrationPlan('camels_us', 'gr4j')
   assert.equal(plan.timeRange, null)
+  assert.equal(plan.timeRangeSource, null)
   assert.equal(plan.periods.ok, false)
 })
 
@@ -233,4 +287,35 @@ test('TC-21-12 artifactDetail：合法 id 返回 meta（含 extra.result 与 war
   assert.equal(detail.meta.extra.result.metrics.NSE, 0.72)
   assert.deepEqual(detail.meta.extra.result.warnings, ['NSE 偏低，可能是雪主导流域'])
   assert.equal(detail.files.length, 1)
+})
+test('TC-21-13 models：把「率定依赖齐不齐」和「环境就绪」分开报（否则用户点按钮只会拿到 No module named）', async () => {
+  const { service } = makeService({
+    ioExtras: {
+      run: async () => ({ code: 0, stdout: '{"missing": ["numba"]}', stderr: '' }),
+    },
+  })
+  const catalog = await service.models()
+  assert.equal(catalog.ready, true, '基础环境是就绪的')
+  assert.equal(catalog.calibration.ready, false, '但率定依赖不齐')
+  assert.deepEqual(catalog.calibration.missing, ['numba'])
+  assert.equal(catalog.calibration.python, '/venv/bin/python')
+})
+
+test('TC-21-14 prepareCalibration：已装好就直接 ready，不建任务；缺依赖才起 provision 任务', async () => {
+  const okRun = async () => ({ code: 0, stdout: '{"missing": []}', stderr: '' })
+  const ready = makeService({ ioExtras: { run: okRun } })
+  assert.deepEqual(await ready.service.prepareCalibration(), { ok: true, ready: true })
+
+  const missingRun = async (argv) => {
+    // 第一次探测：缺 numba；装完之后（uv 调用等）仍旧缺 → 让安装失败，验证错误路径不静默。
+    if (argv[1] === '-c') return { code: 0, stdout: '{"missing": ["numba"]}', stderr: '' }
+    return { code: 1, stdout: '', stderr: 'network unreachable' }
+  }
+  const notReady = makeService({ ioExtras: { run: missingRun } })
+  const started = await notReady.service.prepareCalibration()
+  assert.equal(started.ok, true)
+  assert.equal(started.ready, false)
+  assert.equal(started.job.kind, 'provision')
+  const view = (await notReady.service.snapshot()).jobs.filter((item) => item.id === started.job.id)[0]
+  assert.equal(view.kind, 'provision', '任务要标明这是准备环境，不是率定')
 })

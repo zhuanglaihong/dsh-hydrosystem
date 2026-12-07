@@ -35,6 +35,7 @@ import { handleInspect } from '../packages/hydroutils/tools/inspect.logic.js'
 import { handleModelAction } from '../packages/hydromodel/tools/model.logic.js'
 import { handleCalibrate, handleEvaluate } from '../packages/hydromodel/tools/run.logic.js'
 import { createJobManager } from './jobs.js'
+import { installCalibrationExtras, probeCalibrationExtras } from '../env/calibration-extras.js'
 import { derivePeriods, estimateBudget, modelCatalog, validatePeriods } from './calibration-plan.js'
 
 /** 核查默认时间窗：足够宽以覆盖绝大多数水文数据集；物化时会裁到真实交集。 */
@@ -79,9 +80,13 @@ export function createPanelService(input) {
       logger: input.logger,
       now: () => io.now(),
       // 两种任务共用一套任务管理：率定与「在验证期评估」都是长跑 + 可取消。
-      runCalibration: (payload, signal, kind) => kind === 'evaluate'
-        ? handleEvaluate(payload, { ...hydromodel.runDeps('model_run.py'), signal })
-        : handleCalibrate(payload, { ...hydromodel.runDeps('model_run.py'), signal }),
+      // 三种任务共用一套任务管理：率定 / 在验证期评估 / 准备率定依赖，
+      // 都是长跑、都能取消、都不许因为刷新页面就丢掉状态。
+      runCalibration: async (payload, signal, kind) => {
+        if (kind === 'provision') return runProvision(signal)
+        if (kind === 'evaluate') return handleEvaluate(payload, { ...hydromodel.runDeps('model_run.py'), signal })
+        return handleCalibrate(payload, { ...hydromodel.runDeps('model_run.py'), signal })
+      },
     })
     : null
   if (jobManager) void safe(() => jobManager.reconcile(), null)
@@ -312,13 +317,70 @@ export function createPanelService(input) {
   }
 
   /**
+   * 率定依赖（hydromodel / numba / spotpy）是否齐全。
+   *
+   * 基础环境故意不含它们（省几百 MB、省几分钟），所以「环境就绪」≠「能率定」。
+   * 面板必须把这两件事分开说，否则用户点了「开始率定」只会拿到一句
+   * 「No module named 'hydromodel'」。
+   *
+   * @returns {Promise<{ready: boolean, missing: string[], python: string|null}>}
+   */
+  async function calibrationStatus() {
+    const status = await safe(() => env.status(), null)
+    const python = typeof status?.env?.python === 'string' ? status.env.python : null
+    if (status?.ready !== true || !python) {
+      return { ready: false, missing: ['hydromodel', 'numba', 'spotpy'], python: null }
+    }
+    const probe = await cachedProbe('calibration-extras', () => probeCalibrationExtras(io, python))
+    return { ...probe, python }
+  }
+
+  /**
+   * 装率定依赖（后台任务，可取消）。
+   * @param {AbortSignal} signal
+   */
+  async function runProvision(signal) {
+    const status = await calibrationStatus()
+    if (status.ready === true) return { ok: true, alreadyInstalled: true, packages: [] }
+    if (!status.python) throw new HydroToolError(ERROR_CODES.ENV_NOT_READY, '运行环境还没就绪，先准备基础环境。')
+    const result = await installCalibrationExtras({
+      io,
+      python: status.python,
+      pipIndexUrl: config.pipIndexUrl,
+      signal,
+    })
+    // 装完清掉探针缓存，下一次 models() 立刻能看到 ready。
+    probeCache.delete('calibration-extras')
+    return result
+  }
+
+  /**
    * 模型目录（纯函数，无需 venv）+ 率定能力是否就绪。
    * @returns {Promise<Record<string, any>>}
    */
   async function models() {
     const catalog = modelCatalog()
     const status = await safe(() => env.status(), null)
-    return { ...catalog, ready: status?.ready === true, provisioning: status?.provisioning ?? null }
+    const calibration = await safe(() => calibrationStatus(), null)
+    return {
+      ...catalog,
+      ready: status?.ready === true,
+      provisioning: status?.provisioning ?? null,
+      calibration: calibration ?? { ready: false, missing: ['hydromodel', 'numba', 'spotpy'], python: null },
+    }
+  }
+
+  /**
+   * 开始装率定依赖（幂等：已装好直接返回 ready）。
+   * @returns {Promise<{ok: boolean, ready: boolean, job?: any}>}
+   */
+  async function prepareCalibration() {
+    if (!jobManager) throw new HydroToolError(ERROR_CODES.INTERNAL, '任务管理器未接线。')
+    const status = await calibrationStatus()
+    if (status.ready === true) return { ok: true, ready: true }
+    const result = await jobManager.start({}, { kind: 'provision' })
+    if (result.ok !== true) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, result.message ?? '无法开始安装。')
+    return { ok: true, ready: false, job: result.job }
   }
 
   /**
@@ -369,20 +431,81 @@ export function createPanelService(input) {
    * @param {string} dataset
    * @param {string} [model]
    */
-  async function calibrationPlan(dataset, model) {
+  async function calibrationPlan(dataset, model, warmupDays) {
     const id = String(dataset ?? '')
     if (!DATASET_ID_PATTERN.test(id)) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `数据集 id 不合法：${id || '（空）'}。`)
     const found = await readDatasetRecord(io, config.registryDir, id)
     const record = found.ok === true ? found.record : null
-    const timeRange = record && Array.isArray(record.timeRange) && record.timeRange.length === 2
-      ? { start: record.timeRange[0], end: record.timeRange[1] }
+
+    // 登记表里的 timeRange 只有「自制/长序列」在登记时扫出来；公开数据集（camels_us /
+    // caravan 等）登记时不扫描（避免为了填一行元数据去摸 14 GiB），所以它是 null。
+    // 不能因此让「选模型 + 选数据集」走不下去：读一个流域出来取真实首尾日期。
+    /** @type {{start: string, end: string}|null} */
+    let timeRange = record && Array.isArray(record.timeRange) && record.timeRange.length === 2
+      ? { start: String(record.timeRange[0]), end: String(record.timeRange[1]) }
       : null
-    const periods = derivePeriods(timeRange)
+    let timeRangeSource = timeRange ? 'registry' : null
+    if (!timeRange) {
+      const probed = await safe(() => probeTimeRange(id, record), null)
+      if (probed) {
+        timeRange = probed
+        timeRangeSource = 'probe'
+      }
+    }
+
+    const warmup = Number.isInteger(warmupDays) && warmupDays >= 0 ? warmupDays : undefined
+    const periods = derivePeriods(timeRange, warmup === undefined ? {} : { warmupDays: warmup })
     const presets = ['fast', 'precise'].map((preset) => ({
       preset,
       budget: model ? estimateBudget(String(model), preset) : null,
     }))
-    return { dataset: id, timeRange, periods, presets, basinCount: record?.basinCount ?? null }
+    return {
+      dataset: id,
+      timeRange,
+      timeRangeSource,
+      periods,
+      presets,
+      basinCount: record?.basinCount ?? null,
+    }
+  }
+
+  /**
+   * 公开数据集没登记 timeRange 时，读一个流域取真实首尾日期。
+   *
+   * 只读一个流域、只取时间轴首尾，不落产物（inspect 本身不产生产物）——
+   * 代价约 1–3 秒，比让用户自己填训练期/验证期好得多。
+   * @param {string} dataset
+   * @param {Record<string, any>|null} record
+   * @returns {Promise<{start: string, end: string}|null>}
+   */
+  async function probeTimeRange(dataset, record) {
+    const status = await env.status()
+    if (status?.ready !== true) return null
+    return cachedProbe(`range:${dataset}`, async () => {
+      const catalog = await handleCatalogAction({ action: 'object_ids', dataset, limit: 5 }, { config, io, invoke })
+      const ids = Array.isArray(catalog?.ids) ? catalog.ids.map(String) : []
+      if (ids.length === 0) return null
+      const candidates = variableCandidates(record, undefined)
+      for (const basinId of ids.slice(0, 3)) {
+        for (const variable of candidates) {
+          try {
+            const inspect = await handleInspect(
+              { input: { dataset, basinId, variable, timeRange: [...DEFAULT_CHECK_RANGE] } },
+              inspectDeps,
+            )
+            const range = inspect?.timeRange
+            if (range && typeof range.start === 'string' && typeof range.end === 'string') {
+              return { start: range.start, end: range.end }
+            }
+          } catch (error) {
+            if (isVariableMissing(error)) continue
+            // 这个流域读不出来（缺文件/越界），换下一个流域试。
+            break
+          }
+        }
+      }
+      return null
+    })
   }
 
   /**
@@ -478,6 +601,8 @@ export function createPanelService(input) {
     startCalibration,
     cancelCalibration,
     startEvaluate,
+    prepareCalibration,
+    calibrationStatus,
     artifactDetail,
     dispose() {
       disposed = true

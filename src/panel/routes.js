@@ -37,6 +37,18 @@ import { isHydroToolError } from '../bridge/errors.js'
 export const API_PREFIX = '/hydrosystem/api'
 
 /**
+ * 查询串里的预热量（天）。给了合法整数就照用，否则交给 Host 的默认值。
+ * @param {URLSearchParams} q
+ * @returns {number|undefined}
+ */
+function warmupOf(q) {
+  const raw = q.get('warmup')
+  if (raw === null) return undefined
+  const value = Number(raw)
+  return Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
+/**
  * 注册面板端点。
  *
  * @param {{ctx: any, service: any, io: any}} input
@@ -189,12 +201,13 @@ export function registerPanelRoutes({ ctx, service, io }) {
   reg({ kind: 'exact', path: `${API_PREFIX}/model-params`, resource: readRoute('params', (q) => service.modelParams(q.get('model') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/model-check`, resource: readRoute('check', () => service.modelCheck()) })
   reg({ kind: 'exact', path: `${API_PREFIX}/basins`, resource: readRoute('basins', (q) => service.basins(q.get('dataset') ?? '', Number(q.get('limit') ?? 1000) || 1000)) })
-  reg({ kind: 'exact', path: `${API_PREFIX}/calibration-plan`, resource: readRoute('plan', (q) => service.calibrationPlan(q.get('dataset') ?? '', q.get('model') ?? undefined)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/calibration-plan`, resource: readRoute('plan', (q) => service.calibrationPlan(q.get('dataset') ?? '', q.get('model') ?? undefined, warmupOf(q))) })
   reg({ kind: 'exact', path: `${API_PREFIX}/artifact`, resource: readRoute('artifact', (q) => service.artifactDetail(q.get('id') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/check`, handler: writeRoute('check', (payload) => service.checkDataset(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate`, handler: writeRoute('job', (payload) => service.startCalibration(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate-cancel`, handler: writeRoute('result', (payload) => service.cancelCalibration(payload?.jobId)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/evaluate`, handler: writeRoute('job', (payload) => service.startEvaluate(payload?.artifactId)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/prepare-calibration`, handler: writeRoute('result', () => service.prepareCalibration()) })
 
   io?.logger?.info?.(`hydrosystem: 面板端点已挂载 ${API_PREFIX}`)
   return () => {

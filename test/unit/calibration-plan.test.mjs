@@ -12,6 +12,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  DEFAULT_WARMUP_DAYS,
   MIN_TEST_DAYS,
   MIN_TRAIN_DAYS,
   derivePeriods,
@@ -29,7 +30,10 @@ test('TC-19-01 派生时间窗：70/30 切，两段都满足天数下限、且�
   assert.equal(trainDays >= MIN_TRAIN_DAYS, true, `训练期 ${trainDays} 天应 ≥ ${MIN_TRAIN_DAYS}`)
   assert.equal(testDays >= MIN_TEST_DAYS, true, `验证期 ${testDays} 天应 ≥ ${MIN_TEST_DAYS}`)
   assert.equal(result.testPeriod[0] > result.trainPeriod[1], true, '验证期必须晚于训练期（不重叠）')
-  assert.equal(result.trainPeriod[0], '1980-01-01')
+  // 训练期前面必须留出预热量：真机踩过，从数据第一天开跑会立刻报
+  // 「训练期之前只有 0 天可用于预热（至少要 30 天）」。
+  assert.equal(result.trainPeriod[0], '1980-12-31', '要从数据开头留出 365 天预热')
+  assert.equal(result.warmupDays, DEFAULT_WARMUP_DAYS)
   assert.equal(result.testPeriod[1], '2010-12-31', '验证期必须一直用到数据的最后一天')
   assert.deepEqual(validatePeriods(result.trainPeriod, result.testPeriod), { ok: true })
 })
@@ -38,15 +42,33 @@ test('TC-19-02 派生时间窗：跨度不足时如实拒绝，绝不给一个�
   const short = derivePeriods({ start: '2015-01-01', end: '2015-06-30' })
   assert.equal(short.ok, false)
   if (short.ok === false) assert.match(short.reason, /181 天/)
+  if (short.ok === false) assert.match(short.reason, /预热 365 天/, '要说清是预热吃掉了可用跨度')
 
   const missing = derivePeriods(null)
   assert.equal(missing.ok, false)
   if (missing.ok === false) assert.match(missing.reason, /时间范围/)
 })
 
-test('TC-19-03 派生时间窗：刚好够的边界也切得出来（365 + 30 天）', () => {
-  const just = derivePeriods({ start: '2015-01-01', end: '2016-01-30' })
-  assert.equal(just.ok, true, '395 天必须能切出 365 + 30')
+test('TC-19-03 派生时间窗：刚好够的边界也切得出来（预热 365 + 训练 365 + 验证 30 天）', () => {
+  // 2015-01-01 起 365 天预热 → 2016-01-01 才有训练期；可用 395 天 = 训练 365 + 验证 30。
+  const just = derivePeriods({ start: '2015-01-01', end: '2017-01-29' })
+  assert.equal(just.ok, true, '预热 + 365 + 30 天必须能切出来')
+  if (just.ok === true) {
+    assert.equal(just.trainPeriod[0], '2016-01-01')
+    assert.equal(just.usableDays, 395)
+  }
+  // 少一天就不行：说不清为什么，用户会以为是 bug。
+  const tight = derivePeriods({ start: '2015-01-01', end: '2017-01-28' })
+  assert.equal(tight.ok, false)
+})
+
+test('TC-19-03b 预热量可由调用方改（用户把 warmupLength 填小了，时间窗就该往前挪）', () => {
+  const result = derivePeriods({ start: '2015-01-01', end: '2016-12-30' }, { warmupDays: 30 })
+  assert.equal(result.ok, true)
+  if (result.ok === true) {
+    assert.equal(result.trainPeriod[0], '2015-01-31')
+    assert.equal(result.warmupDays, 30)
+  }
 })
 
 test('TC-19-04 区间校验：训练期/验证期天数与先后顺序，错误文案说人话', () => {

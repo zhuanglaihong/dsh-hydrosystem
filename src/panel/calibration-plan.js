@@ -19,6 +19,14 @@ import { ALGORITHMS, LOSSES, MODELS, nParamsOf } from '../packages/hydromodel/mo
 export const MIN_TRAIN_DAYS = 365
 export const MIN_TEST_DAYS = 30
 
+/**
+ * 默认预热量（天）——与率定工具的 warmupLength 默认值一致。
+ *
+ * 训练期**之前**必须留出这么多天给预热：模型要先把状态跑起来，
+ * 否则一开跑就报「训练期之前只有 0 天可用于预热」。
+ */
+export const DEFAULT_WARMUP_DAYS = 365
+
 /** 与 model_run.py PRESETS 同口径（预算 = clamp(loops×R, min, max)）。 */
 const PRESET_SPECS = Object.freeze({
   fast: { loops: 50, minEvals: 1000, maxEvals: 20000 },
@@ -93,26 +101,39 @@ export function validatePeriods(trainPeriod, testPeriod) {
  * @returns {{ok: true, trainPeriod: [string, string], testPeriod: [string, string], totalDays: number}
  *   | {ok: false, reason: string}}
  */
-export function derivePeriods(timeRange) {
+export function derivePeriods(timeRange, options = {}) {
   const start = timeRange && typeof timeRange.start === 'string' ? dayMs(timeRange.start) : null
   const end = timeRange && typeof timeRange.end === 'string' ? dayMs(timeRange.end) : null
   if (start === null || end === null || start > end) {
     return { ok: false, reason: '这个数据集还没有可用的时间范围，请手动指定训练期与验证期。' }
   }
+  const warmupDays = Number.isInteger(options.warmupDays) && options.warmupDays >= 0
+    ? options.warmupDays
+    : DEFAULT_WARMUP_DAYS
   const totalDays = spanDays(start, end)
-  if (totalDays < MIN_TRAIN_DAYS + MIN_TEST_DAYS) {
-    return { ok: false, reason: `数据跨度只有 ${totalDays} 天，不够切出训练期（≥${MIN_TRAIN_DAYS} 天）与验证期（≥${MIN_TEST_DAYS} 天）。` }
+
+  // 数据开头这段要留给预热：训练期不能从数据集第一天开始。
+  const usableStart = start + warmupDays * DAY_MS
+  const usableDays = usableStart > end ? 0 : spanDays(usableStart, end)
+  if (usableDays < MIN_TRAIN_DAYS + MIN_TEST_DAYS) {
+    return {
+      ok: false,
+      reason: `数据跨度 ${totalDays} 天，留给预热 ${warmupDays} 天后只剩 ${usableDays} 天，`
+        + `不够切出训练期（≥${MIN_TRAIN_DAYS} 天）与验证期（≥${MIN_TEST_DAYS} 天）。`,
+    }
   }
   // 70/30，但训练期保底 365 天；验证期保底 30 天。
-  let trainDays = Math.max(MIN_TRAIN_DAYS, Math.floor(totalDays * 0.7))
-  if (totalDays - trainDays < MIN_TEST_DAYS) trainDays = totalDays - MIN_TEST_DAYS
-  const trainEnd = start + (trainDays - 1) * DAY_MS
+  let trainDays = Math.max(MIN_TRAIN_DAYS, Math.floor(usableDays * 0.7))
+  if (usableDays - trainDays < MIN_TEST_DAYS) trainDays = usableDays - MIN_TEST_DAYS
+  const trainEnd = usableStart + (trainDays - 1) * DAY_MS
   const testStart = trainEnd + DAY_MS
   return {
     ok: true,
-    trainPeriod: [toDay(start), toDay(trainEnd)],
+    trainPeriod: [toDay(usableStart), toDay(trainEnd)],
     testPeriod: [toDay(testStart), toDay(end)],
     totalDays,
+    usableDays,
+    warmupDays,
   }
 }
 

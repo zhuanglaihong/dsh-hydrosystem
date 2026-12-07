@@ -206,3 +206,37 @@
 - Q4 → 从登记表 timeRange 派生，缺 timeRange 时如实拒绝而不是猜年代。
 - Q5 → evaluate 走确定性 `POST /evaluate`（另存产物），simulate 仍留 handoff。
 - Q6 → 概念示意（div 方框链，跟随主题、窄屏折行），不追论文精度。
+
+## 11. 真机跑通后修掉的四个缺陷（2026-12-07）
+
+这一节记的是**只有在真机、真实数据集上才暴露**的问题——单测全绿也发现不了。
+起因是 `scripts/smoke-panel-calibrate.mjs`（绕过 HTTP 直接装配 `createPanelService`，
+因为本机 curl 没有会话 cookie，写端点必然 403）跑了一次完整的
+`models → calibrationPlan → basins → startCalibration → artifactDetail → startEvaluate`。
+
+### 11.1 公开数据集没有 timeRange，向导一格都填不出来
+- 现象：选 `camels_us` 后 `periods.ok:false`，提示「请手动指定训练期与验证期」。可用户并不知道这份数据覆盖哪些年份。
+- 原因：公开数据集登记时**故意不扫时间范围**（为一行元数据去摸 14 GiB 不划算），`record.timeRange` 是 `null`。
+- 落实：`service.probeTimeRange(dataset, record)` —— 取前 3 个流域、按变量候选逐个 `hydro_inspect`（宽窗 `1900-01-01 ~ 2030-12-31`，上游会裁到真实交集），取首尾做时间范围；结果按 `range:<id>` 进 60 秒探针缓存；返回体新增 `timeRangeSource: 'registry' | 'probe'`，让界面能说清这个范围是哪来的。真机：`camels_us → 1980-01-01 ~ 2014-09-30`。
+
+### 11.2 派生出的时间段没有预热余量，率定必然失败
+- 现象：`INVALID_INPUT`「训练期之前只有 0 天可用于预热（至少要 30 天）」。
+- 原因：派生窗口从数据集**第一天**开始，而模型要先跑 365 天预热才能进入训练期。
+- 落实：`derivePeriods(timeRange, { warmupDays = 365 })` 先把开头 365 天留给预热，再按 70/30 切；返回体带 `usableDays`/`warmupDays`。跨度不够时如实报「数据跨度 N 天，留给预热 M 天后只剩 K 天」。`GET /calibration-plan?warmup=` 可覆盖默认值。
+
+### 11.3 率定依赖根本没装，面板却显示一切就绪
+- 现象：`INTERNAL 未预期的错误：No module named 'hydromodel'`。
+- 原因：`hydromodel`/`numba`/`llvmlite`/`spotpy` 是**可选能力**（`specs/15` §依赖），基础环境瘦身时不装；一次 venv 重建就把手工装的那份抹掉了。而面板只看「环境就绪」，没看「率定依赖齐全」。
+- 落实：新建 `src/env/calibration-extras.js` —— `probeCalibrationExtras`（只 import，输出 missing）+ `installCalibrationExtras`（**uv 优先**，因为瘦身后的 venv 里 pip 已被删；失败退 pip；装完复探）。任务系统新增 `kind:'provision'`，`POST /hydrosystem/api/prepare-calibration` 起一个可取消、刷新不丢的安装任务；`models()` 返回 `calibration: { ready, missing, python }`。界面 CTA 变四态：不可率定给原因 / 环境未就绪禁用 / 依赖未装给「准备率定环境」/ 齐全才是「开始率定」。
+
+### 11.4 端到端证据（真机，gr4j × camels_us/02202600）
+| 环节 | 结果 |
+| --- | --- |
+| 率定依赖 | 首次调用自动装好，之后 `{ready:true, missing:[]}` |
+| 时间范围 | `1980-01-01 ~ 2014-09-30`（`source:'probe'`） |
+| 派生分段 | 训练 `1980-12-31 ~ 2004-08-14`，验证 `2004-08-15 ~ 2014-09-30`，可用 12327 天 |
+| 预算 | fast 1800 次 / precise 7200 次模型调用 |
+| 率定 | `done`，训练期 NSE **0.594**，产物 `camels_us/02202600/calibration/gr4j-sce_ua-76fcb6cd` |
+| 验证期评估 | NSE **0.266** / KGE 0.043 / RMSE 1.163（3699 行），产物 `camels_us/02202600/simulation/series-5c20945f` |
+
+训练 0.594 → 验证 0.266 的落差不是缺陷：该流域有稳定积雪期而插件里的模型都没有积雪模块，且两段时期观测均值相差 37%（0.749 vs 0.471 mm/步长）。界面用「训练期拟合（调参用，偏乐观）」把这件事说在前面。

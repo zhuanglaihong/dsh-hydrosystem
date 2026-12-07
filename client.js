@@ -439,6 +439,9 @@
     classSeries: '序列',
     classConvert: '换算',
     noVerdict: '没有判定',
+    calibPrepare: '准备率定环境',
+    calibPreparing: '正在安装率定依赖',
+    calibDepsMissing: '率定依赖还没装：{missing}。点「准备率定环境」装一次，之后不用再装。',
     artifactLoading: '正在读产物…',
     envNotReady: '运行环境还没准备好，暂时不能率定。',
     envNotReadyHint: '在对话里让我把环境装好（或等它自己装完），回来就能点。',
@@ -524,6 +527,9 @@
     classSeries: 'Series',
     classConvert: 'Convert',
     noVerdict: 'no verdict',
+    calibPrepare: 'Prepare calibration',
+    calibPreparing: 'Installing dependencies',
+    calibDepsMissing: 'Calibration deps missing: {missing}. Click "Prepare calibration" once.',
     artifactLoading: 'Reading artifact…',
     envNotReady: 'The runtime is not ready yet, so calibration cannot start.',
     envNotReadyHint: 'Ask me in the conversation to prepare it (or wait for it to finish), then come back.',
@@ -2580,6 +2586,7 @@ function publicAliasOf(value) {
               var nse = job.result && job.result.metrics && typeof job.result.metrics.NSE === 'number'
                 ? ' · NSE ' + job.result.metrics.NSE.toFixed(2)
                 : '';
+              var isProvision = job.kind === 'provision';
               return h(
                 'div',
                 { className: 'hyd-card', key: job.id },
@@ -2589,11 +2596,11 @@ function publicAliasOf(value) {
                   h(
                     'div',
                     { className: 'line1' },
-                    h('b', null, job.model),
+                    h('b', null, isProvision ? t('calibPrepare') : job.model),
                     h('span', { className: 'hyd-tag ' + tone }, label),
                     job.kind === 'evaluate' ? h('span', { className: 'hyd-tag' }, t('jobEvaluate')) : null,
-                    h('span', { className: 'hyd-mono' }, String(job.dataset)),
-                    h('span', { className: 'hyd-tag' }, job.preset === 'precise' ? '精细' : '快速'),
+                    isProvision ? null : h('span', { className: 'hyd-mono' }, String(job.dataset)),
+                    isProvision ? null : h('span', { className: 'hyd-tag' }, job.preset === 'precise' ? '精细' : '快速'),
                   ),
                   h('div', { className: 'line2' },
                     (job.basins || []).join(' · '),
@@ -2624,6 +2631,15 @@ function publicAliasOf(value) {
         var env = props.env || null;
         var envReady = env === null ? true : env.ready === true;
         var catalog = props.catalog || null;
+        // 「环境就绪」不等于「能率定」：hydromodel / numba / spotpy 是可选依赖，
+        // 基础环境故意不装它们。分开说，否则按钮点下去只会得到
+        // 「No module named 'hydromodel'」。
+        var calibInfo = catalog && catalog.calibration ? catalog.calibration : null;
+        var calibReady = calibInfo === null ? true : calibInfo.ready === true;
+        var calibMissing = calibInfo && Array.isArray(calibInfo.missing) ? calibInfo.missing : [];
+        var provisionJob = (props.jobs || []).filter(function (job) {
+          return job.kind === 'provision' && job.status === 'running';
+        })[0] || null;
         var models = catalog && Array.isArray(catalog.models)
           ? catalog.models
           : hasFetch()
@@ -2664,18 +2680,33 @@ function publicAliasOf(value) {
           var paramsCount = info && Array.isArray(info.parameters) ? info.parameters.length : Number(current.nParams || 0);
           var cta = excludedHere
             ? h('div', { className: 'hyd-note' }, reasonText)
-            : envReady
-              ? h('button', {
-                  type: 'button',
-                  className: 'hyd-btn hyd-mini',
-                  onClick: function () { setWizard(true); },
-                }, t('btnCalibrate'))
-              : h(
+            : !envReady
+              ? h(
                   Frag,
                   null,
                   h('span', { className: 'hyd-tag warn' }, t('envNotReady')),
                   h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: true }, t('btnCalibrate')),
-                );
+                )
+              : !calibReady
+                ? h(
+                    Frag,
+                    null,
+                    provisionJob
+                      ? h('span', { className: 'hyd-tag warn' }, t('calibPreparing'))
+                      : h('button', {
+                          type: 'button',
+                          className: 'hyd-btn hyd-mini',
+                          onClick: function () {
+                            if (typeof props.onPrepare === 'function') props.onPrepare();
+                          },
+                        }, t('calibPrepare')),
+                    h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: true }, t('btnCalibrate'))
+                  )
+                : h('button', {
+                    type: 'button',
+                    className: 'hyd-btn hyd-mini',
+                    onClick: function () { setWizard(true); },
+                  }, t('btnCalibrate'));
           detail = h(
             'div',
             { className: 'hyd-detail' },
@@ -2690,6 +2721,9 @@ function publicAliasOf(value) {
             ),
             current.summary ? h('div', { className: 'hyd-note' }, String(current.summary)) : null,
             envReady || excludedHere ? null : h('div', { className: 'hyd-note dim' }, t('envNotReadyHint')),
+            excludedHere || !envReady || calibReady
+              ? null
+              : h('div', { className: 'hyd-note dim' }, fillText(t('calibDepsMissing'), { missing: calibMissing.join('、') || 'hydromodel' })),
             MODEL_SHAPES[current.id]
               ? h(Frag, null,
                   h('div', { className: 'hyd-sec-h' }, h('h2', null, t('modelSchematic'))),
@@ -3716,6 +3750,17 @@ function publicAliasOf(value) {
               console.warn('[hydrosystem] 评估没能启动：', error);
             });
         };
+        // 装率定依赖（hydromodel / numba / spotpy）：第一次点要几分钟，走后台任务，
+        // 任务条上能看到进度、也能取消。
+        var prepareCalibration = function () {
+          return apiPost('/prepare-calibration', {})
+            .then(function () {
+              void live.refresh();
+            })
+            .catch(function (error) {
+              console.warn('[hydrosystem] 准备率定环境失败：', error);
+            });
+        };
         var cancelCalibration = function (jobId) {
           return apiPost('/calibrate-cancel', { jobId: jobId })
             .then(function () {
@@ -3857,6 +3902,7 @@ function publicAliasOf(value) {
                 modelParams: modelParams,
                 onStart: startCalibration,
                 onCancel: cancelCalibration,
+                onPrepare: prepareCalibration,
               })
             : null,
           tab === 'artifacts'

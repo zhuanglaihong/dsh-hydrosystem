@@ -147,6 +147,7 @@ test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => 
     '/hydrosystem/api/calibrate',
     '/hydrosystem/api/calibrate-cancel',
     '/hydrosystem/api/evaluate',
+    '/hydrosystem/api/prepare-calibration',
   ]
   assert.deepEqual(Array.from(h.routes.keys()).sort(), [...READ_PATHS, ...WRITE_PATHS].sort())
   // 读端点走 resource（宿主只把 GET/HEAD 交给它）；写端点必须走 handler（自己读 body）。
@@ -460,6 +461,26 @@ test('TC-22-05b /evaluate 用 artifactId 起一个评估任务（不是重跑率
   assert.equal(result.body.ok, true)
   assert.equal(result.body.job.kind, 'evaluate')
   assert.equal(seen, 'camels_us__01013500__calibration__gr4j-1a2b3c4d')
+})
+
+test('TC-22-05c /prepare-calibration 起一个装依赖的任务（幂等：已装好直接 ready）', async () => {
+  const h = harness()
+  let called = 0
+  registerPanelRoutes({
+    ctx: h.ctx,
+    service: fullService({
+      async prepareCalibration() {
+        called += 1
+        return { ok: true, ready: false, job: { id: 'env-1', kind: 'provision', status: 'running' } }
+      },
+    }),
+    io,
+  })
+  const result = await callWrite(h, '/prepare-calibration', {})
+  assert.equal(result.status, 200)
+  assert.equal(result.body.ok, true)
+  assert.equal(result.body.result.job.kind, 'provision', '要能告诉界面这是「准备环境」而不是率定')
+  assert.equal(called, 1)
 })
 
 test('TC-22-06 读端点不接受 POST（405），写端点不接受 GET（405）', async () => {
