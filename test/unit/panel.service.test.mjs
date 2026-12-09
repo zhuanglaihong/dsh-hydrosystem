@@ -9,6 +9,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { ERROR_CODES, HydroToolError } from '../../src/bridge/errors.js'
@@ -138,9 +139,10 @@ test('TC-18-07 formatBytes：面板与工具层同口径（二进制进位）', 
 
 test('TC-18-31 artifactFile：只读产物清单里真实存在的文件，且按后缀给 Content-Type', async () => {
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+  const artifactDir = join(baseConfig.artifactsDir, 'demo', 'b1', 'plot', 'run-deadbeef')
   const io = fakeIo({})
   io.fs.readFileBytes = async (path) => {
-    assert.equal(path, '/data/artifacts/demo/b1/plot/run-deadbeef/flow.png')
+    assert.equal(path, join(artifactDir, 'flow.png'))
     return png
   }
   const service = createPanelService({
@@ -153,7 +155,7 @@ test('TC-18-31 artifactFile：只读产物清单里真实存在的文件，且�
       async read(id) {
         return {
           artifactId: id,
-          dir: '/data/artifacts/demo/b1/plot/run-deadbeef',
+          dir: artifactDir,
           meta: { class: 'plot' },
           files: [{ name: 'flow.png', bytes: png.length }, { name: 'meta.json', bytes: 10 }],
         }

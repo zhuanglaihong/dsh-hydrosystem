@@ -9,6 +9,7 @@
  * - 产物 id 非法要拒绝，不能把用户输入拼进路径。
  */
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { ERROR_CODES, HydroToolError } from '../../src/bridge/errors.js'
@@ -35,7 +36,7 @@ function makeService(options = {}) {
   const registryFiles = new Map()
   if (options.record !== null) {
     registryFiles.set(
-      `${config.registryDir}/datasets/camels_us.json`,
+      join(config.registryDir, 'datasets', 'camels_us.json'),
       JSON.stringify(options.record ?? {
         schemaVersion: 1,
         id: 'camels_us',

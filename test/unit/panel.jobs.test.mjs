@@ -7,10 +7,11 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { join, sep } from 'node:path'
 
 import { createJobManager } from '../../src/panel/jobs.js'
 
-const JOBS_DIR = '/state/panel-jobs'
+const JOBS_DIR = join('/state', 'panel-jobs')
 
 /** 内存文件系统：只实现 jobs.js 用到的那几个方法。 */
 function fakeIo() {
@@ -22,7 +23,7 @@ function fakeIo() {
     fs: {
       async mkdir() {},
       async readdir(dir) {
-        const prefix = `${dir}/`
+        const prefix = dir + sep
         const names = [...files.keys()].filter((name) => name.startsWith(prefix)).map((name) => name.slice(prefix.length))
         if (names.length === 0) throw new Error('ENOENT')
         return names
@@ -71,7 +72,7 @@ test('TC-20-01 启动即返回任务视图（running），不阻塞等率定跑�
   assert.equal(started.job.status, 'running')
   assert.deepEqual(started.job.basins, ['b1'])
   assert.equal(manager.list().length, 1)
-  assert.equal(io.files.has(`${JOBS_DIR}/${started.job.id}.json`), true, '任务必须立即落盘（刷新后还看得见）')
+  assert.equal(io.files.has(join(JOBS_DIR, started.job.id + '.json')), true, '任务必须立即落盘（刷新后还看得见）')
   runner.pending[0].resolve({ state: 'done', metrics: { NSE: 0.6 } })
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(manager.get(started.job.id)?.status, 'done')
@@ -158,13 +159,13 @@ test('TC-20-06 刷新不丢 + 对账：磁盘上 running 的任务在重启后�
   const view = second.get(started.job.id)
   assert.equal(view?.status, 'interrupted', '失去父进程的任务必须如实标 interrupted')
   assert.match(String(view?.note), /无法接管/)
-  assert.match(String(io.files.get(`${JOBS_DIR}/${started.job.id}.json`)), /interrupted/, '对账结果要写回磁盘')
+  assert.match(String(io.files.get(join(JOBS_DIR, started.job.id + '.json'))), /interrupted/, '对账结果要写回磁盘')
 })
 
 test('TC-20-07 对账容错：损坏的任务文件跳过，不影响其它任务', async () => {
   const io = fakeIo()
-  io.files.set(`${JOBS_DIR}/broken.json`, '{不是 JSON')
-  io.files.set(`${JOBS_DIR}/good.json`, JSON.stringify({ id: 'good', dataset: 'demo', model: 'gr4j', basins: [], preset: 'fast', status: 'done', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:01:00Z', elapsedSeconds: 60, result: null, error: null, note: null }))
+  io.files.set(join(JOBS_DIR, 'broken.json'), '{不是 JSON')
+  io.files.set(join(JOBS_DIR, 'good.json'), JSON.stringify({ id: 'good', dataset: 'demo', model: 'gr4j', basins: [], preset: 'fast', status: 'done', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:01:00Z', elapsedSeconds: 60, result: null, error: null, note: null }))
   const manager = createJobManager({ io, jobsDir: JOBS_DIR, runCalibration: async () => ({}) })
   await manager.reconcile()
   assert.equal(manager.get('good')?.status, 'done')
@@ -189,7 +190,8 @@ test('TC-20-09 清除已结束：只清结束的，跑着的不动，磁盘记�
   })
   const live = await manager.start({ dataset: 'demo', model: 'gr4j', basins: ['a'] })
   // 再塞一个已经结束的任务（模拟上次会话留下的记录）
-  io.files.set(`${JOBS_DIR}/old.json`, JSON.stringify({
+  const oldFile = join(JOBS_DIR, 'old.json')
+  io.files.set(oldFile, JSON.stringify({
     id: 'old', dataset: 'demo', model: 'gr4j', basins: ['a'], preset: 'fast',
     status: 'done', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:01:00Z',
     elapsedSeconds: 60, result: null, error: null, note: null,
@@ -199,7 +201,7 @@ test('TC-20-09 清除已结束：只清结束的，跑着的不动，磁盘记�
   const removed = await manager.clearFinished()
   assert.equal(removed, 1, '只清掉那一个已结束的')
   assert.equal(manager.get('old'), null)
-  assert.equal(io.files.has(`${JOBS_DIR}/old.json`), false, '磁盘记录也删掉')
+  assert.equal(io.files.has(oldFile), false, '磁盘记录也删掉')
   assert.equal(manager.get(live.job.id)?.status, 'running', '正在跑的不能被清掉')
   release()
 })

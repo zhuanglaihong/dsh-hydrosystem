@@ -10,6 +10,7 @@
  */
 
 import assert from 'node:assert/strict'
+import { join, sep } from 'node:path'
 import { test } from 'node:test'
 
 import { ERROR_CODES, HydroToolError } from '../../src/bridge/errors.js'
@@ -48,12 +49,12 @@ function fakeIo(files) {
         }
       },
       async readdir(path) {
-        const prefix = path.endsWith('/') ? path : `${path}/`
+        const prefix = path.endsWith(sep) ? path : path + sep
         /** @type {Set<string>} */
         const names = new Set()
         for (const key of Object.keys(files)) {
           if (key.startsWith(prefix) === false) continue
-          const name = key.slice(prefix.length).split('/')[0]
+          const name = key.slice(prefix.length).split(sep)[0]
           if (name) names.add(name)
         }
         if (names.size === 0) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
@@ -91,9 +92,10 @@ function fakeIo(files) {
   }
 }
 
+const registryDir = join('/data', 'registry')
 const baseConfig = {
   datasetsDir: '/data/datasets',
-  registryDir: '/data/registry',
+  registryDir,
   artifactsDir: '/data/artifacts',
   calibrateDir: '/data/calibrate',
   cacheRoot: '/data/cache',
@@ -111,13 +113,13 @@ const baseConfig = {
 function selfMadeTree(root) {
   return {
     [root]: null,
-    [`${root}/attributes`]: null,
-    [`${root}/attributes/attributes.csv`]: 'basin_id,area\nacc_mid,1200\n',
-    [`${root}/timeseries`]: null,
-    [`${root}/timeseries/1D`]: null,
+    [join(root, 'attributes')]: null,
+    [join(root, 'attributes', 'attributes.csv')]: 'basin_id,area\nacc_mid,1200\n',
+    [join(root, 'timeseries')]: null,
+    [join(root, 'timeseries', '1D')]: null,
     // 上游硬要求：每个步长一份 units info（缺了上游会抛 StopIteration 而不是报错）。
-    [`${root}/timeseries/1D_units_info.json`]: JSON.stringify({ flow: 'm^3/s' }),
-    [`${root}/timeseries/1D/acc_mid.csv`]: 'time,flow\n2000-01-01,1.5\n2000-01-02,1.7\n2000-01-03,1.2\n',
+    [join(root, 'timeseries', '1D_units_info.json')]: JSON.stringify({ flow: 'm^3/s' }),
+    [join(root, 'timeseries', '1D', 'acc_mid.csv')]: 'time,flow\n2000-01-01,1.5\n2000-01-02,1.7\n2000-01-03,1.2\n',
   }
 }
 
@@ -138,7 +140,7 @@ function makeService(files, options = {}) {
     }),
     artifacts: /** @type {any} */ ({ list: async () => ({ total: 0, items: [] }) }),
     data: /** @type {any} */ ({ collect: async () => ({ datasets: [] }) }),
-    // 自查需要 Python；这里让 invoke 直接报「没接线」，用来验证「自查失败不拖累登记」。
+    // 登记本身不应启动 Python。
     invoke: async (/** @type {string} */ script) => {
       calls.push(script)
       throw new HydroToolError(ERROR_CODES.INTERNAL, '测试里没有真解释器。')
@@ -150,24 +152,25 @@ function makeService(files, options = {}) {
 
 test('目录名推 id：公开数据集认回上游别名，其余按目录名小写化', async () => {
   // 1) 公开数据集：目录名 CAMELS_US 必须认成上游别名 camels_us（reader 也随别名走）。
-  const publicFiles = { '/tmp/CAMELS_US': null }
+  const publicRoot = join('/tmp', 'CAMELS_US')
+  const publicFiles = { [publicRoot]: null }
   const pub = makeService(publicFiles)
-  const outcome = await pub.service.registerDataset({ path: '/tmp/CAMELS_US' }).catch((error) => error)
+  const outcome = await pub.service.registerDataset({ path: publicRoot })
   assert.equal(outcome.dataset, 'camels_us', '目录名里的公开别名必须被认出来')
-  const publicRecord = JSON.parse(String(publicFiles['/data/registry/datasets/camels_us.json']))
+  const publicRecord = JSON.parse(String(publicFiles[join(registryDir, 'datasets', 'camels_us.json')]))
   assert.equal(publicRecord.reader, 'camels_us')
 
   // 2) 自制数据集：目录名原样小写化（不替用户猜），大小写与下划线都按原样保留。
-  const root = '/tmp/data/Acc-Mid'
+  const root = join('/tmp', 'data', 'Acc-Mid')
   const files = selfMadeTree(root)
   const built = makeService(files)
   const result = await built.service.registerDataset({ path: root, dataType: 'selfmade' })
   assert.equal(result.dataset, 'acc-mid')
-  assert.ok(files['/data/registry/datasets/acc-mid.json'])
+  assert.ok(files[join(registryDir, 'datasets', 'acc-mid.json')])
 })
 
 test('自制数据集：一次点击完成登记 + 就绪判定，不经过 agent', async () => {
-  const root = '/tmp/data/acc-mid'
+  const root = join('/tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
   const { service } = makeService(files)
 
@@ -183,28 +186,29 @@ test('自制数据集：一次点击完成登记 + 就绪判定，不经过 agen
   assert.equal(result.status?.ready, true, '骨架齐全时必须报就绪')
   assert.deepEqual(result.status?.timeUnits, ['1D'])
   // 登记表真的落盘了（不是只在内存里返回一个对象）。
-  const record = JSON.parse(String(files['/data/registry/datasets/acc_mid.json']))
+  const record = JSON.parse(String(files[join(registryDir, 'datasets', 'acc_mid.json')]))
   assert.equal(record.id, 'acc_mid')
   assert.equal(record.path, root)
   assert.equal(record.reader, 'selfmade')
 })
 
 test('目录名比用户填的 id 更可信时，用户填的 id 仍然优先', async () => {
-  const root = '/tmp/data/acc-mid'
+  const root = join('/tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
   const { service } = makeService(files)
 
   const result = await service.registerDataset({ path: root, id: 'my_basin', dataType: 'selfmade' })
   assert.equal(result.dataset, 'my_basin')
-  assert.ok(files['/data/registry/datasets/my_basin.json'])
+  assert.ok(files[join(registryDir, 'datasets', 'my_basin.json')])
 })
 
 test('父目录包一层时自动指到数据集本体（descend-1），并把这件事说出来', async () => {
-  const root = '/tmp/wrap/acc_mid'
-  const files = { ...selfMadeTree(root), '/tmp/wrap': null }
+  const parent = join('/tmp', 'wrap')
+  const root = join(parent, 'acc_mid')
+  const files = { ...selfMadeTree(root), [parent]: null }
   const { service } = makeService(files)
 
-  const result = await service.registerDataset({ path: '/tmp/wrap', id: 'acc_mid', dataType: 'selfmade' })
+  const result = await service.registerDataset({ path: parent, id: 'acc_mid', dataType: 'selfmade' })
   assert.equal(result.status?.ready, true)
   assert.equal(result.status?.path, root)
   const said = [...result.hints, ...result.warnings].join(' ')
@@ -212,13 +216,14 @@ test('父目录包一层时自动指到数据集本体（descend-1），并把�
 })
 
 test('登记成功后由用户决定是否启动全量核查', async () => {
-  const root = '/tmp/data/acc-mid'
+  const root = join('/tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
-  const { service } = makeService(files, { ready: true })
+  const { service, calls } = makeService(files, { ready: true })
 
   const result = await service.registerDataset({ path: root, id: 'acc_mid', dataType: 'selfmade' })
   assert.equal(result.dataset, 'acc_mid')
   assert.equal(result.check, null)
+  assert.deepEqual(calls, [])
   assert.doesNotMatch(result.warnings.join(' '), /自查/)
 })
 
@@ -252,17 +257,18 @@ test('路径不给、给相对路径、路径不存在：三种拒绝都要能�
 })
 
 test('给的是文件不是目录：明确拒绝，不要让它去当数据集读', async () => {
-  const files = { '/tmp/data/flow.csv': 'time,flow\n2000-01-01,1\n' }
+  const path = join('/tmp', 'data', 'flow.csv')
+  const files = { [path]: 'time,flow\n2000-01-01,1\n' }
   const { service } = makeService(files)
 
   await assert.rejects(
-    service.registerDataset({ path: '/tmp/data/flow.csv' }),
+    service.registerDataset({ path }),
     (error) => error instanceof HydroToolError && /不是一个文件夹/.test(error.message),
   )
 })
 
 test('id 不合法时告诉用户允许哪些字符', async () => {
-  const root = '/tmp/data/acc-mid'
+  const root = join('/tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
   const { service } = makeService(files)
 
@@ -276,7 +282,7 @@ test('id 不合法时告诉用户允许哪些字符', async () => {
 })
 
 test('面板关闭后不再受理登记', async () => {
-  const root = '/tmp/data/acc-mid'
+  const root = join('/tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
   const { service } = makeService(files)
   const dispose = service.dispose?.() ?? null

@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * 目录结构自检：对照 PLAN.md §3.3 校验目录、hydroutils 工具文件与 Python 脚本齐全。
+ * 校验插件运行所需的目录、入口、工具文件与 Python 脚本。
  *
  * 只做静态文件检查，不 import src/ 下任何文件（见 test/manifest.test.mjs 顶部说明）。
  * 表驱动写法：每行一项，缺哪项就报哪项。
@@ -47,7 +47,7 @@ function isFile(relPath) {
  * 表定义
  * ------------------------------------------------------------------ */
 
-/** PLAN §3.3 要求的目录。 */
+/** 运行时代码目录。 */
 const REQUIRED_DIRS = [
   'src',
   'src/bridge',
@@ -61,7 +61,7 @@ const REQUIRED_DIRS = [
   'src/packages/hydrodataset',
   'src/packages/hydrodataset/tools',
   'src/packages/hydrodataset/python',
-  'src/client',
+  'src/panel',
 ]
 
 /** 5 个工具，一工具一文件。 */
@@ -79,6 +79,7 @@ const CONFIG_FILES = ['tsconfig.json', '.gitignore']
 
 /** @type {string[]} */
 const REQUIRED_FILES = [
+  'client.js',
   ...TOOL_NAMES.map((name) => `src/packages/hydroutils/tools/${name}.js`),
   ...PYTHON_TOOL_NAMES.map((name) => `src/packages/hydroutils/python/${name}.py`),
   'src/packages/hydroutils/python/probe.py',
@@ -108,10 +109,10 @@ const REQUIRED_FILES = [
  * 目录
  * ------------------------------------------------------------------ */
 
-describe('PLAN §3.3 目录结构', () => {
+describe('插件目录结构', () => {
   for (const relPath of REQUIRED_DIRS) {
     test(`目录存在：${relPath}/`, () => {
-      assert.ok(isDir(relPath), `缺少目录：${relPath}/（PLAN §3.3 要求）`)
+      assert.ok(isDir(relPath), `缺少目录：${relPath}/`)
     })
   }
 })

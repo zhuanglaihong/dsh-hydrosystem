@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -213,7 +214,7 @@ class RunDownloadTest(unittest.TestCase):
             archive.writestr('CAMELS_US/attributes.csv', 'basin,area\n1,2\n')
 
         def fake_resolver(source):
-            return [{'url': 'file://' + source_zip, 'name': 'CAMELS_US.zip', 'size': os.path.getsize(source_zip)}]
+            return [{'url': Path(source_zip).as_uri(), 'name': 'CAMELS_US.zip', 'size': os.path.getsize(source_zip)}]
 
         pd.RESOLVERS['zenodo'] = fake_resolver
         target = os.path.join(self.root, 'dataset', 'camels_us')
@@ -240,7 +241,7 @@ class RunDownloadTest(unittest.TestCase):
         with zipfile.ZipFile(source_zip, 'w') as archive:
             archive.writestr('flat.csv', 'a\n')
         pd.RESOLVERS['zenodo'] = lambda source: [
-            {'url': 'file://' + source_zip, 'name': 'keep.zip', 'size': os.path.getsize(source_zip)}
+            {'url': Path(source_zip).as_uri(), 'name': 'keep.zip', 'size': os.path.getsize(source_zip)}
         ]
         target = os.path.join(self.root, 'keep')
         data = pd.run_public_download({
@@ -299,7 +300,7 @@ class EnvelopeTest(unittest.TestCase):
         with open(source, 'w', encoding='utf-8') as handle:
             handle.write('time,flow\n')
         pd.RESOLVERS['zenodo'] = lambda src: [
-            {'url': 'file://' + source, 'name': 'data.csv', 'size': os.path.getsize(source)}
+            {'url': Path(source).as_uri(), 'name': 'data.csv', 'size': os.path.getsize(source)}
         ]
         code, payload = self._run({
             'params': {'dataset': 'camels_us', 'targetPath': os.path.join(self.root, 't'),
