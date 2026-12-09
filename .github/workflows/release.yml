@@ -1,12 +1,24 @@
+# Release —— 推 tag（v*）时跑一遍测试、打预构建 tarball 并挂到 GitHub Release。
+#
+# 为什么要这一步：插件市场（awesome-dsh-plugin 目录）给「未发布到 npm」的插件两条
+# 安装路径 —— 从源码构建（`dsh plugin add github:owner/repo`），或用条目里的
+# `tarball:` 字段指向一个**预构建**的 .tgz。后者免掉 allowBuilds 构建授权，用户
+# 点一下就能装。
+#
+# tarball 的资产名必须是**不带版本号**的字面量：条目的 URL 用
+# `releases/latest/download/<文件名>`，其中 `latest` 在请求时解析，但**文件名是照
+# 字面取的**。资产名里带版本号，这次提交有效、下次发版就 404（awesome 的
+# contributing.md 明确警告过这个静默腐坏）。所以这里固定产出 `dsh-hydrosystem.tgz`。
+#
+# 同理，Release 不能标 prerelease：`releases/latest` 只解析到最新的**正式**发布，
+# 预发布会被跳过，tarball 链接随之 404。
+
 name: Release
 
-# 打 v* 标签时发布：跑测试 → npm pack → 上传 tgz 到 GitHub Release。
-# 仓库没有 lockfile：工作流不执行任何依赖安装步骤，只跑内置的 node:test。
-
-on:
+"on":
   push:
     tags:
-      - 'v*'
+      - "v*"
 
 permissions:
   contents: write
@@ -25,6 +37,7 @@ jobs:
         with:
           node-version: '22'
 
+      # 发版前必须全绿：零 npm 依赖的 node:test 全套件。
       - name: Run tests
         run: npm test
 
@@ -34,13 +47,17 @@ jobs:
         run: |
           node -e 'const expected = "v" + require("./package.json").version; if (process.env.RELEASE_REF !== expected) throw new Error("Expected tag " + expected)'
 
-      - name: Pack tarball
-        run: npm pack
+      # 预构建 tarball。--pack-destination 输出到 out/，文件名固定去掉版本号。
+      - name: Pack prebuilt tarball
+        run: |
+          mkdir -p out
+          npm pack --pack-destination out
+          mv out/dsh-hydrosystem-*.tgz out/dsh-hydrosystem.tgz
+          ls -l out
 
-      - name: Upload release assets
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: '*.tgz'
+          files: out/dsh-hydrosystem.tgz
+          generate_release_notes: true
           fail_on_unmatched_files: true
-          body_path: CHANGELOG.md
-          prerelease: true

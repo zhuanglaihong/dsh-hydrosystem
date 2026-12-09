@@ -20,6 +20,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "assets/icon-180.png",
     "docs/DETAIL.md",
     "docs/DETAIL.zh.md",
     "docs/TOOLS-DATA.md",
@@ -50,7 +51,8 @@
   "scripts": {
     "test": "node scripts/run-tests.mjs \"test/**/*.test.mjs\"",
     "check": "node --check src/index.js && node --check src/config.js",
-    "pack:check": "npm pack --dry-run"
+    "pack:check": "npm pack --dry-run",
+    "prepublishOnly": "npm test"
   },
   "keywords": [
     "deepseek-harness",
@@ -87,5 +89,10 @@
     "type": "git",
     "url": "git+https://github.com/zhuanglaihong/dsh-hydrosystem.git"
   },
-  "icon": "./icon.svg"
+  "icon": "./icon.svg",
+  "author": "zhuanglaihong",
+  "bugs": {
+    "url": "https://github.com/zhuanglaihong/dsh-hydrosystem/issues"
+  },
+  "homepage": "https://github.com/zhuanglaihong/dsh-hydrosystem#readme"
 }
