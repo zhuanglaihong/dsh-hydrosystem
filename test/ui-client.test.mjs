@@ -1526,9 +1526,11 @@ test('TC-17-44 目录浏览器能新建文件夹，且真的接上了宿主的 c
   assert.match(SOURCE, /service\.createDirectory\(parent, name\)/);
   assert.match(SOURCE, /className: 'hyd-pick-create'/, '新建是一个居中小框');
   assert.match(SOURCE, /confirmCreate\(\)/);
-  assert.match(SOURCE, /disabled: String\(newName \|\| ''\)\.trim\(\) === ''/, '名字为空时「新建」必须禁用');
+  assert.match(SOURCE, /disabled: creatingFolder \|\| String\(folderDraft \|\| ''\)\.trim\(\) === ''/, '名字为空时「新建」必须禁用');
   assert.match(SOURCE, /\.hyd-pick-create-box\{/, '新建小框要有自己的样式');
-  assert.match(SOURCE, /openInto\(stack\.length - 1, \{ path: result\.path \}\)/, '建成后直接进入新目录');
+  // 宿主的做法：列回目标层、再把新建的那个选中，而不是把整个会话切进新目录。
+  assert.match(SOURCE, /list\(target\)\.then\(function \(level\)/, '建成后列回目标层');
+  assert.match(SOURCE, /select\(\{ name: name, path: result\.path, hidden: false \}\)/, '然后把新建的选中');
 
   // 渲染：页脚必须有「新建文件夹」入口。
   const tree = app.DirectoryBrowser({
@@ -1552,12 +1554,12 @@ test('TC-17-45 目录对话框是页面级弹层，且尺寸与宿主同款窗�
   assert.match(css, /\.hyd-pickover\{position:fixed;inset:0;/, '弹层要固定在视口上');
   assert.match(css, /\.hyd-pickdlg\{[^}]*width:min\(680px,100%\)/, '宽度对齐宿主的 680px');
   assert.match(css, /\.hyd-pickdlg\{[^}]*height:min\(500px,calc\(100vh - 32px\)\)/, '高度对齐宿主的 500px');
-  assert.match(css, /\.hyd-pick-col\{[^}]*width:256px;min-width:256px;/, '分栏宽度对齐宿主，过窄时横向滚动');
+  assert.match(css, /\.hyd-pick-col\{[^}]*flex:1 1 0;min-width:256px;/, '两栏均分，256px 是下限');
 
   assert.match(SOURCE, /className: 'hyd-modal hyd-pickover'/, '目录浏览器要用页面级弹层');
   assert.match(
     SOURCE,
-    /event\.target === event\.currentTarget && props\.onClose/,
+    /if \(event && event\.target === event\.currentTarget && onClose\) onClose\(\);/,
     '点遮罩空白处应关闭',
   );
 });
@@ -1589,11 +1591,79 @@ test('TC-17-41 目录浏览器不把 null 当路径交给宿主（否则一打�
 
 test('TC-17-42 目录浏览器从输入框起手，列不出就退回主目录', () => {
   assert.match(SOURCE, /props\.startPath\.charAt\(0\) === '\//, '输入框里是绝对路径时从那里开始');
-  assert.match(SOURCE, /!isRetry && typeof path === 'string' && path !== ''/, '起手路径列不出来时要重试一次');
+  assert.match(SOURCE, /!options\.retried && typeof path === 'string' && path !== ''/, '起手路径列不出来时要重试一次');
   assert.match(
     SOURCE,
-    /load\(lastBrowsedPath && lastBrowsedPath !== path \? lastBrowsedPath : null, true\)/,
+    /var fallback = lastBrowsedPath && lastBrowsedPath !== path \? lastBrowsedPath : null;/,
     '重试时退回上次目录或主目录',
   );
   assert.match(SOURCE, /startPath: dir,/, '把输入框当前值交给浏览器');
+});
+
+test('TC-17-46 目录浏览器照宿主的「一栏→两栏」走：选中才长出右栏，路径可直接输入', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  const t = (key) => module.__test.strings.zh[key];
+
+  // 宿主的形态：没选中只有一栏，选中之后右栏才出现；点右栏是「前进一层」。
+  assert.match(SOURCE, /selected !== null && child !== null\s*\? renderColumn/, '没选中时只有一栏');
+  assert.match(SOURCE, /function advance\(entry\) \{\s*if \(child === null\) return;\s*setParent\(child\);/, '点右栏=current 层前进');
+
+  // 跳转要「两栏落地」：同时列目标层与父层，并把目标在父层里选中。
+  assert.match(SOURCE, /var parentCrumb = trail\.length >= 2 \? trail\[trail\.length - 2\] : null;/, '看出目标有没有父层');
+  assert.match(SOURCE, /function settle\(level, match\)/, '两栏一次落定');
+  assert.match(SOURCE, /if \(level\.entries\[i\] && level\.entries\[i\]\.path === target\.path\) \{ match = level\.entries\[i\]; break; \}/, '在父层里认出目标');
+
+  // 面包屑右侧整条是路径编辑热区：打字 = 前缀过滤，回车 = 走过去，Esc = 放弃。
+  assert.match(SOURCE, /className: 'hyd-pick-edit'/, '要有路径编辑热区');
+  assert.match(SOURCE, /className: 'hyd-pick-input'/, '热区点开变成输入框');
+  assert.match(SOURCE, /if \(event\.key === 'Escape'\) \{\s*setPathDraft\(null\);/, 'Esc 收起输入框');
+  assert.match(SOURCE, /if \(event\.key !== 'Enter'\) return;/, '只有回车才算走过去');
+  assert.match(SOURCE, /typedPrefix = pathDraft\.slice\(/, '没回车时按前缀过滤当前层');
+
+  // 图元：文件夹开/关两态、chevron、铅笔、加号、勾。
+  for (const glyph of ['folderGlyph(open)', 'chevronGlyph()', 'pencilGlyph()', 'plusGlyph()', 'checkGlyph()']) {
+    assert.ok(SOURCE.includes('function ' + glyph.split('(')[0] + '('), `缺 ${glyph}`);
+  }
+
+  // 渲染：带选中 = 两栏；不带选中 = 一栏。
+  const twoPane = app.DirectoryBrowser({
+    t,
+    startPath: '',
+    initialParent: {
+      path: '/a',
+      home: '/a',
+      crumbs: [{ name: 'a', path: '/a' }],
+      entries: [{ name: 'b', path: '/a/b', hidden: false }],
+    },
+    initialSelected: { name: 'b', path: '/a/b', hidden: false },
+    initialChild: {
+      path: '/a/b',
+      home: '/a',
+      crumbs: [{ name: 'a', path: '/a' }, { name: 'b', path: '/a/b' }],
+      entries: [{ name: 'c', path: '/a/b/c', hidden: false }],
+    },
+    onPick() {},
+    onClose() {},
+  });
+  const twoPaneCols = collect(twoPane).filter((node) => node.props && node.props.className === 'hyd-pick-col');
+  assert.equal(twoPaneCols.length, 2, '选中之后要看到两栏');
+
+  const onePane = app.DirectoryBrowser({
+    t,
+    startPath: '',
+    initialParent: {
+      path: '/a',
+      home: '/a',
+      crumbs: [{ name: 'a', path: '/a' }],
+      entries: [{ name: 'b', path: '/a/b', hidden: false }],
+    },
+    initialSelected: null,
+    initialChild: null,
+    onPick() {},
+    onClose() {},
+  });
+  const onePaneCols = collect(onePane).filter((node) => node.props && node.props.className === 'hyd-pick-col');
+  assert.equal(onePaneCols.length, 1, '还没选中时只有一栏');
+  assert.match(textOf(onePane), /选择这个文件夹/);
 });

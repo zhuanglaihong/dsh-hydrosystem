@@ -204,37 +204,42 @@ const tabNode = TAB === 'models' || TAB === 'formula' || TAB === 'flow'
         t: module.__test.translator(LANG),
         startPath: '',
         // 静态预览没有 effect：直接喂一份宿主 DirectoryListing 形状的样例。
-        initialStack: [
-          {
-            path: '/Users/you/Projects/data',
-            home: '/Users/you',
-            crumbs: [
-              { name: 'you', path: '/Users/you' },
-              { name: 'Projects', path: '/Users/you/Projects' },
-              { name: 'data', path: '/Users/you/Projects/data' },
-            ],
-            entries: [
-              { name: 'CAMELS_US', path: '/Users/you/Projects/data/CAMELS_US', hidden: false },
-              { name: 'CAMELS_BR', path: '/Users/you/Projects/data/CAMELS_BR', hidden: false },
-              { name: 'Caravan', path: '/Users/you/Projects/data/Caravan', hidden: false },
-              { name: 'LamaH_CE', path: '/Users/you/Projects/data/LamaH_CE', hidden: false },
-              { name: 'my-basin', path: '/Users/you/Projects/data/my-basin', hidden: false },
-              { name: 'rainfall_2020', path: '/Users/you/Projects/data/rainfall_2020', hidden: false },
-              { name: '.cache', path: '/Users/you/Projects/data/.cache', hidden: true },
-            ],
-          },
-          {
-            path: '/Users/you/Projects/data/CAMELS_US',
-            home: '/Users/you',
-            crumbs: [{ name: 'you', path: '/Users/you' }],
-            entries: [
-              { name: 'usgs_streamflow', path: '/Users/you/Projects/data/CAMELS_US/usgs_streamflow', hidden: false },
-              { name: 'daymet', path: '/Users/you/Projects/data/CAMELS_US/daymet', hidden: false },
-              { name: 'nldas', path: '/Users/you/Projects/data/CAMELS_US/nldas', hidden: false },
-              { name: 'camels_attributes_v2.0', path: '/Users/you/Projects/data/CAMELS_US/camels_attributes_v2.0', hidden: false },
-            ],
-          },
-        ],
+        // 一栏 → 两栏是宿主的形态，所以样例给「已选中 CAMELS_US」的两栏画面。
+        initialParent: {
+          path: '/Users/you/Projects/data',
+          home: '/Users/you',
+          crumbs: [
+            { name: 'you', path: '/Users/you' },
+            { name: 'Projects', path: '/Users/you/Projects' },
+            { name: 'data', path: '/Users/you/Projects/data' },
+          ],
+          entries: [
+            { name: 'CAMELS_BR', path: '/Users/you/Projects/data/CAMELS_BR', hidden: false },
+            { name: 'CAMELS_US', path: '/Users/you/Projects/data/CAMELS_US', hidden: false },
+            { name: 'Caravan', path: '/Users/you/Projects/data/Caravan', hidden: false },
+            { name: 'LamaH_CE', path: '/Users/you/Projects/data/LamaH_CE', hidden: false },
+            { name: 'my-basin', path: '/Users/you/Projects/data/my-basin', hidden: false },
+            { name: 'rainfall_2020', path: '/Users/you/Projects/data/rainfall_2020', hidden: false },
+            { name: '.cache', path: '/Users/you/Projects/data/.cache', hidden: true },
+          ],
+        },
+        initialSelected: { name: 'CAMELS_US', path: '/Users/you/Projects/data/CAMELS_US', hidden: false },
+        initialChild: {
+          path: '/Users/you/Projects/data/CAMELS_US',
+          home: '/Users/you',
+          crumbs: [
+            { name: 'you', path: '/Users/you' },
+            { name: 'Projects', path: '/Users/you/Projects' },
+            { name: 'data', path: '/Users/you/Projects/data' },
+            { name: 'CAMELS_US', path: '/Users/you/Projects/data/CAMELS_US' },
+          ],
+          entries: [
+            { name: 'camels_attributes_v2.0', path: '/Users/you/Projects/data/CAMELS_US/camels_attributes_v2.0', hidden: false },
+            { name: 'daymet', path: '/Users/you/Projects/data/CAMELS_US/daymet', hidden: false },
+            { name: 'nldas', path: '/Users/you/Projects/data/CAMELS_US/nldas', hidden: false },
+            { name: 'usgs_streamflow', path: '/Users/you/Projects/data/CAMELS_US/usgs_streamflow', hidden: false },
+          ],
+        },
         onPick() {},
         onClose() {},
       })

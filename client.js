@@ -213,6 +213,9 @@
       browseCreate: '新建',
       browseCreateFailed: '建不出来：这一层可能没有写权限，或名字里不能有斜杠。',
       browseShowHidden: '显示隐藏文件夹',
+      browseEditPath: '输入路径',
+      browseTruncated: '这个文件夹里的条目太多，只列出了前面一部分。',
+      browseCreateIn: '在「{name}」里新建',
       browseHideHidden: '隐藏隐藏文件夹',
     },
     en: {
@@ -413,6 +416,9 @@
       browseCreate: 'Create',
       browseCreateFailed: 'Could not create it — the folder may be read-only, or the name may contain a slash.',
       browseShowHidden: 'Show hidden folders',
+      browseEditPath: 'Type a path',
+      browseTruncated: 'This folder has too many entries — only the first part is listed.',
+      browseCreateIn: 'New folder in “{name}”',
       browseHideHidden: 'Hide hidden folders',
     },
   };
@@ -1764,26 +1770,42 @@ function publicAliasOf(value) {
       '.hyd-pick-trail{display:flex;align-items:center;gap:4px;min-width:0;overflow-x:auto;scrollbar-width:none;}' +
       '.hyd-pick-crumb{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:none;background:transparent;padding:0;font:inherit;font-size:13px;font-weight:500;line-height:20px;color:var(--hyd-mutt);cursor:pointer;}' +
       '.hyd-pick-crumb:hover{color:var(--hyd-ink);}' +
-      '.hyd-pick-sep{flex:none;color:var(--hyd-mutt);font-size:11px;line-height:1;}' +
+      '.hyd-pick-sep{flex:none;display:inline-flex;align-items:center;color:var(--hyd-mutt);}' +
+      '.hyd-pick-seat{display:inline-flex;align-items:center;gap:4px;flex:none;min-width:0;}' +
+      '.hyd-pick-edit{flex:1 1 0;display:flex;align-items:center;justify-content:flex-end;height:24px;padding:0 2px;border:none;background:transparent;color:var(--hyd-mutt);cursor:text;border-radius:6px;}' +
+      '.hyd-pick-crumbbar:hover .hyd-pick-edit{color:var(--hyd-ink2);}' +
+      '.hyd-pick-crumbbar:hover{border-color:var(--hyd-line2);}' +
+      '.hyd-pick-crumbbar.hyd-editing{border-color:var(--hyd-brand);background:var(--hyd-panel);}' +
+      '.hyd-pick-input{flex:1 1 0;min-width:0;height:22px;border:none;background:transparent;padding:0;font:inherit;font-size:13px;line-height:20px;color:var(--hyd-ink);outline:none;}' +
       '.hyd-pick-body{display:flex;flex:1;min-height:0;padding:16px 16px 16px 24px;}' +
       '.hyd-pick-miller{display:flex;align-items:stretch;gap:12px;flex:1;min-height:0;overflow-x:auto;scrollbar-width:none;}' +
-      '.hyd-pick-col{display:flex;flex-direction:column;gap:2px;flex:0 0 auto;width:256px;min-width:256px;padding-right:8px;overflow-y:auto;}' +
+      '.hyd-pick-col{display:flex;flex-direction:column;gap:2px;flex:1 1 0;min-width:256px;padding-right:8px;overflow-y:auto;scrollbar-width:thin;}' +
+      '.hyd-pick-div{flex:none;width:.5px;background:var(--hyd-line2);}' +
       '.hyd-pick-row{display:flex;align-items:center;gap:4px;width:100%;height:28px;padding:4px;border:none;background:transparent;border-radius:8px;text-align:left;font:inherit;cursor:pointer;}' +
       '.hyd-pick-row:hover{background:var(--hyd-sunken);}' +
       '.hyd-pick-row.on{background:var(--hyd-sunken);}' +
-      '.hyd-pick-icon{flex:none;font-size:12px;line-height:1;color:var(--hyd-mutt);}' +
+      '.hyd-pick-icon{flex:none;display:inline-flex;align-items:center;color:var(--hyd-ink2);}' +
+      '.hyd-pick-row.on .hyd-pick-icon{color:var(--hyd-brand);}' +
+      '.hyd-pick-row:disabled{opacity:.5;cursor:default;}' +
+      '.hyd-pick-row:focus-visible{outline:2px solid var(--hyd-brand);outline-offset:-2px;}' +
       '.hyd-pick-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;line-height:20px;color:var(--hyd-ink);}' +
-      '.hyd-pick-chev{flex:none;font-size:11px;line-height:1;color:var(--hyd-mutt);}' +
+      '.hyd-pick-chev{flex:none;display:inline-flex;align-items:center;color:var(--hyd-mutt);}' +
       '.hyd-pick-empty{margin:0;padding:6px 4px;font-size:12px;line-height:1.6;color:var(--hyd-mutt);}' +
+      '.hyd-pick-note{flex:none;margin:0;padding:6px 0 0;font-size:11.5px;line-height:1.6;color:var(--hyd-cap);}' +
+      '.hyd-pick-error{flex:none;margin:6px 0 0;padding:6px 9px;border-radius:8px;background:rgba(180,35,24,.08);font-size:12px;line-height:1.6;color:var(--hyd-bad);}' +
       '.hyd-pick-foot{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;padding:16px 24px;border-top:.5px solid var(--hyd-line);}' +
       '.hyd-pick-ghost{border:none;background:transparent;padding:0;font:inherit;font-size:13px;font-weight:500;line-height:20px;color:var(--hyd-ink2);cursor:pointer;white-space:nowrap;}' +
+      '.hyd-pick-ghost{display:inline-flex;align-items:center;gap:4px;}' +
       '.hyd-pick-ghost:hover{color:var(--hyd-ink);}' +
+      '.hyd-pick-ghost.on{color:var(--hyd-ink);}' +
+      '.hyd-pick-ghost-i{display:inline-flex;align-items:center;}' +
       '.hyd-pick-ghost:disabled{color:var(--hyd-mutt);cursor:default;}' +
       '.hyd-pick-gap{flex:1 1 0;}' +
       '.hyd-pick-action{min-width:72px;}' +
       '.hyd-pick-create{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.16);border-radius:inherit;}' +
       '.hyd-pick-create-box{width:min(340px,90%);display:flex;flex-direction:column;gap:12px;padding:20px;border:1px solid var(--hyd-line);border-radius:14px;background:var(--hyd-card);box-shadow:0 12px 32px rgba(15,23,42,.18);}' +
       '.hyd-pick-create-h{margin:0;font-size:16px;font-weight:510;line-height:24px;color:var(--hyd-ink);}' +
+      '.hyd-pick-create-in{margin:0;font-size:12.5px;line-height:1.6;color:var(--hyd-ink2);}' +
       '.hyd-pick-create-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px;}' +
       '.hyd-name{display:inline-flex;align-items:center;gap:6px;cursor:text;}' +
       '.hyd-name .pen{opacity:0;font-size:10px;color:var(--hyd-mutt);}' +
@@ -2196,294 +2218,541 @@ function publicAliasOf(value) {
        * 「选择工作区」对话框：上方标题 + 路径面包屑，中间 Miller 分栏（点一层开一列），
        * 下方操作条。
        */
+      /** 16px 文件夹图标（关/开两态，和宿主的图标语义一致）。 */
+      function folderGlyph(open) {
+        return h(
+          'svg',
+          {
+            viewBox: '0 0 16 16',
+            width: 16,
+            height: 16,
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 1.3,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': 'true',
+          },
+          open
+            ? h('path', { d: 'M2 5.2h4.1l1.3 1.6h6.6v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5.2Z' })
+            : h('path', { d: 'M2 4.2a1 1 0 0 1 1-1h3.2l1.5 1.9h5.3a1 1 0 0 1 1 1v6.7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.2Z' }),
+        );
+      }
+
+      /** 12px 右箭头。 */
+      function chevronGlyph() {
+        return h('svg', {
+          viewBox: '0 0 12 12', width: 12, height: 12, fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+        }, h('path', { d: 'M4.5 2.5 8 6l-3.5 3.5' }));
+      }
+
+      /** 14px 铅笔。 */
+      function pencilGlyph() {
+        return h('svg', {
+          viewBox: '0 0 14 14', width: 14, height: 14, fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.3, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+        }, h('path', { d: 'M9.4 2.2 11.8 4.6 5.4 11H3v-2.4l6.4-6.4Z' }));
+      }
+
+      /** 14px 加号。 */
+      function plusGlyph() {
+        return h('svg', {
+          viewBox: '0 0 14 14', width: 14, height: 14, fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.4, strokeLinecap: 'round', 'aria-hidden': 'true',
+        }, h('path', { d: 'M7 2.6v8.8M2.6 7h8.8' }));
+      }
+
+      /** 14px 对勾。 */
+      function checkGlyph() {
+        return h('svg', {
+          viewBox: '0 0 14 14', width: 14, height: 14, fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+        }, h('path', { d: 'M2.8 7.4 5.6 10.2 11.2 4.2' }));
+      }
+
+      /**
+       * 目录选择框。
+       *
+       * 形态对齐宿主「选择工作区」：**一栏 → 两栏**。没选中时只有一栏铺满；选中
+       * 某个文件夹后右边才长出第二栏显示它的子文件夹，点右栏的文件夹＝视图前进
+       * 一层。之所以不做成「一路堆栏」，是因为堆栏会让「当前在哪一层」变模糊，
+       * 而宿主那套的一栏/两栏本身就是位置提示。
+       *
+       * 跳转（点面包屑、输入路径回车）落成两栏：同时列出目标层与它的父层，并把
+       * 目标在父层里选中，于是「后退」读起来是退回一栏，而不是整屏刷新。
+       */
       function DirectoryBrowser(props) {
         var t = props.t;
         var onPick = props.onPick;
         var onClose = props.onClose;
-        // Miller 分栏：每列是一个目录的子文件夹，最后一列是「当前目录」。
-        // initialStack 只给静态预览与测试用：真实路径一律走 load()。
-        var [stack, setStack] = React.useState(
-          Array.isArray(props.initialStack) ? props.initialStack.map(function (item) { return shapeOf(item); }) : [],
+        // 三个游标：当前层 / 当前层里选中的行 / 选中行的子层（右栏）。
+        var [parent, setParent] = React.useState(
+          props.initialParent ? shape(props.initialParent) : null,
         );
-        // 预览/测试直接喂了 initialStack 时不该停在「正在列目录」。
-        var previewStack = Array.isArray(props.initialStack) && props.initialStack.length > 0;
-        var [busy, setBusy] = React.useState(!previewStack);
-        var [failed, setFailed] = React.useState(false);
+        var [selected, setSelected] = React.useState(
+          props.initialSelected ? props.initialSelected : null,
+        );
+        var [child, setChild] = React.useState(
+          props.initialChild ? shape(props.initialChild) : null,
+        );
+        var previewing = Boolean(props.initialParent);
+        var [loading, setLoading] = React.useState(!previewing);
+        var [error, setError] = React.useState(null);
+        var [pathDraft, setPathDraft] = React.useState(null);
         var [showHidden, setShowHidden] = React.useState(false);
-        var [creating, setCreating] = React.useState(false);
-        var [newName, setNewName] = React.useState('');
+        var [folderDraft, setFolderDraft] = React.useState(null);
+        var [creatingFolder, setCreatingFolder] = React.useState(false);
         var [createError, setCreateError] = React.useState(false);
 
         /** 把宿主的 DirectoryListing 浇成这里要用的形状（缺字段一律兜底，坏数据不炸界面）。 */
-        function shapeOf(listing) {
+        function shape(listing) {
           return {
             path: String((listing && listing.path) || ''),
             home: typeof (listing && listing.home) === 'string' ? listing.home : '',
             crumbs: Array.isArray(listing && listing.crumbs) ? listing.crumbs : [],
             entries: Array.isArray(listing && listing.entries) ? listing.entries : [],
+            truncated: Boolean(listing && listing.truncated),
           };
         }
-        var shape = shapeOf;
 
-        function visible(entries) {
-          return showHidden ? entries : entries.filter(function (entry) { return !entry.hidden; });
+        /** 面包屑：到家就收敛成「主目录」一项，家以外的祖先链照实显示。 */
+        function crumbsOf(listing) {
+          var chain = Array.isArray(listing.crumbs) ? listing.crumbs : [];
+          var homeIndex = -1;
+          for (var i = 0; i < chain.length; i++) {
+            if (chain[i] && chain[i].path === listing.home) { homeIndex = i; break; }
+          }
+          if (homeIndex === -1) {
+            return chain.length > 0 ? chain : [{ name: t('browseHome'), path: listing.path, hidden: false }];
+          }
+          var out = [{ name: t('browseHome'), path: listing.home, hidden: false }];
+          return out.concat(chain.slice(homeIndex + 1));
         }
 
-        function load(path, isRetry) {
-          setBusy(true);
-          setFailed(false);
-          browseDirectory(path).then(function (next) {
-            var found = next && next.listing ? next.listing : null;
-            if (found === null) {
-              // 输入框里填的路径可能还不存在：退回上次目录/主目录再试一次，别让用户卡住。
-              if (!isRetry && typeof path === 'string' && path !== '') {
-                load(lastBrowsedPath && lastBrowsedPath !== path ? lastBrowsedPath : null, true);
-                return;
-              }
-              setFailed(true);
-              setBusy(false);
-              return;
+        function visible(entries, selectedPath, prefix) {
+          var needle = typeof prefix === 'string' && prefix !== '' ? prefix.toLowerCase() : '';
+          var narrowed = false;
+          if (needle !== '') {
+            for (var i = 0; i < entries.length; i++) {
+              var row = entries[i];
+              if (!row) continue;
+              if (!showHidden && row.hidden && needle.charAt(0) !== '.') continue;
+              if (String(row.name || '').toLowerCase().indexOf(needle) === 0) { narrowed = true; break; }
             }
-            setStack([shape(found)]);
-            lastBrowsedPath = String(found.path || '');
-            setBusy(false);
+          }
+          return entries.filter(function (entry) {
+            if (!entry) return false;
+            if (entry.path === selectedPath) return true;
+            if (!showHidden && entry.hidden && needle.charAt(0) !== '.') return false;
+            if (narrowed) return String(entry.name || '').toLowerCase().indexOf(needle) === 0;
+            return true;
           });
         }
 
-        /** 在第 index 列之后展开 entry（比它深的列一律丢弃）。 */
-        function openInto(index, entry) {
-          if (!entry || typeof entry.path !== 'string' || entry.path === '') return;
-          browseDirectory(entry.path).then(function (next) {
+        /** 列一层，失败返回 null（宿主原话只进控制台，界面只给一句人话）。 */
+        function list(path) {
+          return browseDirectory(path).then(function (next) {
             var found = next && next.listing ? next.listing : null;
             if (found === null) {
-              // 宿主原话只进控制台，界面上不抛英文异常。
               if (typeof console === 'object' && console && typeof console.warn === 'function') {
                 console.warn('[hydrosystem] 列目录失败：', (next && next.reason) || 'unknown');
               }
+              return null;
+            }
+            var level = shape(found);
+            if (level.path !== '') lastBrowsedPath = level.path;
+            return level;
+          }, function () { return null; });
+        }
+
+        /**
+         * 落地：列目标层；目标不是显示根时再列它的父层，把目标在父层里选中，
+         * 一次落成两栏。父层列不出来就只落目标（单栏），绝不把选中项悬空。
+         */
+        function land(path, options) {
+          setLoading(true);
+          if (options.announce) setError(null);
+          return list(path).then(function (target) {
+            if (target === null) {
+              setLoading(false);
+              if (options.announce) {
+                // 输入框里的路径可能还不存在：退回上次目录再试一次。
+                if (!options.retried && typeof path === 'string' && path !== '') {
+                  var fallback = lastBrowsedPath && lastBrowsedPath !== path ? lastBrowsedPath : null;
+                  return land(fallback, { closeEditor: options.closeEditor, announce: true, retried: true });
+                }
+                setError(t('browseUnavailable'));
+              }
               return;
             }
-            var nextStack = stack.slice(0, index + 1);
-            nextStack.push(shape(found));
-            setStack(nextStack);
-            lastBrowsedPath = String(found.path || '');
+            var trail = crumbsOf(target);
+            var parentCrumb = trail.length >= 2 ? trail[trail.length - 2] : null;
+            function settle(level, match) {
+              setParent(level === null ? target : level);
+              setSelected(match === null ? null : match);
+              setChild(level === null || match === null ? null : target);
+              setLoading(false);
+              setError(null);
+              if (options.closeEditor) setPathDraft(null);
+            }
+            if (parentCrumb === null || typeof parentCrumb.path !== 'string' || parentCrumb.path === '') {
+              settle(null, null);
+              return;
+            }
+            list(parentCrumb.path).then(function (level) {
+              if (level === null) { settle(null, null); return; }
+              var match = null;
+              for (var i = 0; i < level.entries.length; i++) {
+                if (level.entries[i] && level.entries[i].path === target.path) { match = level.entries[i]; break; }
+              }
+              settle(match === null ? null : level, match);
+            });
           });
         }
 
-        function backTo(index) {
-          if (index < 0 || index >= stack.length - 1) return;
-          setStack(stack.slice(0, index + 1));
+        function navigate(path) {
+          return land(path, { closeEditor: true, announce: true, retried: false });
+        }
+
+        /** 选中一行：右栏长出它的子文件夹。选中本身不等待子层——点下去要有反馈。 */
+        function select(entry) {
+          if (!entry || typeof entry.path !== 'string') return;
+          setPathDraft(null);
+          setSelected(entry);
+          setChild(null);
+          setLoading(true);
+          setError(null);
+          list(entry.path).then(function (level) {
+            if (level === null) {
+              setLoading(false);
+              setError(t('browseUnavailable'));
+              setSelected(null);
+              return;
+            }
+            setChild(level);
+            setLoading(false);
+          });
+        }
+
+        /** 点右栏的行 = 前进一层：右栏变当前层，再选中点的那一行。 */
+        function advance(entry) {
+          if (child === null) return;
+          setParent(child);
+          select(entry);
         }
 
         function confirmCreate() {
-          var name = String(newName || '').trim();
-          var top = stack.length ? stack[stack.length - 1] : null;
-          if (name === '' || !top) return;
-          createFolder(top.path, name).then(function (result) {
+          var name = folderDraft === null ? '' : String(folderDraft);
+          var target = selected ? selected.path : parent ? parent.path : null;
+          if (target === null || name.trim() === '' || creatingFolder) return;
+          setCreatingFolder(true);
+          setCreateError(false);
+          createFolder(target, name).then(function (result) {
             if (!result.ok) {
               if (typeof console === 'object' && console && typeof console.warn === 'function') {
                 console.warn('[hydrosystem] 新建文件夹失败：', result.reason || 'unknown');
               }
+              setCreatingFolder(false);
               setCreateError(true);
               return;
             }
-            setCreateError(false);
-            setCreating(false);
-            setNewName('');
-            openInto(stack.length - 1, { path: result.path });
+            setCreatingFolder(false);
+            setFolderDraft(null);
+            // 宿主的做法：列回目标层，再把新建的那个选中。
+            list(target).then(function (level) {
+              if (level === null) return;
+              setParent(level);
+              select({ name: name, path: result.path, hidden: false });
+            });
+          }, function () {
+            setCreatingFolder(false);
+            setCreateError(true);
           });
         }
 
         React.useEffect(function () {
-          if (Array.isArray(props.initialStack) && props.initialStack.length > 0) {
-            setBusy(false);
-            return;
-          }
+          if (previewing) return;
           // 起手顺序：输入框里的绝对路径 → 上次浏览到的目录 → 主目录。
           var start =
             typeof props.startPath === 'string' && props.startPath.charAt(0) === '/'
               ? props.startPath
               : lastBrowsedPath;
-          load(start);
+          navigate(start);
         }, []);
 
-        var top = stack.length ? stack[stack.length - 1] : null;
-        var trail = top && top.crumbs.length
-          ? top.crumbs
-          : top && top.path
-            ? [{ name: t('browseHome'), path: top.home || top.path }]
-            : [];
+        var current = child === null ? parent : child;
+        var crumbs = current === null ? [] : crumbsOf(current);
+        // 路径草稿只在「它确实指向当前层的子项」时过滤，否则整层照常显示。
+        var typedPrefix = null;
+        if (pathDraft !== null && current !== null) {
+          var base = String(current.path || '');
+          if (base !== '' && pathDraft.indexOf(base.charAt(base.length - 1) === '/' ? base : base + '/') === 0) {
+            typedPrefix = pathDraft.slice((base.charAt(base.length - 1) === '/' ? base : base + '/').length);
+          } else if (base !== '' && pathDraft === base) {
+            typedPrefix = '';
+          }
+        }
+        var targetPath = selected ? selected.path : parent ? parent.path : null;
+        var inert = Boolean(props.busy) || folderDraft !== null;
 
-        var columns = stack.map(function (column, index) {
-          var rows = visible(column.entries);
-          var nextPath = index + 1 < stack.length ? stack[index + 1].path : '';
+        function renderRow(entry, options) {
+          var isSelected = options.selected === true;
+          return h(
+            'button',
+            {
+              type: 'button',
+              key: 'row-' + String(entry.path),
+              'aria-current': isSelected ? 'true' : undefined,
+              className: isSelected ? 'hyd-pick-row on' : 'hyd-pick-row',
+              disabled: inert,
+              onClick: function () { options.onPick(entry); },
+            },
+            h('span', { className: 'hyd-pick-icon' }, folderGlyph(isSelected)),
+            h('span', { className: 'hyd-pick-name' }, String(entry.name || '')),
+            h('span', { className: 'hyd-pick-chev' }, chevronGlyph()),
+          );
+        }
+
+        function renderColumn(options) {
+          var rows = visible(options.entries, options.selectedPath, options.prefix);
+          if (rows.length === 0) {
+            return h('div', { className: 'hyd-pick-col' }, h('p', { className: 'hyd-pick-empty' }, t('browseEmpty')));
+          }
           return h(
             'div',
-            { className: 'hyd-pick-col', key: 'col-' + String(index) },
-            rows.length === 0
-              ? h('p', { className: 'hyd-pick-empty' }, t('browseEmpty'))
-              : rows.map(function (entry) {
-                  var open = nextPath !== '' && entry.path === nextPath;
-                  return h(
-                    'button',
-                    {
-                      type: 'button',
-                      key: 'row-' + String(index) + '-' + String(entry.path),
-                      className: open ? 'hyd-pick-row on' : 'hyd-pick-row',
-                      onClick: function () {
-                        openInto(index, entry);
-                      },
-                    },
-                    h('span', { className: 'hyd-pick-icon' }, open ? '▾' : '▸'),
-                    h('span', { className: 'hyd-pick-name' }, String(entry.name || '')),
-                  );
-                }),
+            { className: 'hyd-pick-col' },
+            rows.map(function (entry) {
+              return renderRow(entry, { selected: entry.path === options.selectedPath, onPick: options.onPick });
+            }),
           );
-        });
+        }
 
         return h(
           'div',
           {
             className: 'hyd-modal hyd-pickover',
             onMouseDown: function (event) {
-              if (event && event.target === event.currentTarget && props.onClose) props.onClose();
+              if (event && event.target === event.currentTarget && onClose) onClose();
             },
           },
           h(
-          'div',
-          { className: 'hyd-pickdlg' },
-          h(
             'div',
-            { className: 'hyd-pick-h' },
-            h('h3', { className: 'hyd-pick-title' }, t('browseTitle')),
+            { className: 'hyd-pickdlg' },
             h(
               'div',
-              { className: 'hyd-pick-crumbbar' },
+              { className: 'hyd-pick-h' },
+              h('h3', { className: 'hyd-pick-title' }, t('browseTitle')),
               h(
                 'div',
-                { className: 'hyd-pick-trail' },
-                trail.map(function (crumb, index) {
-                  return h(
-                    'span',
-                    {
-                      className: 'hyd-pick-seat',
-                      key: 'crumb-' + String(index),
-                      style: { display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0 },
-                    },
-                    index > 0 ? h('span', { className: 'hyd-pick-sep' }, '/') : null,
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'hyd-pick-crumb',
-                        title: String(crumb.path || ''),
-                        onClick: function () {
-                          backTo(index);
+                { className: pathDraft === null ? 'hyd-pick-crumbbar' : 'hyd-pick-crumbbar hyd-editing' },
+                pathDraft === null
+                  ? [
+                      h(
+                        'div',
+                        { className: 'hyd-pick-trail', key: 'trail' },
+                        crumbs.map(function (crumb, index) {
+                          return h(
+                            'span',
+                            { className: 'hyd-pick-seat', key: 'crumb-' + String(index) },
+                            index > 0 ? h('span', { className: 'hyd-pick-sep' }, chevronGlyph()) : null,
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'hyd-pick-crumb',
+                                title: String(crumb.path || ''),
+                                disabled: inert,
+                                onClick: function () { navigate(crumb.path); },
+                              },
+                              String(crumb.name || '') || t('browseHome'),
+                            ),
+                          );
+                        }),
+                      ),
+                      // 面包屑右侧整条是「编辑路径」的入口，右端停一支铅笔——
+                      // 一个只能靠猜的隐形热区，是用户唯一能打绝对路径的路。
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'hyd-pick-edit',
+                          key: 'edit',
+                          title: t('browseEditPath'),
+                          'aria-label': t('browseEditPath'),
+                          disabled: inert,
+                          onClick: function () {
+                            var base = selected ? selected.path : parent ? parent.path : '';
+                            setError(null);
+                            setPathDraft(base === '' ? '' : base.charAt(base.length - 1) === '/' ? base : base + '/');
+                          },
                         },
+                        pencilGlyph(),
+                      ),
+                    ]
+                  : h('input', {
+                      className: 'hyd-pick-input',
+                      value: pathDraft,
+                      'aria-label': t('browseEditPath'),
+                      autoFocus: true,
+                      disabled: inert,
+                      onChange: function (event) {
+                        setPathDraft(String((event && event.target && event.target.value) || ''));
                       },
-                      String(crumb.name || '') || t('browseHome'),
-                    ),
-                  );
-                }),
+                      onKeyDown: function (event) {
+                        if (!event) return;
+                        if (event.key === 'Escape') {
+                          setPathDraft(null);
+                          setError(null);
+                          return;
+                        }
+                        if (event.key !== 'Enter') return;
+                        var draft = String(pathDraft || '');
+                        if (draft.trim() === '') return;
+                        // 只打字不回车 = 前缀过滤；回车才是「走过去」。
+                        navigate(draft);
+                      },
+                    }),
               ),
             ),
-          ),
-          h(
-            'div',
-            { className: 'hyd-pick-body' },
-            busy
-              ? h('p', { className: 'hyd-pick-empty' }, t('browseLoading'))
-              : failed
-                ? h('p', { className: 'hyd-pick-empty' }, t('browseUnavailable'))
-                : h('div', { className: 'hyd-pick-miller' }, columns),
-          ),
-          h(
-            'div',
-            { className: 'hyd-pick-foot' },
             h(
-              'button',
-              {
-                type: 'button',
-                className: 'hyd-pick-ghost',
-                disabled: !top || creating,
-                onClick: function () {
-                  setNewName('');
-                  setCreateError(false);
-                  setCreating(true);
+              'div',
+              { className: 'hyd-pick-body' },
+              parent === null
+                ? h('p', { className: 'hyd-pick-empty' }, loading ? t('browseLoading') : t('browseUnavailable'))
+                : h(
+                    'div',
+                    { className: 'hyd-pick-miller' },
+                    renderColumn({
+                      entries: parent.entries,
+                      selectedPath: selected ? selected.path : null,
+                      prefix: child === null ? typedPrefix : null,
+                      onPick: select,
+                    }),
+                    selected !== null && child !== null ? h('span', { className: 'hyd-pick-div' }) : null,
+                    selected !== null && child !== null
+                      ? renderColumn({ entries: child.entries, selectedPath: null, prefix: typedPrefix, onPick: advance })
+                      : null,
+                  ),
+              loading && parent !== null ? h('div', { className: 'hyd-pick-note' }, t('browseLoading')) : null,
+              current && current.truncated ? h('div', { className: 'hyd-pick-note' }, t('browseTruncated')) : null,
+              error !== null ? h('div', { className: 'hyd-pick-error', role: 'alert' }, error) : null,
+            ),
+            h(
+              'div',
+              { className: 'hyd-pick-foot' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-pick-ghost',
+                  disabled: parent === null || loading || inert,
+                  onClick: function () {
+                    setFolderDraft('');
+                    setCreateError(false);
+                  },
                 },
-              },
-              t('browseNewFolder'),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'hyd-pick-ghost',
-                onClick: function () {
-                  setShowHidden(!showHidden);
+                h('span', { className: 'hyd-pick-ghost-i' }, plusGlyph()),
+                t('browseNewFolder'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: showHidden ? 'hyd-pick-ghost on' : 'hyd-pick-ghost',
+                  'aria-pressed': showHidden ? 'true' : 'false',
+                  disabled: inert,
+                  onClick: function () { setShowHidden(!showHidden); },
                 },
-              },
-              showHidden ? t('browseHideHidden') : t('browseShowHidden'),
-            ),
-            h('div', { className: 'hyd-pick-gap' }),
-            h(
-              'button',
-              { type: 'button', className: 'hyd-btn ghost hyd-pick-action', onClick: onClose },
-              t('btnCancel'),
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'hyd-btn primary hyd-pick-action',
-                disabled: !top || busy || failed,
-                onClick: function () {
-                  if (top) onPick(top.path);
+                showHidden ? t('browseHideHidden') : t('browseShowHidden'),
+                showHidden ? h('span', { className: 'hyd-pick-ghost-i' }, checkGlyph()) : null,
+              ),
+              h('div', { className: 'hyd-pick-gap' }),
+              h(
+                'button',
+                { type: 'button', className: 'hyd-btn ghost hyd-pick-action', disabled: inert, onClick: onClose },
+                t('btnCancel'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-btn primary hyd-pick-action',
+                  disabled: targetPath === null || loading || inert || pathDraft !== null,
+                  onClick: function () {
+                    if (targetPath !== null) onPick(targetPath);
+                  },
                 },
-              },
-              t('browsePickThis'),
+                t('browsePickThis'),
+              ),
             ),
-          ),
-          creating
-            ? h(
-                'div',
-                { className: 'hyd-pick-create' },
-                h(
+            folderDraft === null
+              ? null
+              : h(
                   'div',
-                  { className: 'hyd-pick-create-box' },
-                  h('h4', { className: 'hyd-pick-create-h' }, t('browseNewFolder')),
-                  h('input', {
-                    className: 'hyd-input',
-                    value: newName,
-                    placeholder: t('browseNewFolderName'),
-                    autoFocus: true,
-                    onChange: function (event) {
-                      setNewName(pick(event));
-                      setCreateError(false);
-                    },
-                    onKeyDown: function (event) {
-                      if (event && event.key === 'Enter') confirmCreate();
-                      if (event && event.key === 'Escape') setCreating(false);
-                    },
-                  }),
-                  createError ? h('p', { className: 'hyd-hint' }, t('browseCreateFailed')) : null,
+                  { className: 'hyd-pick-create' },
                   h(
                     'div',
-                    { className: 'hyd-pick-create-actions' },
-                    h('button', { type: 'button', className: 'hyd-btn ghost', onClick: function () { setCreating(false); } }, t('btnCancel')),
+                    { className: 'hyd-pick-create-box' },
+                    h('h4', { className: 'hyd-pick-create-h' }, t('browseNewFolder')),
                     h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'hyd-btn primary',
-                        disabled: String(newName || '').trim() === '',
-                        onClick: confirmCreate,
+                      'p',
+                      { className: 'hyd-pick-create-in' },
+                      fillText(t('browseCreateIn'), {
+                        name: selected
+                          ? String(selected.name || '')
+                          : current
+                            ? String((crumbs.length ? crumbs[crumbs.length - 1].name : '') || '')
+                            : '',
+                      }),
+                    ),
+                    h('input', {
+                      className: 'hyd-input',
+                      value: folderDraft,
+                      placeholder: t('browseNewFolderName'),
+                      'aria-label': t('browseNewFolderName'),
+                      autoFocus: true,
+                      disabled: creatingFolder,
+                      onChange: function (event) {
+                        setFolderDraft(String((event && event.target && event.target.value) || ''));
+                        setCreateError(false);
                       },
-                      t('browseCreate'),
+                      onKeyDown: function (event) {
+                        if (!event) return;
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          confirmCreate();
+                        }
+                        if (event.key === 'Escape' && !creatingFolder) setFolderDraft(null);
+                      },
+                    }),
+                    createError ? h('p', { className: 'hyd-hint' }, t('browseCreateFailed')) : null,
+                    h(
+                      'div',
+                      { className: 'hyd-pick-create-actions' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'hyd-btn ghost',
+                          disabled: creatingFolder,
+                          onClick: function () { setFolderDraft(null); },
+                        },
+                        t('btnCancel'),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'hyd-btn primary',
+                          disabled: creatingFolder || String(folderDraft || '').trim() === '',
+                          onClick: confirmCreate,
+                        },
+                        t('browseCreate'),
+                      ),
                     ),
                   ),
                 ),
-              )
-            : null,
           ),
         );
       }
