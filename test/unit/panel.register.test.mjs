@@ -10,7 +10,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { join, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { test } from 'node:test'
 
 import { ERROR_CODES, HydroToolError } from '../../src/bridge/errors.js'
@@ -92,7 +92,11 @@ function fakeIo(files) {
   }
 }
 
-const registryDir = join('/data', 'registry')
+// 测试里的绝对路径必须用真实盘符根：代码里会 resolve() 一次，
+// 若这里写 POSIX 的 '/tmp'，Windows 上 resolve('\\tmp\\x') 会变成 'C:\\tmp\\x'，
+// 假文件系统按字符串比对就永远查不到，测试会在 Windows 上假失败。
+const ROOT = resolve(sep)
+const registryDir = join(ROOT, 'data', 'registry')
 const baseConfig = {
   datasetsDir: '/data/datasets',
   registryDir,
@@ -152,7 +156,7 @@ function makeService(files, options = {}) {
 
 test('目录名推 id：公开数据集认回上游别名，其余按目录名小写化', async () => {
   // 1) 公开数据集：目录名 CAMELS_US 必须认成上游别名 camels_us（reader 也随别名走）。
-  const publicRoot = join('/tmp', 'CAMELS_US')
+  const publicRoot = join(ROOT, 'tmp', 'CAMELS_US')
   const publicFiles = { [publicRoot]: null }
   const pub = makeService(publicFiles)
   const outcome = await pub.service.registerDataset({ path: publicRoot })
@@ -161,7 +165,7 @@ test('目录名推 id：公开数据集认回上游别名，其余按目录名�
   assert.equal(publicRecord.reader, 'camels_us')
 
   // 2) 自制数据集：目录名原样小写化（不替用户猜），大小写与下划线都按原样保留。
-  const root = join('/tmp', 'data', 'Acc-Mid')
+  const root = join(ROOT, 'tmp', 'data', 'Acc-Mid')
   const files = selfMadeTree(root)
   const built = makeService(files)
   const result = await built.service.registerDataset({ path: root, dataType: 'selfmade' })
@@ -170,7 +174,7 @@ test('目录名推 id：公开数据集认回上游别名，其余按目录名�
 })
 
 test('自制数据集：一次点击完成登记 + 就绪判定，不经过 agent', async () => {
-  const root = join('/tmp', 'data', 'acc-mid')
+  const root = join(ROOT, 'tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
   const { service } = makeService(files)
 
@@ -193,7 +197,7 @@ test('自制数据集：一次点击完成登记 + 就绪判定，不经过 agen
 })
 
 test('目录名比用户填的 id 更可信时，用户填的 id 仍然优先', async () => {
-  const root = join('/tmp', 'data', 'acc-mid')
+  const root = join(ROOT, 'tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
   const { service } = makeService(files)
 
@@ -203,7 +207,7 @@ test('目录名比用户填的 id 更可信时，用户填的 id 仍然优先', 
 })
 
 test('父目录包一层时自动指到数据集本体（descend-1），并把这件事说出来', async () => {
-  const parent = join('/tmp', 'wrap')
+  const parent = join(ROOT, 'tmp', 'wrap')
   const root = join(parent, 'acc_mid')
   const files = { ...selfMadeTree(root), [parent]: null }
   const { service } = makeService(files)
@@ -216,7 +220,7 @@ test('父目录包一层时自动指到数据集本体（descend-1），并把�
 })
 
 test('登记成功后由用户决定是否启动全量核查', async () => {
-  const root = join('/tmp', 'data', 'acc-mid')
+  const root = join(ROOT, 'tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
   const { service, calls } = makeService(files, { ready: true })
 
@@ -257,7 +261,7 @@ test('路径不给、给相对路径、路径不存在：三种拒绝都要能�
 })
 
 test('给的是文件不是目录：明确拒绝，不要让它去当数据集读', async () => {
-  const path = join('/tmp', 'data', 'flow.csv')
+  const path = join(ROOT, 'tmp', 'data', 'flow.csv')
   const files = { [path]: 'time,flow\n2000-01-01,1\n' }
   const { service } = makeService(files)
 
@@ -268,7 +272,7 @@ test('给的是文件不是目录：明确拒绝，不要让它去当数据集�
 })
 
 test('id 不合法时告诉用户允许哪些字符', async () => {
-  const root = join('/tmp', 'data', 'acc-mid')
+  const root = join(ROOT, 'tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
   const { service } = makeService(files)
 
@@ -282,7 +286,7 @@ test('id 不合法时告诉用户允许哪些字符', async () => {
 })
 
 test('面板关闭后不再受理登记', async () => {
-  const root = join('/tmp', 'data', 'acc-mid')
+  const root = join(ROOT, 'tmp', 'data', 'acc-mid')
   const files = selfMadeTree(root)
   const { service } = makeService(files)
   const dispose = service.dispose?.() ?? null
