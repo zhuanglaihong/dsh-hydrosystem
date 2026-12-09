@@ -1756,7 +1756,8 @@ function publicAliasOf(value) {
       '.hyd-helpdlg-item .chip{font-size:11px;font-weight:600;padding:3px 8px;border-radius:7px;background:var(--hyd-brand-soft);color:var(--hyd-brand);text-align:center;}' +
       '.hyd-helpdlg-item p{margin:0;font-size:12px;line-height:1.65;color:var(--hyd-ink2);}' +
       '.hyd-helpdlg-foot{display:flex;justify-content:flex-end;margin-top:16px;}' +
-      '.hyd-pickdlg{position:relative;overflow:hidden;width:min(680px,100%);height:min(500px,calc(100dvh - 110px));display:flex;flex-direction:column;padding:0;gap:0;background:var(--hyd-panel);border:1px solid var(--hyd-line2);border-radius:13px;box-shadow:0 18px 48px rgba(15,20,28,.22);}' +
+      '.hyd-pickover{position:fixed;inset:0;align-items:center;justify-content:center;padding:16px;z-index:60;}' +
+      '.hyd-pickdlg{position:relative;overflow:hidden;width:min(680px,100%);height:min(500px,calc(100vh - 32px));display:flex;flex-direction:column;padding:0;gap:0;background:var(--hyd-panel);border:1px solid var(--hyd-line2);border-radius:13px;box-shadow:0 18px 48px rgba(15,20,28,.22);}' +
       '.hyd-pick-h{display:flex;flex-direction:column;gap:8px;flex:none;padding:16px 14px 8px 24px;border-bottom:.5px solid var(--hyd-line);}' +
       '.hyd-pick-title{margin:0;min-height:28px;font-size:16px;font-weight:510;line-height:24px;color:var(--hyd-ink);}' +
       '.hyd-pick-crumbbar{display:flex;align-items:center;gap:4px;min-height:24px;padding:0 8px;margin-left:-9px;border:1px solid transparent;border-radius:8px;}' +
@@ -1766,7 +1767,7 @@ function publicAliasOf(value) {
       '.hyd-pick-sep{flex:none;color:var(--hyd-mutt);font-size:11px;line-height:1;}' +
       '.hyd-pick-body{display:flex;flex:1;min-height:0;padding:16px 16px 16px 24px;}' +
       '.hyd-pick-miller{display:flex;align-items:stretch;gap:12px;flex:1;min-height:0;overflow-x:auto;scrollbar-width:none;}' +
-      '.hyd-pick-col{display:flex;flex-direction:column;gap:2px;flex:1 1 0;min-width:190px;padding-right:8px;overflow-y:auto;}' +
+      '.hyd-pick-col{display:flex;flex-direction:column;gap:2px;flex:0 0 auto;width:256px;min-width:256px;padding-right:8px;overflow-y:auto;}' +
       '.hyd-pick-row{display:flex;align-items:center;gap:4px;width:100%;height:28px;padding:4px;border:none;background:transparent;border-radius:8px;text-align:left;font:inherit;cursor:pointer;}' +
       '.hyd-pick-row:hover{background:var(--hyd-sunken);}' +
       '.hyd-pick-row.on{background:var(--hyd-sunken);}' +
@@ -2341,7 +2342,12 @@ function publicAliasOf(value) {
 
         return h(
           'div',
-          { className: 'hyd-modal' },
+          {
+            className: 'hyd-modal hyd-pickover',
+            onMouseDown: function (event) {
+              if (event && event.target === event.currentTarget && props.onClose) props.onClose();
+            },
+          },
           h(
           'div',
           { className: 'hyd-pickdlg' },

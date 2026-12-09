@@ -1543,6 +1543,25 @@ test('TC-17-44 目录浏览器能新建文件夹，且真的接上了宿主的 c
   assert.match(texts, /取消/);
 });
 
+test('TC-17-45 目录对话框是页面级弹层，且尺寸与宿主同款窗口一致', () => {
+  const { module } = loadClient();
+  const css = module.__test.css();
+
+  // 宿主的「选择工作区」是 680×500、盖住整页的弹层；我们的面板只有 480 宽，
+  // 若沿用面板内的 absolute 遮罩，对话框会被挤成窄条 —— 必须提到视口层级。
+  assert.match(css, /\.hyd-pickover\{position:fixed;inset:0;/, '弹层要固定在视口上');
+  assert.match(css, /\.hyd-pickdlg\{[^}]*width:min\(680px,100%\)/, '宽度对齐宿主的 680px');
+  assert.match(css, /\.hyd-pickdlg\{[^}]*height:min\(500px,calc\(100vh - 32px\)\)/, '高度对齐宿主的 500px');
+  assert.match(css, /\.hyd-pick-col\{[^}]*width:256px;min-width:256px;/, '分栏宽度对齐宿主，过窄时横向滚动');
+
+  assert.match(SOURCE, /className: 'hyd-modal hyd-pickover'/, '目录浏览器要用页面级弹层');
+  assert.match(
+    SOURCE,
+    /event\.target === event\.currentTarget && props\.onClose/,
+    '点遮罩空白处应关闭',
+  );
+});
+
 test('TC-17-41 目录浏览器不把 null 当路径交给宿主（否则一打开就是「无法列目录」）', async () => {
   const { module } = loadClient();
   const app = module.__test;
