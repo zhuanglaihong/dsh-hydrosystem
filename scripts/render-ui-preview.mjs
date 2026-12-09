@@ -15,8 +15,24 @@ const LANG = process.argv[2] === 'en' ? 'en' : 'zh';
 // 第三个参数可选 add / download：把对应的对话框一起渲出来。
 // 可选：add / download 渲对话框；confirm / confirm-add 直接渲「待执行确认框」。
 const ARG = process.argv[3] || '';
-const PENDING = ARG === 'confirm' ? 'download' : ARG === 'confirm-add' ? 'add' : null;
-const DIALOG = PENDING ? (PENDING === 'add' ? 'add' : 'download') : ARG === 'add' || ARG === 'download' ? ARG : null;
+const PENDING = ARG === 'confirm' ? 'download' : null;
+const DIALOG = PENDING ? 'download' : ARG === 'add' || ARG === 'download' ? ARG : null;
+// 登记结果页：成功 / 失败两种都要能截图核对（失败那一屏才有「让 agent 帮我」出口）。
+const OUTCOME = ARG === 'registered'
+  ? {
+      kind: 'ok',
+      data: {
+        dataset: 'my-basin',
+        registered: { id: 'my-basin', reader: 'selfmade', path: '/Users/you/data/my-basin', timeUnits: ['1D'], timeRange: ['2018-01-01', '2020-03-10'], basinCount: 2 },
+        status: { id: 'my-basin', ready: true, basinCount: 2, missing: [] },
+        check: { summary: { basinsChecked: 2, basinsOk: 2, anomalyCount: 1, missingPctMax: 0.4 } },
+        warnings: [],
+        hints: ['已登记 my-basin（reader=selfmade，时间步长 1D）；目录 /Users/you/data/my-basin 只被记录，未被复制。'],
+      },
+    }
+  : ARG === 'regfail'
+    ? { kind: 'fail', message: '你给的目录下有 2 个都像数据集（各自含 attributes/attributes.csv），不替你猜是哪一个。', code: 'INVALID_INPUT', hint: '请把 path 直接指向其中之一，例如 /Users/you/data/wrap/a' }
+    : null;
 // models / artifacts：直接渲「模型」页与「产物」页（App 首屏固定是数据页）。
 // 预览的页面选择：
 //   models        模型页（图示视图）
@@ -275,7 +291,7 @@ const wizardNode = TAB === 'wizard'
 const body = TAB
   ? '<div class="hyd-root">' + renderNode(TAB === 'wizard' ? wizardNode : tabNode) + '</div>'
   : renderNode(render({}));
-const overlay = DIALOG
+const overlay = DIALOG || OUTCOME
   ? renderNode(
       module.__test.dialog({
         t: module.__test.translator(LANG),
@@ -283,9 +299,12 @@ const overlay = DIALOG
         pending: PENDING,
         // 预览用一份像样的样例，否则路径与名字是空占位。
         picked: PENDING === 'download' ? 'camels_us' : null,
-        dir: PENDING === 'add' ? '/Users/you/data/my-basin' : '',
-        id: PENDING === 'add' ? 'my-basin' : '',
-        kind: PENDING === 'add' ? 'selfmade' : 'auto',
+        dir: DIALOG === 'add' || OUTCOME ? '/Users/you/data/wrap' : '',
+        id: OUTCOME ? 'my-basin' : '',
+        kind: OUTCOME ? 'selfmade' : 'auto',
+        outcome: OUTCOME,
+        handoff: { start() {} },
+        onRegistered() {},
         onClose() {},
       }),
     )

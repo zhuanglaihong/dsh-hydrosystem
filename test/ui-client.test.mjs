@@ -1667,3 +1667,74 @@ test('TC-17-46 目录浏览器照宿主的「一栏→两栏」走：选中才�
   assert.equal(onePaneCols.length, 1, '还没选中时只有一栏');
   assert.match(textOf(onePane), /选择这个文件夹/);
 });
+
+test('TC-17-47 登记是确定性直跑：点一下就在面板里登记，只有失败才请 agent', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  const t = (key) => module.__test.strings.zh[key];
+
+  // 1) 代码层：不再把登记交给会话，改成 POST /register。
+  assert.doesNotMatch(SOURCE, /setPending\('add'\)/, '登记不该再走"确认 → 开会话"那条路');
+  assert.match(SOURCE, /function apiPostDetail\(path, payload\)/, '失败原因要能读到 code/hint');
+  assert.match(SOURCE, /apiPostDetail\('\/register', \{ path: dir, id: id, dataType: dataType \}\)/, '登记要直接打面板端点');
+  assert.match(SOURCE, /function runRegister\(\)/, '要有直跑登记的入口');
+  assert.match(SOURCE, /function renderOutcome\(state\)/, '结果要落在同一个弹窗里');
+  assert.match(SOURCE, /body\.registration/, '读返回体的 registration 字段');
+
+  // 2) 文案层：失败才出现「让 agent 帮我」，且提示词里带目录与原因。
+  for (const key of ['regRunning', 'regOk', 'regWarn', 'regFailed', 'regRetry', 'regAskAgent', 'regAskAgentHint', 'regDone']) {
+    assert.equal(typeof t(key), 'string', `缺文案 ${key}`);
+  }
+  assert.match(t('regAgentPrompt'), /\{dir\}/, '提示词要带目录');
+  assert.match(t('regAgentPrompt'), /\{id\}/, '提示词要带 id');
+  assert.match(t('regAgentPrompt'), /\{reason\}/, '提示词要带失败原因');
+  // 英文键集合必须与中文一致（TC-17-03b 只查整体，这里再盯这组）。
+  for (const key of ['regRunning', 'regOk', 'regFailed', 'regAskAgent', 'regDone']) {
+    assert.equal(typeof module.__test.strings.en[key], 'string', `英文缺文案 ${key}`);
+  }
+
+  // 3) 成功结果页：说清登记了什么 + 自检结论，且不含「让 agent」按钮的文案。
+  const ok = app.DataDialog({
+    t,
+    mode: 'add',
+    onClose() {},
+    onConfirm() {},
+    handoff: { start() {} },
+    outcome: {
+      kind: 'ok',
+      data: {
+        dataset: 'acc_mid',
+        registered: { id: 'acc_mid', reader: 'selfmade', path: '/data/acc_mid', timeUnits: ['1D'], timeRange: ['2000-01-01', '2003-12-31'], basinCount: 2 },
+        status: { id: 'acc_mid', ready: true, basinCount: 2, missing: [] },
+        check: { summary: { basinsChecked: 2, basinsOk: 2, anomalyCount: 1, missingPctMax: 0 } },
+        warnings: ['时间覆盖是从数据里实测出来的'],
+        hints: [],
+      },
+    },
+  });
+  const okText = textOf(ok);
+  assert.match(okText, /登记完成/, '成功态标题');
+  assert.match(okText, /就绪，能直接读/, '要告诉用户能不能读');
+  assert.match(okText, /acc_mid/, '要显示登记出来的 id');
+  assert.match(okText, /2000-01-01 ~ 2003-12-31/, '要显示时间覆盖');
+  assert.match(okText, /自查：2\/2 个流域正常/, '要显示自查结论');
+  assert.doesNotMatch(okText, /让 agent 帮我登记/, '成功时不该出现 agent 出口');
+
+  // 4) 失败结果页：原因 + 返回修改 + 一个 agent 出口。
+  const failed = app.DataDialog({
+    t,
+    mode: 'add',
+    dir: '/data/wrap',
+    id: 'acc_mid',
+    onClose() {},
+    onConfirm() {},
+    handoff: { start() {} },
+    outcome: { kind: 'fail', message: '你给的目录下有 2 个都像数据集', code: 'INVALID_INPUT', hint: '请把 path 直接指向其中之一' },
+  });
+  const failedText = textOf(failed);
+  assert.match(failedText, /没能登记/);
+  assert.match(failedText, /2 个都像数据集/, '失败原因要原样显示');
+  assert.match(failedText, /请把 path 直接指向其中之一/, 'hint 要显示');
+  assert.match(failedText, /返回修改/);
+  assert.match(failedText, /让 agent 帮我登记/, '失败时才给 agent 出口');
+});

@@ -18,7 +18,7 @@
  * @module dsh-hydrosystem/panel/service
  */
 
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { ERROR_CODES, HydroToolError } from '../bridge/errors.js'
@@ -29,6 +29,7 @@ import {
   readDatasetRecord,
   writeDatasetRecord,
 } from '../data/registry.js'
+import { PUBLIC_SOURCES } from '../data/public-sources.js'
 import { handleCatalogAction } from '../packages/hydrodataset/tools/catalog.logic.js'
 import { handleDatasetAction } from '../packages/hydrodataset/tools/dataset.logic.js'
 import { handleInspect } from '../packages/hydroutils/tools/inspect.logic.js'
@@ -36,7 +37,7 @@ import { handleModelAction } from '../packages/hydromodel/tools/model.logic.js'
 import { handleCalibrate, handleEvaluate } from '../packages/hydromodel/tools/run.logic.js'
 import { createJobManager } from './jobs.js'
 import { installCalibrationExtras, probeCalibrationExtras } from '../env/calibration-extras.js'
-import { derivePeriods, estimateBudget, modelCatalog, validatePeriods } from './calibration-plan.js'
+import { DEFAULT_WARMUP_DAYS, derivePeriods, estimateBudget, modelCatalog, validatePeriods } from './calibration-plan.js'
 
 /** 核查默认时间窗：足够宽以覆盖绝大多数水文数据集；物化时会裁到真实交集。 */
 const DEFAULT_CHECK_RANGE = Object.freeze(['1900-01-01', '2030-12-31'])
@@ -82,10 +83,13 @@ export function createPanelService(input) {
       // 两种任务共用一套任务管理：率定与「在验证期评估」都是长跑 + 可取消。
       // 三种任务共用一套任务管理：率定 / 在验证期评估 / 准备率定依赖，
       // 都是长跑、都能取消、都不许因为刷新页面就丢掉状态。
-      runCalibration: async (payload, signal, kind) => {
+      runCalibration: async (payload, signal, kind, onProgress) => {
         if (kind === 'provision') return runProvision(signal)
-        if (kind === 'evaluate') return handleEvaluate(payload, { ...hydromodel.runDeps('model_run.py'), signal })
-        return handleCalibrate(payload, { ...hydromodel.runDeps('model_run.py'), signal })
+        if (kind === 'evaluate') {
+          onProgress({ basinId: payload.basinId, phase: 'evaluating' })
+          return handleEvaluate(payload, { ...hydromodel.runDeps('model_run.py'), signal })
+        }
+        return handleCalibrate(payload, { ...hydromodel.runDeps('model_run.py'), signal, onProgress })
       },
     })
     : null
@@ -331,6 +335,120 @@ export function createPanelService(input) {
   }
 
   /**
+   * 登记一份已有目录：**确定性动作，不经过 agent**。
+   *
+   * 为什么面板自己就能做：登记只有三件事——认 id、探一次真实数据根（上游发布包
+   * 常常要点进上一级）、写登记表。全部有界、可重复、秒级，不需要模型推理；让用户
+   * 为此开一个会话、看 agent 一步步调工具，是把确定性的活当成了探索。
+   *
+   * 失败时仍把可读原因抛给界面，由用户决定要不要交给 agent 去「智能登记」
+   * （目录层级猜不准、reader 选错这类才需要推理）。
+   *
+   * @param {Record<string, unknown>} params - {path, id?, dataType?, timeUnits?}
+   * @returns {Promise<Record<string, any>>}
+   */
+  async function registerDataset(params) {
+    if (disposed) throw new HydroToolError(ERROR_CODES.INTERNAL, '面板已关闭。')
+    const rawPath = typeof params?.path === 'string' ? params.path.trim() : ''
+    if (rawPath === '') {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '要登记哪个目录？先在上面选一个文件夹。')
+    }
+    if (!isAbsolute(rawPath)) {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        '目录路径要写完整的绝对路径（以 / 开头）。',
+        { details: { hint: '点上面的拖拽区选一次文件夹，路径会自动填好。' } },
+      )
+    }
+    try {
+      const info = await io.fs.stat(rawPath)
+      if (info?.isDirectory !== true) {
+        throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `这不是一个文件夹：${rawPath}`)
+      }
+    } catch (error) {
+      if (error instanceof HydroToolError) throw error
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        `这个路径不存在或读不了：${rawPath}`,
+        { details: { hint: '确认目录还在、且当前用户有读权限。' } },
+      )
+    }
+
+    const id = typeof params?.id === 'string' && params.id.trim() !== ''
+      ? params.id.trim()
+      : inferDatasetId(rawPath)
+    if (!DATASET_ID_PATTERN.test(id)) {
+      throw new HydroToolError(
+        ERROR_CODES.INVALID_INPUT,
+        `数据集 id 只能用小写字母、数字、点、下划线和短横线：${id}`,
+        { details: { hint: '把「数据集 id」那一栏改成上面这种形式即可。' } },
+      )
+    }
+
+    // 公开数据集只能用上游自己的名字（reader 留空），自制/外部数据必须给 reader。
+    const publicAlias = Object.hasOwn(PUBLIC_SOURCES, id)
+    const dataType = typeof params?.dataType === 'string' ? params.dataType.trim() : ''
+    const reader = publicAlias ? undefined : dataType === '' || dataType === 'auto' ? 'selfmade' : dataType
+    const timeUnits = Array.isArray(params?.timeUnits)
+      ? params.timeUnits.map(String).filter((unit) => unit !== '')
+      : null
+
+    const deps = { config, io, invoke }
+    /** @type {Record<string, any>} */
+    let registered
+    try {
+      registered = await handleDatasetAction(
+        {
+          action: 'register_local',
+          id,
+          path: rawPath,
+          ...(reader === undefined ? {} : { reader }),
+          ...(timeUnits === null || timeUnits.length === 0 ? {} : { timeUnits }),
+        },
+        deps,
+      )
+    } catch (error) {
+      // 登记失败的原因（层级不对、reader 不对、目录骨架不符）恰好是最需要推理的一步，
+      // 原样把 code/hint 交给界面，让用户能自己改，或点「让 agent 帮我」。
+      throw error
+    }
+
+    const status = await safe(
+      () => handleDatasetAction({ action: 'status', id }, deps),
+      null,
+    )
+    const dataset = status && isPlainObject(status.dataset) ? status.dataset : null
+
+    // 自查：环境就绪且目录读得动时，抽样跑一次体检（与「核查」按钮同一份逻辑），
+    // 把时间覆盖/lastCheck 写进登记表。失败只降级成提示，不算登记失败。
+    /** @type {Record<string, any>|null} */
+    let check = null
+    /** @type {string[]} */
+    const warnings = [...(Array.isArray(registered?.warnings) ? registered.warnings.map(String) : [])]
+    const envStatus = await safe(() => env.status(), null)
+    if (dataset?.ready === true && envStatus?.ready === true) {
+      try {
+        check = await checkDataset({ dataset: id })
+      } catch (error) {
+        warnings.push(`登记成功，但自查没跑完：${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
+    return {
+      dataset: id,
+      registered: isPlainObject(registered?.registered) ? registered.registered : null,
+      status: dataset,
+      check,
+      warnings,
+      hints: [
+        ...(Array.isArray(registered?.hints) ? registered.hints.map(String) : []),
+        ...(dataset?.hints === undefined ? [] : []),
+      ],
+      remote: false,
+    }
+  }
+
+  /**
    * 率定依赖（hydromodel / numba / spotpy）是否齐全。
    *
    * 基础环境故意不含它们（省几百 MB、省几分钟），所以「环境就绪」≠「能率定」。
@@ -378,10 +496,21 @@ export function createPanelService(input) {
     const calibration = await safe(() => calibrationStatus(), null)
     return {
       ...catalog,
+      externalModels: hydromodel?.externalModels ? await hydromodel.externalModels.list() : [],
       ready: status?.ready === true,
       provisioning: status?.provisioning ?? null,
       calibration: calibration ?? { ready: false, missing: ['hydromodel', 'numba', 'spotpy'], python: null },
     }
+  }
+
+  function inspectExternalModel(payload) {
+    if (!hydromodel?.externalModels) throw new HydroToolError(ERROR_CODES.INTERNAL, '模型接入服务不可用。')
+    return hydromodel.externalModels.inspect(payload)
+  }
+
+  function approveExternalModel(payload) {
+    if (disposed || !hydromodel?.externalModels) throw new HydroToolError(ERROR_CODES.INTERNAL, '模型接入服务不可用。')
+    return hydromodel.externalModels.approve(payload)
   }
 
   /**
@@ -401,14 +530,14 @@ export function createPanelService(input) {
    * 某模型的参数范围（describe，需 venv；缓存 60s）。
    * @param {string} model
    */
-  async function modelParams(model) {
+  async function modelParams(model, modelRef) {
     if (!hydromodel) throw new HydroToolError(ERROR_CODES.INTERNAL, '率定内核未接线。')
     const id = String(model ?? '')
+    const deps = { env: hydromodel.env, paths: hydromodel.pathsFor('model_info.py'),
+      invokePython: hydromodel.invoker, externalModels: hydromodel.externalModels }
+    if (modelRef !== undefined) return handleModelAction({ action: 'describe', modelRef }, deps)
     if (!/^[a-z0-9_]+$/.test(id)) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '模型 id 不合法。')
-    return cachedProbe(`params:${id}`, () => handleModelAction(
-      { action: 'describe', model: id },
-      { env: hydromodel.env, paths: hydromodel.pathsFor('model_info.py'), invokePython: hydromodel.invoker },
-    ))
+    return cachedProbe(`params:${id}`, () => handleModelAction({ action: 'describe', model: id }, deps))
   }
 
   /**
@@ -445,9 +574,10 @@ export function createPanelService(input) {
    * @param {string} dataset
    * @param {string} [model]
    */
-  async function calibrationPlan(dataset, model, warmupDays) {
+  async function calibrationPlan(dataset, model, warmupDays, modelRef, algorithm) {
     const id = String(dataset ?? '')
     if (!DATASET_ID_PATTERN.test(id)) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `数据集 id 不合法：${id || '（空）'}。`)
+    const external = modelRef === undefined ? null : await hydromodel.externalModels.get(modelRef)
     const found = await readDatasetRecord(io, config.registryDir, id)
     const record = found.ok === true ? found.record : null
 
@@ -467,11 +597,13 @@ export function createPanelService(input) {
       }
     }
 
-    const warmup = Number.isInteger(warmupDays) && warmupDays >= 0 ? warmupDays : undefined
+    const warmup = Number.isInteger(warmupDays) && warmupDays >= 0 ? warmupDays : external?.warmupSteps
     const periods = derivePeriods(timeRange, warmup === undefined ? {} : { warmupDays: warmup })
     const presets = ['fast', 'precise'].map((preset) => ({
       preset,
-      budget: model ? estimateBudget(String(model), preset) : null,
+      budget: external
+        ? estimateBudget(external.id, preset, 'SCE_UA', external.parameters.length)
+        : model ? estimateBudget(String(model), preset, algorithm) : null,
     }))
     return {
       dataset: id,
@@ -537,10 +669,32 @@ export function createPanelService(input) {
     const check = validatePeriods(payload?.trainPeriod, payload?.testPeriod)
     if (check.ok !== true) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, check.message)
     const basins = Array.isArray(payload?.basins) ? payload.basins : []
+    let external = null
+    if (payload?.modelRef !== undefined) {
+      external = await hydromodel.externalModels.get(payload.modelRef)
+      if (basins.length > 1) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '接入模型每次率定一个流域。')
+      if (payload.model !== undefined && payload.model !== external.id) {
+        throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '模型名称与选择的快照不一致。')
+      }
+      payload = { ...payload, model: external.id }
+    }
     if (basins.length > 32) {
       throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '一次最多率定 32 个流域，请分批。')
     }
-    const result = await jobManager.start(payload)
+    const requestedRanges = isPlainObject(payload.paramRanges) ? payload.paramRanges : {}
+    const defaultRanges = Object.fromEntries((external?.parameters ?? []).map((item) => [item.name, [item.min, item.max]]))
+    const result = await jobManager.start(payload, { settings: {
+      modelName: external?.name ?? payload.model,
+      modelVersion: external?.version ?? null,
+      algorithm: String(payload.algorithm ?? 'SCE_UA'),
+      loss: String(payload.loss ?? 'NSE'),
+      trainPeriod: payload.trainPeriod,
+      testPeriod: payload.testPeriod,
+      warmupLength: payload.warmupLength ?? external?.warmupSteps ?? DEFAULT_WARMUP_DAYS,
+      basinArea: typeof payload.basinArea === 'number' ? payload.basinArea : null,
+      mainRiverLength: typeof payload.mainRiverLength === 'number' ? payload.mainRiverLength : null,
+      parameterRanges: { ...defaultRanges, ...requestedRanges },
+    } })
     if (result.ok !== true) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, result.message, { details: { code: result.code } })
     return result.job
   }
@@ -588,8 +742,12 @@ export function createPanelService(input) {
       basinId: basins[0],
       period: Array.isArray(result.testPeriod) && result.testPeriod.length === 2 ? result.testPeriod : undefined,
       force: true,
+      ...(typeof result.modelRef === 'string' ? { modelRef: result.modelRef } : {}),
     }
-    return jobManager.start(payload, { kind: 'evaluate' })
+    return jobManager.start(payload, { kind: 'evaluate', settings: {
+      testPeriod: payload.period,
+      parameters: result.bestParams,
+    } })
   }
 
   /**
@@ -674,10 +832,13 @@ export function createPanelService(input) {
   return {
     snapshot,
     checkDataset,
+    registerDataset,
     revealArtifact,
     clearFinishedJobs,
     artifactFile,
     models,
+    inspectExternalModel,
+    approveExternalModel,
     modelParams,
     modelCheck,
     basins,
@@ -920,6 +1081,28 @@ function normalizeRange(raw) {
  * @param {unknown} value
  * @returns {value is Record<string, any>}
  */
+/**
+ * 目录名 → 数据集 id。
+ *
+ * 顺序很关键：先认公开数据集别名（`CAMELS_US`、`camels_us_v2` 都该登记成
+ * `camels_us`，因为公开数据集只能用上游自己的名字），再退到「目录名小写化」。
+ *
+ * @param {string} path
+ * @returns {string}
+ */
+function inferDatasetId(path) {
+  const tail = String(path).replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''
+  const lowered = tail.toLowerCase()
+  // 长名字优先命中（camels_col 不应被 camels 抢走）。
+  const ids = Object.keys(PUBLIC_SOURCES).sort((a, b) => b.length - a.length)
+  for (const id of ids) {
+    if (lowered.includes(id)) return id
+  }
+  return lowered
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[-.]+|-+$/g, '')
+}
+
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }

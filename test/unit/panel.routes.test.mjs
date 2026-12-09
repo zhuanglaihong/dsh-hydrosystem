@@ -148,12 +148,15 @@ test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => 
   ]
   const WRITE_PATHS = [
     '/hydrosystem/api/check',
+    '/hydrosystem/api/register',
     '/hydrosystem/api/calibrate',
     '/hydrosystem/api/calibrate-cancel',
     '/hydrosystem/api/evaluate',
     '/hydrosystem/api/prepare-calibration',
     '/hydrosystem/api/reveal',
     '/hydrosystem/api/jobs-clear',
+    '/hydrosystem/api/model-inspect',
+    '/hydrosystem/api/model-approve',
   ]
   assert.deepEqual(Array.from(h.routes.keys()).sort(), [...READ_PATHS, ...WRITE_PATHS].sort())
   // 读端点走 resource（宿主只把 GET/HEAD 交给它）；写端点必须走 handler（自己读 body）。
@@ -174,6 +177,44 @@ test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => 
 test('TC-18-11 宿主没有 webServer 时不报错，返回 null（面板降级为静态骨架）', () => {
   const ctx = { get: () => undefined }
   assert.equal(registerPanelRoutes({ ctx, service: stubService, io }), null)
+})
+
+test('接入模型写端点要求本机同源、宿主放行和 JSON，再调用服务', async () => {
+  const pathname = `${API_PREFIX}/model-approve`
+  const origin = 'http://127.0.0.1:5000'
+  const browserHeaders = { host: '127.0.0.1:5000', origin,
+    'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }
+  const body = JSON.stringify({ modelRef: 'model:sha256:' + 'a'.repeat(64), trusted: true })
+  const seen = []
+  const service = {
+    ...stubService,
+    async approveExternalModel(payload) {
+      seen.push(payload)
+      return { modelRef: payload.modelRef }
+    },
+  }
+  const host = harness({ reject: (request) =>
+    request.url === origin + pathname ? undefined : '错误的请求来源' })
+  const missingConnection = harness({ noConnection: true })
+  const rejects = harness({ reject: () => '没有权限' })
+  for (const context of [host, missingConnection, rejects]) registerPanelRoutes({ ctx: context.ctx, service, io })
+  async function approve(context, headers = browserHeaders, address = '127.0.0.1') {
+    const req = { ...fakeReq({ url: pathname, headers, body }), socket: { remoteAddress: address } }
+    const res = fakeRes()
+    await context.route(pathname).handler(req, res)
+    return { status: res.out.status, body: JSON.parse(res.out.body) }
+  }
+  assert.equal((await approve(host, { ...browserHeaders, origin: 'http://127.0.0.1:5100' })).status, 403)
+  assert.equal((await approve(host, browserHeaders, '10.0.0.3')).status, 403)
+  assert.equal((await approve(missingConnection)).status, 403)
+  assert.equal((await approve(rejects)).status, 403)
+  assert.equal((await approve(host, { ...browserHeaders, 'content-type': 'text/plain' })).status, 415)
+  assert.equal((await approve(host, { ...browserHeaders, 'content-length': String(99 << 20) })).status, 413)
+  assert.equal(seen.length, 0)
+  const accepted = await approve(host)
+  assert.equal(accepted.status, 200)
+  assert.equal(accepted.body.model.modelRef, JSON.parse(body).modelRef)
+  assert.deepEqual(seen, [JSON.parse(body)])
 })
 
 test('TC-18-12 正常请求 200，返回 { ok, snapshot }，响应禁止缓存', async () => {
@@ -485,6 +526,45 @@ test('TC-22-05 写端点并发上限（BUSY）→ 400 且带人说清楚的原�
   const result = await callWrite(h, '/calibrate', { model: 'gr4j', dataset: 'camels_us' })
   assert.equal(result.status, 400)
   assert.match(result.body.error.message, /上限 2/)
+})
+
+test('TC-22-08 /register 把目录、id、类型原样交给面板服务（登记是确定性动作，不经过会话）', async () => {
+  const h = harness()
+  /** @type {Record<string, unknown>|null} */
+  let seen = null
+  registerPanelRoutes({
+    ctx: h.ctx,
+    service: fullService({
+      async registerDataset(payload) {
+        seen = payload
+        return { dataset: 'acc_mid', registered: { id: 'acc_mid', reader: 'selfmade' }, status: { id: 'acc_mid', ready: true }, check: null, warnings: [], hints: [] }
+      },
+    }),
+    io,
+  })
+
+  const reply = await callWrite(h, '/register', {
+    path: '/data/acc_mid',
+    id: 'acc_mid',
+    dataType: 'selfmade',
+  })
+  assert.equal(reply.status, 200)
+  assert.deepEqual(reply.body.registration.dataset, 'acc_mid')
+  assert.deepEqual(seen, { path: '/data/acc_mid', id: 'acc_mid', dataType: 'selfmade' }, 'payload 要原样透传')
+
+  // 登记失败要按 HydroToolError 的码映射状态：INVALID_INPUT → 400 且带 hint（用户照着改）。
+  const failing = harness()
+  registerPanelRoutes({ ctx: failing.ctx, service: fullService({
+    async registerDataset() {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '这个路径不存在或读不了：/nope', {
+        details: { hint: '确认目录还在。' },
+      })
+    },
+  }), io })
+  const failed = await callWrite(failing, '/register', { path: '/nope' })
+  assert.equal(failed.status, 400)
+  assert.equal(failed.body.error.code, 'INVALID_INPUT')
+  assert.equal(failed.body.error.details.hint, '确认目录还在。')
 })
 
 test('TC-22-05b /evaluate 用 artifactId 起一个评估任务（不是重跑率定）', async () => {

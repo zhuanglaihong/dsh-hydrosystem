@@ -24,6 +24,8 @@
  *   GET  /katex.css         → 公式样式表（字体 URL 已改写成本服务的 /katex/fonts/）
  *   GET  /katex/fonts/…     → 公式字体（woff2，随包分发）
  *   POST /check             → { dataset, … } 确定性核查
+ *   POST /model-inspect     → 静态检查本地模型文件
+ *   POST /model-approve     → 确认可执行的快照、合成数据试跑并入库
  *   POST /calibrate         → { model, dataset, … } 启动后台率定任务
  *   POST /calibrate-cancel  → { jobId } 取消率定任务
  *   POST /evaluate          → { artifactId } 用率定产物在验证期评估（后台任务）
@@ -36,6 +38,7 @@
  */
 
 import { HydroToolError, isHydroToolError } from '../bridge/errors.js'
+import { MAX_MODEL_REQUEST_BYTES } from '../packages/hydromodel/external-models.js'
 import { buildModelView } from './model-views/index.js'
 import { readKatexCss, katexFontDir } from './model-views/math.js'
 import { join } from 'node:path'
@@ -78,7 +81,7 @@ export function registerPanelRoutes({ ctx, service, io }) {
    * @param {Request} request
    * @returns {string|null} 拒绝原因；null 表示放行
    */
-  function rejectionFor(request) {
+  function rejectionFor(request, requireConnection = false) {
     const connection = typeof ctx?.get === 'function' ? ctx.get('connection') : undefined
     try {
       if (typeof connection?.requestRejection === 'function') {
@@ -89,6 +92,7 @@ export function registerPanelRoutes({ ctx, service, io }) {
     } catch (error) {
       return error instanceof Error ? error.message : '请求校验失败。'
     }
+    if (requireConnection) return '模型接入需要 DSH 宿主验证当前连接。'
     const origin = request.headers.get('origin')
     if (origin === null || origin === '') return null
     try {
@@ -182,16 +186,32 @@ export function registerPanelRoutes({ ctx, service, io }) {
   /**
    * `node:http` 的 IncomingMessage → Fetch Request（守门只读方法/URL/头）。
    * @param {any} req
+   * @param {string} [base]
    * @returns {Request}
    */
-  function toRequest(req) {
+  function toRequest(req, base = 'http://placeholder') {
     const headers = new Headers()
     for (const [name, value] of Object.entries(req.headers ?? {})) {
       for (const item of Array.isArray(value) ? value : [value]) {
         if (typeof item === 'string') headers.append(name, item)
       }
     }
-    return new Request(new URL(req.url ?? '/', 'http://placeholder'), { method: req.method ?? 'GET', headers })
+    return new Request(new URL(req.url ?? '/', base), { method: req.method ?? 'GET', headers })
+  }
+
+  function localModelOrigin(req) {
+    const peer = req.socket?.remoteAddress
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer)) return null
+    try {
+      const origin = new URL(req.headers?.origin)
+      if (!['http:', 'https:'].includes(origin.protocol) ||
+          !['127.0.0.1', '[::1]', 'localhost'].includes(origin.hostname) ||
+          origin.host !== req.headers?.host || origin.origin !== req.headers?.origin ||
+          (req.headers?.['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) return null
+      return origin.origin
+    } catch {
+      return null
+    }
   }
 
   /** @param {any} res @param {number} status @param {unknown} body */
@@ -205,11 +225,17 @@ export function registerPanelRoutes({ ctx, service, io }) {
     res.end(payload)
   }
 
-  /** @param {any} req @returns {Promise<string>} */
-  async function readBody(req) {
+  /** @param {any} req @param {number} limit @returns {Promise<string>} */
+  async function readBody(req, limit) {
     /** @type {Buffer[]} */
     const chunks = []
-    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    let size = 0
+    for await (const chunk of req) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      size += bytes.length
+      if (size > limit) throw new RangeError('模型上传体积超过限制。')
+      chunks.push(bytes)
+    }
     return Buffer.concat(chunks).toString('utf8')
   }
 
@@ -217,11 +243,15 @@ export function registerPanelRoutes({ ctx, service, io }) {
    * 写端点工厂：POST，JSON body 传给 run，结果包在 { ok:true, [key]: value }。
    * @param {string} key
    * @param {(payload: any) => Promise<any>} run
+   * @param {boolean} [localModel] - 接入模型只接受本机、同源、经宿主验证的请求。
    * @returns {(req: any, res: any) => Promise<void>}
    */
-  function writeRoute(key, run) {
+  function writeRoute(key, run, localModel = false) {
     return async function handle(req, res) {
-      const rejection = rejectionFor(toRequest(req))
+      const origin = localModel ? localModelOrigin(req) : undefined
+      const rejection = origin === null
+        ? '请在运行 DSH 的本机页面接入模型。'
+        : rejectionFor(toRequest(req, origin), localModel)
       if (rejection !== null) {
         writeJson(res, 403, { ok: false, error: { code: 'FORBIDDEN', message: rejection } })
         return
@@ -230,13 +260,25 @@ export function registerPanelRoutes({ ctx, service, io }) {
         writeJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '这个入口只接受 POST。' } })
         return
       }
+      if (localModel && String(req.headers?.['content-type'] ?? '').split(';')[0].trim().toLowerCase() !== 'application/json') {
+        writeJson(res, 415, { ok: false, error: { code: 'INVALID_INPUT', message: '模型接入请求必须使用 JSON。' } })
+        return
+      }
+      const bodyLimit = localModel ? MAX_MODEL_REQUEST_BYTES : Infinity
+      if (Number(req.headers?.['content-length']) > bodyLimit) {
+        writeJson(res, 413, { ok: false, error: { code: 'INVALID_INPUT', message: '模型上传体积超过限制。' } })
+        return
+      }
       /** @type {any} */
       let payload = {}
       try {
-        const text = await readBody(req)
+        const text = await readBody(req, bodyLimit)
         payload = text === '' ? {} : JSON.parse(text)
-      } catch {
-        writeJson(res, 400, { ok: false, error: { code: 'INVALID_INPUT', message: '请求体不是合法 JSON。' } })
+      } catch (error) {
+        const tooLarge = error instanceof RangeError
+        writeJson(res, tooLarge ? 413 : 400, {
+          ok: false, error: { code: 'INVALID_INPUT', message: tooLarge ? error.message : '请求体不是合法 JSON。' },
+        })
         return
       }
       try {
@@ -331,19 +373,25 @@ export function registerPanelRoutes({ ctx, service, io }) {
 
   reg({ kind: 'exact', path: `${API_PREFIX}/snapshot`, resource: readRoute('snapshot', () => service.snapshot()) })
   reg({ kind: 'exact', path: `${API_PREFIX}/models`, resource: readRoute('models', () => service.models()) })
-  reg({ kind: 'exact', path: `${API_PREFIX}/model-params`, resource: readRoute('params', (q) => service.modelParams(q.get('model') ?? '')) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/model-params`, resource: readRoute('params', (q) =>
+    q.has('modelRef') ? service.modelParams('', q.get('modelRef')) : service.modelParams(q.get('model') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/model-check`, resource: readRoute('check', () => service.modelCheck()) })
   reg({ kind: 'exact', path: `${API_PREFIX}/basins`, resource: readRoute('basins', (q) => service.basins(q.get('dataset') ?? '', Number(q.get('limit') ?? 1000) || 1000)) })
-  reg({ kind: 'exact', path: `${API_PREFIX}/calibration-plan`, resource: readRoute('plan', (q) => service.calibrationPlan(q.get('dataset') ?? '', q.get('model') ?? undefined, warmupOf(q))) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/calibration-plan`, resource: readRoute('plan', (q) =>
+    service.calibrationPlan(q.get('dataset') ?? '', q.get('model') ?? undefined, warmupOf(q),
+      q.get('modelRef') ?? undefined, q.get('algorithm') ?? undefined)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/artifact`, resource: readRoute('artifact', (q) => service.artifactDetail(q.get('id') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/artifact-file`, resource: fileRoute((q) => service.artifactFile(q.get('id') ?? '', q.get('name') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/check`, handler: writeRoute('check', (payload) => service.checkDataset(payload)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/register`, handler: writeRoute('registration', (payload) => service.registerDataset(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate`, handler: writeRoute('job', (payload) => service.startCalibration(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate-cancel`, handler: writeRoute('result', (payload) => service.cancelCalibration(payload?.jobId)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/evaluate`, handler: writeRoute('job', (payload) => service.startEvaluate(payload?.artifactId)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/reveal`, handler: writeRoute('revealed', (payload) => service.revealArtifact(payload?.artifactId)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/jobs-clear`, handler: writeRoute('cleared', () => service.clearFinishedJobs()) })
   reg({ kind: 'exact', path: `${API_PREFIX}/prepare-calibration`, handler: writeRoute('result', () => service.prepareCalibration()) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/model-inspect`, handler: writeRoute('model', (payload) => service.inspectExternalModel(payload), true) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/model-approve`, handler: writeRoute('model', (payload) => service.approveExternalModel(payload), true) })
   reg({ kind: 'exact', path: `${API_PREFIX}/model-view`, resource: readRoute('view', (q) => modelViewOf(q)) })
   reg({ kind: 'prefix', path: `${API_PREFIX}/katex/fonts/`, resource: fontRoute() })
   reg({ kind: 'exact', path: `${API_PREFIX}/katex.css`, resource: cssRoute() })

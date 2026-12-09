@@ -217,6 +217,28 @@
       browseTruncated: '这个文件夹里的条目太多，只列出了前面一部分。',
       browseCreateIn: '在「{name}」里新建',
       browseHideHidden: '隐藏隐藏文件夹',
+      regRunning: '正在登记…',
+      regRunningHint: '正在写入登记表，并顺手抽几个流域自查（几秒到十几秒）。',
+      regOk: '登记完成',
+      regWarn: '登记完成，但有几处要留意',
+      regFailed: '没能登记',
+      regRetry: '返回修改',
+      regAskAgent: '让 agent 帮我登记',
+      regAskAgentHint: '只有「目录层级不对、类型选错」这类需要现场判断时才用它；它会先看目录结构再决定怎么登记。',
+      regFieldId: '数据集 id',
+      regFieldReader: '读取器',
+      regFieldPath: '数据目录',
+      regFieldBasins: '流域数',
+      regFieldRange: '时间覆盖',
+      regFieldUnits: '时间步长',
+      regReadyYes: '就绪，能直接读',
+      regReadyNo: '还缺文件',
+      regMissing: '缺少',
+      regCheckSummary: '自查：{ok}/{n} 个流域正常 · {anomalies} 处异常 · 最高缺测 {pct}%',
+      regCheckSkipped: '环境还没就绪，这次没做自查。登记本身已经生效。',
+      regDone: '完成',
+      regAgentPrompt: '帮我登记这个数据集目录：{dir}（我填的 id 是 {id}）。\n面板直接登记失败了：{reason}\n请先看目录结构判断该用哪个 reader、path 该指到哪一层，再登记；登记完顺手核查一下能不能读。',
+      regReasonUnknown: '（没有拿到具体原因）',
     },
     en: {
       appName: 'Hydrology Workbench',
@@ -420,6 +442,28 @@
       browseTruncated: 'This folder has too many entries — only the first part is listed.',
       browseCreateIn: 'New folder in “{name}”',
       browseHideHidden: 'Hide hidden folders',
+      regRunning: 'Registering…',
+      regRunningHint: 'Writing the registry entry and spot-checking a few basins (a few seconds).',
+      regOk: 'Registered',
+      regWarn: 'Registered, with a few things to note',
+      regFailed: 'Could not register it',
+      regRetry: 'Back to edit',
+      regAskAgent: 'Let the agent register it',
+      regAskAgentHint: 'Only needed when the folder layout or the data type has to be judged on the spot; it looks at the structure first.',
+      regFieldId: 'Dataset id',
+      regFieldReader: 'Reader',
+      regFieldPath: 'Data directory',
+      regFieldBasins: 'Basins',
+      regFieldRange: 'Coverage',
+      regFieldUnits: 'Time step',
+      regReadyYes: 'Ready to read',
+      regReadyNo: 'Missing files',
+      regMissing: 'Missing',
+      regCheckSummary: 'Self-check: {ok}/{n} basins fine · {anomalies} anomalies · worst missing {pct}%',
+      regCheckSkipped: 'The environment was not ready, so no self-check ran. The registration itself is in effect.',
+      regDone: 'Done',
+      regAgentPrompt: 'Please register this dataset directory: {dir} (id I filled in: {id}).\nRegistering directly from the panel failed: {reason}\nLook at the directory structure first to decide the reader and which level path should point at, then register and check it reads.',
+      regReasonUnknown: '(no specific reason came back)',
     },
   };
 
@@ -1658,6 +1702,11 @@ function publicAliasOf(value) {
       '.hyd-preview span{display:block;padding:5px 8px;font-size:11px;border-top:1px solid var(--hyd-line2);}' +
       '.hyd-btn.hyd-mini{font-size:11.5px;padding:3px 10px;}' +
       '.hyd-note{font-size:11.5px;color:var(--hyd-mut);}' +
+      '.hyd-regstate{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;width:fit-content;}' +
+      '.hyd-regstate.ok{background:rgba(26,127,55,.10);color:var(--hyd-ok);}' +
+      '.hyd-regstate.warn{background:rgba(154,103,0,.12);color:var(--hyd-warn);}' +
+      '.hyd-regfail{padding:8px 10px;border-radius:9px;background:rgba(180,35,24,.08);color:var(--hyd-bad);font-size:12.5px;line-height:1.6;}' +
+      '.hyd-notes{margin:2px 0 0;padding-left:16px;font-size:11.5px;line-height:1.65;color:var(--hyd-ink2);}' +
       '.hyd-note.dim{font-size:11px;color:var(--hyd-cap);margin-top:4px;}' +
       '.hyd-table{width:100%;border-collapse:collapse;font-size:12px;}' +
       '.hyd-table th{text-align:left;font-weight:500;color:var(--hyd-mut);padding:6px 8px;border-bottom:1px solid var(--hyd-line2);white-space:nowrap;}' +
@@ -2775,6 +2824,154 @@ function publicAliasOf(value) {
         var [picked, setPicked] = React.useState(props.picked || null);
         // 原生选择框拿不到时（浏览器访问 / 未授权）退到应用内浏览器。
         var [browsing, setBrowsing] = React.useState(false);
+        // 登记是确定性动作：面板直接调宿主，不新开会话。只在失败时才提「让 agent 来」。
+        var [busy, setBusy] = React.useState(null);
+        var [outcome, setOutcome] = React.useState(props.outcome || null);
+
+        function runRegister() {
+          if (busy !== null) return;
+          if (typeof fetch !== 'function') {
+            setOutcome({ kind: 'fail', message: t('panelOffline'), code: '', hint: '' });
+            return;
+          }
+          setBusy('register');
+          setOutcome(null);
+          apiPostDetail('/register', { path: dir, id: id, dataType: dataType }).then(
+            function (reply) {
+              setBusy(null);
+              var body = reply && reply.body;
+              var data = body && body.registration ? body.registration : null;
+              if (reply && reply.ok === true && data && typeof data.dataset === 'string') {
+                setOutcome({ kind: 'ok', data: data });
+                if (typeof props.onRegistered === 'function') props.onRegistered(data.dataset);
+                return;
+              }
+              var error = body && body.error ? body.error : null;
+              var details = error && error.details ? error.details : null;
+              setOutcome({
+                kind: 'fail',
+                message: (error && typeof error.message === 'string' ? error.message : '') || 'HTTP ' + String(reply ? reply.status : '?'),
+                code: error && typeof error.code === 'string' ? error.code : '',
+                hint: details && typeof details.hint === 'string' ? details.hint : '',
+              });
+            },
+            function (error) {
+              setBusy(null);
+              setOutcome({ kind: 'fail', message: String((error && error.message) || error), code: '', hint: '' });
+            },
+          );
+        }
+        // 登记结果页：成功就把「登记了什么、读不读得动、自查发现什么」一次说清；
+        // 失败才退到「让 agent 帮我」——那是需要现场判断的少数情况。
+        function renderOutcome(state) {
+          if (state.kind === 'fail') {
+            var reason = String(state.message || '');
+            var prompt = fillText(t('regAgentPrompt'), {
+              dir: dir || '',
+              id: id || idFromPath(dir || ''),
+              reason: reason || t('regReasonUnknown'),
+            });
+            return h(
+              'div',
+              { className: 'hyd-regdone' },
+              h('h3', null, t('regFailed')),
+              h('div', { className: 'hyd-regfail' }, reason),
+              state.hint ? h('div', { className: 'hyd-hint' }, state.hint) : null,
+              state.code ? h('div', { className: 'hyd-note dim' }, state.code) : null,
+              props.handoff ? h('div', { className: 'hyd-note dim' }, t('regAskAgentHint')) : null,
+              h(
+                'div',
+                { className: 'foot' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'hyd-btn ghost',
+                    onClick: function () {
+                      setOutcome(null);
+                    },
+                  },
+                  t('regRetry'),
+                ),
+                props.handoff
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'hyd-btn primary',
+                        onClick: function () {
+                          props.handoff.start(prompt, id || idFromPath(dir || ''));
+                          if (typeof props.onClose === 'function') props.onClose();
+                        },
+                      },
+                      t('regAskAgent'),
+                    )
+                  : null,
+              ),
+            );
+          }
+
+          var data = state.data || {};
+          var status = data.status || {};
+          var reg = data.registered || {};
+          var check = data.check || null;
+          var warnings = Array.isArray(data.warnings) ? data.warnings : [];
+          var hints = Array.isArray(data.hints) ? data.hints : [];
+          var missing = Array.isArray(status.missing) ? status.missing : [];
+          var summary = check && check.summary ? check.summary : null;
+          var rangeText = Array.isArray(reg.timeRange) && reg.timeRange.length === 2
+            ? String(reg.timeRange[0]) + ' ~ ' + String(reg.timeRange[1])
+            : '—';
+          var selfCheck = summary
+            ? fillText(t('regCheckSummary'), {
+                ok: String(summary.basinsOk == null ? '—' : summary.basinsOk),
+                n: String(summary.basinsChecked == null ? '—' : summary.basinsChecked),
+                anomalies: String(summary.anomalyCount == null ? 0 : summary.anomalyCount),
+                pct: summary.missingPctMax == null ? '0' : String(summary.missingPctMax),
+              })
+            : null;
+          var readyText = status.ready === true
+            ? t('regReadyYes')
+            : t('regReadyNo') + (missing.length > 0 ? ' · ' + t('regMissing') + '：' + missing.slice(0, 4).join('、') : '');
+          var notes = warnings.concat(hints);
+          return h(
+            'div',
+            { className: 'hyd-regdone' },
+            h('h3', null, notes.length > 0 ? t('regWarn') : t('regOk')),
+            h('div', { className: 'hyd-regstate ' + (status.ready === true ? 'ok' : 'warn') }, readyText),
+            h(
+              'div',
+              { className: 'hyd-fields' },
+              Field({ label: t('regFieldId'), value: String(data.dataset || '') , mono: true }),
+              Field({ label: t('regFieldReader'), value: String(reg.reader || '—'), mono: true }),
+              Field({ label: t('regFieldBasins'), value: status.basinCount == null ? '—' : String(status.basinCount) }),
+              Field({ label: t('regFieldRange'), value: rangeText }),
+              Field({ label: t('regFieldUnits'), value: Array.isArray(reg.timeUnits) ? reg.timeUnits.join(' / ') : '—' }),
+              Field({ label: t('regFieldPath'), value: String(reg.path || ''), mono: true }),
+            ),
+            selfCheck ? h('div', { className: 'hyd-note' }, selfCheck) : h('div', { className: 'hyd-note dim' }, t('regCheckSkipped')),
+            notes.length > 0
+              ? h('ul', { className: 'hyd-notes' }, notes.map(function (note, index) {
+                  return h('li', { key: 'note-' + String(index) }, String(note));
+                }))
+              : null,
+            h(
+              'div',
+              { className: 'foot' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-btn primary',
+                  onClick: function () {
+                    if (typeof props.onClose === 'function') props.onClose();
+                  },
+                },
+                t('regDone'),
+              ),
+            ),
+          );
+        }
         // 宿主原话，排查「为什么弹不出系统选择框」用。
 
         function pick(event) {
@@ -2823,8 +3020,120 @@ function publicAliasOf(value) {
           else setDropped({ name: first.name || '', full: '' });
         }
 
+        /**
+         * 登记结果 / 失败。成功时把登记表里真实读到的字段摊开（不猜），
+         * 失败时只做一件事：说清为什么，并留一个「让 agent 来」的出口。
+         */
+        function renderOutcome(state) {
+          if (state.kind === 'ok') {
+            var data = state.data || {};
+            var reg = data.registered || {};
+            var st = data.status || {};
+            var warnings = Array.isArray(data.warnings) ? data.warnings : [];
+            var hints = Array.isArray(data.hints) ? data.hints : [];
+            var check = data.check || null;
+            var ready = st.ready === true;
+            var missing = Array.isArray(st.missing) ? st.missing : [];
+            var summary = check && check.summary ? check.summary : null;
+            var checkLine = summary
+              ? fillText(t('regCheckSummary'), {
+                ok: String(summary.basinsOk ?? 0),
+                n: String(summary.basinsChecked ?? 0),
+                anomalies: String(summary.anomalyCount ?? 0),
+                pct: String(summary.missingPctMax ?? 0),
+              })
+              : null;
+            return h(
+              Frag,
+              null,
+              h('h3', null, warnings.length > 0 ? t('regWarn') : t('regOk')),
+              h(
+                'div',
+                { className: ready ? 'hyd-regstate ok' : 'hyd-regstate warn' },
+                ready ? t('regReadyYes') : t('regReadyNo'),
+                missing.length > 0 ? ' · ' + t('regMissing') + '：' + missing.join('、') : '',
+              ),
+              h(
+                'div',
+                { className: 'hyd-fields' },
+                Field({ label: t('regFieldId'), value: String(data.dataset || ''), mono: true }),
+                Field({ label: t('regFieldReader'), value: String(reg.reader || '—') }),
+                Field({ label: t('regFieldPath'), value: String(reg.path || dir), mono: true }),
+                Field({ label: t('regFieldBasins'), value: reg.basinCount === null || reg.basinCount === undefined ? '—' : String(reg.basinCount) }),
+                Field({
+                  label: t('regFieldRange'),
+                  value: Array.isArray(reg.timeRange) && reg.timeRange.length === 2 ? String(reg.timeRange[0]) + ' ~ ' + String(reg.timeRange[1]) : '—',
+                }),
+                Field({
+                  label: t('regFieldUnits'),
+                  value: Array.isArray(reg.timeUnits) && reg.timeUnits.length > 0 ? reg.timeUnits.join(' / ') : '—',
+                }),
+              ),
+              h('div', { className: 'hyd-hint' }, checkLine === null ? t('regCheckSkipped') : checkLine),
+              warnings.concat(hints).length > 0
+                ? h('ul', { className: 'hyd-notes' }, warnings.concat(hints).map(function (line, index) {
+                  return h('li', { key: 'note-' + String(index) }, String(line));
+                }))
+                : null,
+              h(
+                'div',
+                { className: 'foot' },
+                h('button', { type: 'button', className: 'hyd-btn primary', onClick: props.onClose }, t('regDone')),
+              ),
+            );
+          }
+
+          var prompt = fillText(t('regAgentPrompt'), {
+            dir: dir || '—',
+            id: id || idFromPath(dir) || '—',
+            reason: state.message || t('regReasonUnknown'),
+          });
+          return h(
+            Frag,
+            null,
+            h('h3', null, t('regFailed')),
+            h('div', { className: 'hyd-regfail', role: 'alert' }, state.message || t('regReasonUnknown')),
+            state.hint ? h('div', { className: 'hyd-hint' }, state.hint) : null,
+            state.code ? h('div', { className: 'hyd-note dim' }, state.code) : null,
+            h('div', { className: 'hyd-hint' }, t('regAskAgentHint')),
+            h(
+              'div',
+              { className: 'foot' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-btn ghost',
+                  onClick: function () { setOutcome(null); },
+                },
+                t('regRetry'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-btn primary',
+                  disabled: !props.handoff,
+                  onClick: function () {
+                    if (!props.handoff) return;
+                    props.handoff.start(prompt, id || idFromPath(dir));
+                    props.onClose();
+                  },
+                },
+                t('regAskAgent'),
+              ),
+            ),
+          );
+        }
+
         var body;
-        if (pending) {
+        if (outcome !== null) {
+          try {
+            body = renderOutcome(outcome);
+          } catch (error) {
+            body = h(Frag, null, h('h3', null, t('regFailed')), h('div', { className: 'hyd-hint' }, String(error)));
+          }
+        } else if (pending === 'download') {
           // 用户看不懂工具名与参数，所以这里只说人话：一句可以直接发给 agent 的请求。
           // 真正的动作名（register_local / download）由 agent 自己挑，界面不暴露。
           var pickedEntry = picked ? PUBLIC_BY_ID[picked] || null : null;
@@ -3077,6 +3386,7 @@ function publicAliasOf(value) {
                     }),
                   ),
                 ),
+            busy === 'register' ? h('div', { className: 'hyd-note dim' }, t('regRunningHint')) : null,
             h(
               'div',
               { className: 'foot' },
@@ -3086,11 +3396,10 @@ function publicAliasOf(value) {
                 {
                   type: 'button',
                   className: 'hyd-btn primary',
-                  onClick: function () {
-                    setPending('add');
-                  },
+                  disabled: busy !== null || dir.trim() === '',
+                  onClick: runRegister,
                 },
-                t('btnRegister'),
+                busy === 'register' ? t('regRunning') : t('btnRegister'),
               ),
             ),
           );
@@ -3537,6 +3846,12 @@ function publicAliasOf(value) {
             ? h(DataDialog, {
                 t: t,
                 mode: dialog,
+                handoff: props.handoff || null,
+                onRegistered: function () {
+                  // 登记成功后立刻刷新台账，用户不用自己去点「更新」。
+                  if (props.live && typeof props.live.refresh === 'function') void props.live.refresh();
+                  if (typeof props.onRegistered === 'function') props.onRegistered();
+                },
                 onClose: function () {
                   setDialog(null);
                 },
@@ -6413,6 +6728,23 @@ function classLabel(t, value) {
         return fetch(API_BASE + path, { headers: { accept: 'application/json' } }).then(readBody);
       }
 
+      // 登记这类动作失败时要给用户看 code/hint，而不是一句 message ——
+      // readBody 会把 error 折成一个字符串，所以这里另开一条不抛错的通道。
+      function apiPostDetail(path, payload) {
+        return fetch(API_BASE + path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify(payload || {}),
+        }).then(function (response) {
+          return response
+            .json()
+            .catch(function () { return null; })
+            .then(function (body) {
+              return { ok: response.ok === true && body !== null && body.ok === true, status: response.status, body: body };
+            });
+        });
+      }
+
       function apiPost(path, payload, invalidReply) {
         return fetch(API_BASE + path, {
           method: 'POST',
@@ -6960,6 +7292,7 @@ function classLabel(t, value) {
                 snapshot: snapshot,
                 handoff: handoff,
                 check: check,
+                live: live,
                 offline: live.state.error === 'no-fetch' || (!hasFetch()),
               })
             : null,
@@ -7274,6 +7607,7 @@ function classLabel(t, value) {
         createFolder: createFolder,
         browseDirectory: browseDirectory,
         DirectoryBrowser: DirectoryBrowser,
+        DataDialog: DataDialog,
         normalizeCheck: normalizeCheck,
         anomalyLabelOf: anomalyLabelOf,
         anomalyBrief: anomalyBrief,
