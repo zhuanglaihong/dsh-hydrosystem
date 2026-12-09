@@ -7,13 +7,7 @@
  * 本文件因此**不自己写业务**：读环境走 `createEnvAdapter`，读登记表走
  * `handleDatasetAction({action:'list'})`，产物走 `createArtifactStore().list()`。
  *
- * 为什么核查是确定性程序而不是交给 agent：核查（`hydro_inspect`）是一次**有界、
- * 可重复、秒级**的只读分析——抽样几个流域、物化成 CSV、跑体检、报行数/缺测/异常。
- * 它不需要模型推理，也不该让用户等一个会话。所以面板直接调同一份 `handleInspect`
- * 逻辑（与工具同源），把结果写回登记表的 `lastCheck`，刷新页面也还在。
- *
- * 为什么下载/登记仍交给 agent：那些是**长时间、可能要决策**的动作（13 GiB 下载、
- * 目录纠错），过程要可见、可停、刷新不丢——会话是宿主持久对象，内存任务不是。
+ * 流域核查和地图由数据域确定性程序完成，面板负责后台任务和进度。
  *
  * @module dsh-hydrosystem/panel/service
  */
@@ -27,7 +21,6 @@ import {
   DATASET_ID_PATTERN,
   listDatasetRecords,
   readDatasetRecord,
-  writeDatasetRecord,
 } from '../data/registry.js'
 import { PUBLIC_SOURCES } from '../data/public-sources.js'
 import { handleCatalogAction } from '../packages/hydrodataset/tools/catalog.logic.js'
@@ -36,14 +29,12 @@ import { handleInspect } from '../packages/hydroutils/tools/inspect.logic.js'
 import { handleModelAction } from '../packages/hydromodel/tools/model.logic.js'
 import { handleCalibrate, handleEvaluate } from '../packages/hydromodel/tools/run.logic.js'
 import { createJobManager } from './jobs.js'
+import { createDatasetAudits } from './dataset-audits.js'
 import { installCalibrationExtras, probeCalibrationExtras } from '../env/calibration-extras.js'
 import { DEFAULT_WARMUP_DAYS, derivePeriods, estimateBudget, modelCatalog, validatePeriods } from './calibration-plan.js'
 
 /** 核查默认时间窗：足够宽以覆盖绝大多数水文数据集；物化时会裁到真实交集。 */
 const DEFAULT_CHECK_RANGE = Object.freeze(['1900-01-01', '2030-12-31'])
-
-/** 一次核查最多抽样的流域数（首/中/尾），避免对 671 个流域逐个物化。 */
-const MAX_CHECK_BASINS = 3
 
 /** 体检脚本相对本文件的路径（仅用于接线校验；真正调用走 invoke 适配器）。 */
 const INSPECT_SCRIPT = fileURLToPath(new URL('../packages/hydroutils/python/inspect_data.py', import.meta.url))
@@ -71,6 +62,7 @@ export function createPanelService(input) {
   let disposed = false
 
   const datasetDeps = { config, io }
+  const datasetAudits = createDatasetAudits({ config, io, invoke })
 
   // 率定任务管理器：后台跑 handleCalibrate（与工具同源），可取消、刷新不丢。
   // runDeps 来自率定内核，signal 透传到 invokePython → 子进程。
@@ -157,16 +149,17 @@ export function createPanelService(input) {
     for (const record of Array.isArray(records?.items) ? records.items : []) {
       if (typeof record?.id === 'string') recordsById.set(record.id, record)
     }
-    const datasets = (Array.isArray(datasetList?.items) ? datasetList.items : []).map((item) => {
+    const datasets = await Promise.all((Array.isArray(datasetList?.items) ? datasetList.items : []).map(async (item) => {
       const record = recordsById.get(String(item.id)) ?? {}
       return {
         ...item,
+        directoryBytes: await safe(() => datasetAudits.sizeFor(record), null),
         basinCount: typeof record.basinCount === 'number' ? record.basinCount : null,
         timeRange: Array.isArray(record.timeRange) ? record.timeRange : null,
         updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : null,
         lastCheck: isPlainObject(record.lastCheck) ? record.lastCheck : null,
       }
-    })
+    }))
     const artifactsItems = Array.isArray(artifactList?.items) ? artifactList.items : []
     /** @type {Record<string, number>} */
     const byClass = {}
@@ -211,127 +204,9 @@ export function createPanelService(input) {
     }
   }
 
-  /**
-   * 确定性核查一个数据集：抽样流域 → 物化 → 体检 → 写回 lastCheck。
-   *
-   * 与 `hydro_inspect` 同源（同一份 handleInspect），只是面板替用户选好了
-   * 「抽样哪几个流域、用哪个变量、读哪段时间」，不需要模型推理。
-   *
-   * @param {Record<string, unknown>} params - {dataset, basinId?, variable?, timeRange?}
-   * @returns {Promise<Record<string, any>>}
-   */
-  async function checkDataset(params) {
-    const dataset = String(params?.dataset ?? '')
-    if (!DATASET_ID_PATTERN.test(dataset)) {
-      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `数据集 id 不合法：${dataset || '（空）'}。`)
-    }
-    const found = await readDatasetRecord(io, config.registryDir, dataset)
-    if (found.ok !== true) {
-      throw new HydroToolError(
-        ERROR_CODES.INVALID_INPUT,
-        found.reason === 'missing' ? `数据集 ${dataset} 还没有登记。` : `数据集 ${dataset} 的登记表损坏：${found.error}`,
-        { details: { hint: '先用「添加已有数据集」登记，或 hydro_dataset {action:"list"} 查看。' } },
-      )
-    }
-    const record = found.record
-
-    const status = await env.status()
-    if (status?.ready !== true) {
-      const provisioning = isPlainObject(status?.provisioning) && status.provisioning.active === true
-      throw new HydroToolError(
-        ERROR_CODES.ENV_NOT_READY,
-        provisioning ? '运行环境正在准备，稍后再核查。' : '运行环境还没就绪，无法核查（插件不会在面板里自行安装）。',
-        { details: { hint: '环境就绪后核查按钮即可用；也可在对话里让 agent 跑 hydro_workspace ensure。' } },
-      )
-    }
-
-    // 时间窗：用户给的 > 登记的 > 宽默认（物化会裁到真实交集并告警）。
-    const askedRange = normalizeRange(params?.timeRange)
-    const registryRange = Array.isArray(record.timeRange) && record.timeRange.length === 2 ? record.timeRange : null
-    const timeRange = askedRange ?? registryRange ?? [...DEFAULT_CHECK_RANGE]
-    // 只有「用户没指定 + 登记表也没有」时，这次查到的区间才等于数据集本身的覆盖范围；
-    // 用户若指定了 2000–2005，那只是他看的窗口，不能当成数据集的时间覆盖写回登记表。
-    const rangeIsDatasetCoverage = askedRange === null && registryRange === null
-
-    // 抽样流域：用户指定单个 > 从 object_ids 取首/中/尾。
-    /** @type {string[]} */
-    let basinIds
-    if (typeof params?.basinId === 'string' && params.basinId.trim() !== '') {
-      basinIds = [params.basinId.trim()]
-    } else {
-      const catalog = await handleCatalogAction(
-        { action: 'object_ids', dataset, limit: 1000 },
-        { config, io, invoke },
-      )
-      basinIds = Array.isArray(catalog?.ids) ? catalog.ids.map(String) : []
-    }
-    if (basinIds.length === 0) {
-      throw new HydroToolError(
-        ERROR_CODES.INVALID_INPUT,
-        `数据集 ${dataset} 里读不出任何流域 id，无法核查。`,
-        { details: { hint: '先用 hydro_dataset {action:"status"} 确认目录就绪、attributes 里有流域。' } },
-      )
-    }
-    const sample = sampleBasins(basinIds, MAX_CHECK_BASINS)
-    const candidates = variableCandidates(record, params?.variable)
-
-    /** @type {Array<Record<string, any>>} */
-    const results = []
-    /** @type {string|null} */
-    let usedVariable = null
-    for (const basinId of sample) {
-      const tried = usedVariable !== null ? [usedVariable] : candidates
-      /** @type {Record<string, any>|null} */
-      let ok = null
-      /** @type {unknown} */
-      let lastError = null
-      for (const variable of tried) {
-        try {
-          const inspect = await handleInspect(
-            { input: { dataset, basinId, variable, timeRange } },
-            inspectDeps,
-          )
-          ok = summarizeInspect(basinId, variable, inspect)
-          usedVariable = variable
-          break
-        } catch (error) {
-          lastError = error
-          // 只有「自动选变量」时才换下一个候选；用户显式指定的变量错了就直接报。
-          if (params?.variable === undefined && isVariableMissing(error)) continue
-          break
-        }
-      }
-      results.push(ok ?? { basinId, ok: false, variable: tried[tried.length - 1] ?? null, error: errorInfo(lastError) })
-    }
-
-    const summary = summarizeCheck(results, basinIds.length)
-    const checkedAt = new Date(io.now()).toISOString()
-    const lastCheck = { at: checkedAt, variable: usedVariable, ...summary }
-    // 顺便把实测到的时间范围补进登记表（公开数据集登记时是 null）：
-    // 「时间覆盖」这一格不该永远是「—」，而用户已经为此等了一次核查。
-    const recordPatch = { ...record }
-    if (rangeIsDatasetCoverage && summary.timeRange !== null) {
-      recordPatch.timeRange = [summary.timeRange.start, summary.timeRange.end]
-    }
-    if (record.timeUnits === null && summary.interval !== null) {
-      const unit = normalizeInterval(summary.interval)
-      // 只写上游认得的步长；`30m` 这类不规则间隔原样留在 lastCheck 里，不进登记表。
-      if (KNOWN_TIME_UNITS.has(unit)) recordPatch.timeUnits = [unit]
-    }
-    // 写回登记表：刷新页面后「上次核查」还在。updatedAt 不动（核查不改数据，
-    // 动了会让物化缓存键失效，白白重读）。
-    await safe(() => writeDatasetRecord(io, config.registryDir, { ...recordPatch, lastCheck }), null)
-
-    return {
-      dataset,
-      checkedAt,
-      variable: usedVariable,
-      timeRange,
-      basinCount: basinIds.length,
-      sampled: sample.length < basinIds.length,
-      basins: results,
-      summary,
-    }
+  // 旧面板缓存仍可提交，但也统一启动全量核查。
+  function checkDataset(params) {
+    return datasetAudits.start({ dataset: params?.dataset, kind: 'check_usability', timeRange: params?.timeRange })
   }
 
   /**
@@ -419,27 +294,12 @@ export function createPanelService(input) {
     )
     const dataset = status && isPlainObject(status.dataset) ? status.dataset : null
 
-    // 自查：环境就绪且目录读得动时，抽样跑一次体检（与「核查」按钮同一份逻辑），
-    // 把时间覆盖/lastCheck 写进登记表。失败只降级成提示，不算登记失败。
-    /** @type {Record<string, any>|null} */
-    let check = null
-    /** @type {string[]} */
-    const warnings = [...(Array.isArray(registered?.warnings) ? registered.warnings.map(String) : [])]
-    const envStatus = await safe(() => env.status(), null)
-    if (dataset?.ready === true && envStatus?.ready === true) {
-      try {
-        check = await checkDataset({ dataset: id })
-      } catch (error) {
-        warnings.push(`登记成功，但自查没跑完：${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-
     return {
       dataset: id,
       registered: isPlainObject(registered?.registered) ? registered.registered : null,
       status: dataset,
-      check,
-      warnings,
+      check: null,
+      warnings: Array.isArray(registered?.warnings) ? registered.warnings.map(String) : [],
       hints: [
         ...(Array.isArray(registered?.hints) ? registered.hints.map(String) : []),
         ...(dataset?.hints === undefined ? [] : []),
@@ -831,6 +691,7 @@ export function createPanelService(input) {
 
   return {
     snapshot,
+    datasetAudits,
     checkDataset,
     registerDataset,
     revealArtifact,
@@ -851,6 +712,7 @@ export function createPanelService(input) {
     artifactDetail,
     dispose() {
       disposed = true
+      datasetAudits.dispose()
       if (jobManager) jobManager.dispose()
     },
   }
@@ -859,18 +721,6 @@ export function createPanelService(input) {
 /* ------------------------------------------------------------------ *
  * 核查辅助
  * ------------------------------------------------------------------ */
-
-/**
- * 从流域列表里确定性抽样：≤max 全取，否则取首/中/尾。
- * @param {string[]} ids
- * @param {number} max
- * @returns {string[]}
- */
-function sampleBasins(ids, max) {
-  if (ids.length <= max) return [...ids]
-  const middle = ids[Math.floor(ids.length / 2)]
-  return [ids[0], middle, ids[ids.length - 1]]
-}
 
 /**
  * 变量候选：用户显式 > 登记表 variables（优先 flow/streamflow）> 通用候选。
@@ -900,187 +750,6 @@ function isVariableMissing(error) {
     && /没有变量/.test(error.message)
 }
 
-/**
- * 把一次 handleInspect 结果收成面板要的几个数。
- * @param {string} basinId
- * @param {string} variable
- * @param {Record<string, any>} inspect
- * @returns {Record<string, any>}
- */
-/**
- * 物化列名 `value` → 用户认得的变量名。`inText` 为 true 时做文本替换（用于 message）。
- * @param {unknown} column
- * @param {string} variable
- * @param {boolean} [inText]
- * @returns {string|null}
- */
-function displayColumn(column, variable, inText = false) {
-  if (column === undefined || column === null) return inText ? String(column) : null
-  const text = String(column)
-  const name = typeof variable === 'string' && variable !== '' ? variable : null
-  if (inText) {
-    return name === null ? text : text.replace(/'value'/g, `'${name}'`)
-  }
-  return name !== null && text === 'value' ? name : text
-}
-
-function summarizeInspect(basinId, variable, inspect) {
-  const columns = Array.isArray(inspect?.columns) ? inspect.columns : []
-  const numeric = columns.filter((column) => column?.type === 'number')
-  const missingPct = numeric.reduce((max, column) => {
-    const value = typeof column?.missingPct === 'number' ? column.missingPct : 0
-    return value > max ? value : max
-  }, 0)
-  const anomalies = Array.isArray(inspect?.anomalies) ? inspect.anomalies : []
-  const anomalyCount = anomalies.reduce((sum, item) => sum + (typeof item?.count === 'number' ? item.count : 0), 0)
-  return {
-    basinId,
-    variable,
-    ok: true,
-    rows: typeof inspect?.rows === 'number' ? inspect.rows : null,
-    timeRange: isPlainObject(inspect?.timeRange) ? inspect.timeRange : null,
-    interval: typeof inspect?.interval === 'string' ? inspect.interval : null,
-    missingPct: Number(missingPct.toFixed(4)),
-    anomalyCount,
-    // 异常必须带「哪一列、什么情况、几个例子」：只给计数等于让用户自己猜哪里坏了。
-    // 物化出来的 CSV 只有 value 一列，直接显示「列 value」等于把内部实现漏给用户；
-    // 换成他选的变量名（streamflow / flow）。
-    anomalies: anomalies.map((item) => ({
-      code: String(item?.code ?? ''),
-      column: displayColumn(item?.column, variable),
-      count: typeof item?.count === 'number' ? item.count : 0,
-      message:
-        typeof item?.message === 'string'
-          ? displayColumn(item.message, variable, true)
-          : '',
-      examples: Array.isArray(item?.examples) ? item.examples.slice(0, 3).map(String) : [],
-    })),
-    warnings: Array.isArray(inspect?.warnings) ? inspect.warnings.map(String) : [],
-  }
-}
-
-/**
- * 汇总一次核查（写进 lastCheck，也回给面板）。
- * @param {Array<Record<string, any>>} results
- * @param {number} basinCount
- * @returns {Record<string, any>}
- */
-function summarizeCheck(results, basinCount) {
-  const okResults = results.filter((item) => item.ok === true)
-  const anomalyCount = okResults.reduce((sum, item) => sum + (item.anomalyCount ?? 0), 0)
-  const missingPctMax = okResults.reduce((max, item) => Math.max(max, item.missingPct ?? 0), 0)
-
-  // 覆盖范围与步长取所有抽样流域的并集/众数：面板卡片要用它填「时间覆盖」「时间步长」，
-  // 公开数据集的登记表里这两项通常是 null（登记时不扫数据）。
-  let start = null
-  let end = null
-  /** @type {Map<string, number>} */
-  const intervals = new Map()
-  for (const item of okResults) {
-    const range = item.timeRange
-    if (isPlainObject(range)) {
-      const itemStart = typeof range.start === 'string' ? range.start.slice(0, 10) : null
-      const itemEnd = typeof range.end === 'string' ? range.end.slice(0, 10) : null
-      if (itemStart !== null && (start === null || itemStart < start)) start = itemStart
-      if (itemEnd !== null && (end === null || itemEnd > end)) end = itemEnd
-    }
-    if (typeof item.interval === 'string' && item.interval !== '') {
-      intervals.set(item.interval, (intervals.get(item.interval) ?? 0) + 1)
-    }
-  }
-  let interval = null
-  let best = 0
-  for (const [value, count] of intervals) {
-    if (count > best) {
-      best = count
-      interval = value
-    }
-  }
-
-  // 异常按「代码 + 列」合并，供界面直接列出来（哪种问题、在哪一列、共几处、例子）。
-  /** @type {Map<string, {code: string, column: string|null, count: number, message: string, examples: string[]}>} */
-  const kinds = new Map()
-  for (const item of okResults) {
-    const list = Array.isArray(item.anomalies) ? item.anomalies : []
-    for (const anomaly of list) {
-      const code = String(anomaly?.code ?? '')
-      const column = anomaly?.column === undefined || anomaly?.column === null ? null : String(anomaly.column)
-      if (code === '') continue
-      const key = `${code}|${column ?? ''}`
-      const hit = kinds.get(key)
-      if (hit) {
-        hit.count += typeof anomaly.count === 'number' ? anomaly.count : 0
-        if (hit.examples.length === 0 && Array.isArray(anomaly.examples)) hit.examples = anomaly.examples.slice(0, 3).map(String)
-      } else {
-        kinds.set(key, {
-          code,
-          column,
-          count: typeof anomaly.count === 'number' ? anomaly.count : 0,
-          message: typeof anomaly.message === 'string' ? anomaly.message : '',
-          examples: Array.isArray(anomaly.examples) ? anomaly.examples.slice(0, 3).map(String) : [],
-        })
-      }
-    }
-  }
-
-  return {
-    basinsChecked: results.length,
-    basinsOk: okResults.length,
-    basinCount,
-    sampled: results.length < basinCount,
-    ok: okResults.length === results.length && results.length > 0,
-    anomalyCount,
-    missingPctMax: Number(missingPctMax.toFixed(4)),
-    timeRange: start !== null && end !== null ? { start, end } : null,
-    interval,
-    anomalies: [...kinds.values()].sort((a, b) => b.count - a.count).slice(0, 12),
-  }
-}
-
-/**
- * 把异常收成可展示的形状（绝不把宿主英文原话直接抛给用户）。
- * @param {unknown} error
- * @returns {{code: string, message: string}}
- */
-function errorInfo(error) {
-  if (error instanceof HydroToolError) {
-    return { code: error.code, message: error.message }
-  }
-  return { code: 'INTERNAL', message: error instanceof Error ? error.message : String(error) }
-}
-
-/** 登记表允许的时间步长（与 dataset 工具的参数枚举一致）。 */
-const KNOWN_TIME_UNITS = new Set(['1h', '3h', '1D', '8D', '1M'])
-
-/**
- * 把 inspect 的步长写法归一成登记表的 timeUnit 写法：`1d` → `1D`。
- * 只处理「数字 + h/d」这一种；其它形态（30m、不规则）原样返回，不猜。
- * @param {string} interval
- * @returns {string}
- */
-function normalizeInterval(interval) {
-  const match = /^(\d+)\s*([hd])$/i.exec(String(interval).trim())
-  if (match === null) return String(interval)
-  return match[1] + (match[2].toUpperCase() === 'D' ? 'D' : match[2].toLowerCase())
-}
-
-/**
- * 归一用户给的时间窗；不合法返回 null（退回登记/默认）。
- * @param {unknown} raw
- * @returns {[string, string]|null}
- */
-function normalizeRange(raw) {
-  if (!Array.isArray(raw) || raw.length !== 2) return null
-  const start = String(raw[0] ?? '').slice(0, 10)
-  const end = String(raw[1] ?? '').slice(0, 10)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return null
-  return [start, end]
-}
-
-/**
- * @param {unknown} value
- * @returns {value is Record<string, any>}
- */
 /**
  * 目录名 → 数据集 id。
  *

@@ -56,7 +56,7 @@ export function registerHydrodataset(ctx, deps) {
   /** @type {Array<() => void>} */
   const disposers = []
   if (isToolEnabled('hydro_dataset')) {
-    disposers.push(registerDatasetTool(ctx, { config, io, invoke }))
+    disposers.push(registerDatasetTool(ctx, { config, io, invoke, artifacts }))
   }
   if (isToolEnabled('hydro_catalog')) {
     disposers.push(registerCatalogTool(ctx, { config, io, invoke }))
@@ -78,7 +78,7 @@ export function registerHydrodataset(ctx, deps) {
  * 走的是同一个调用器：解释器缺失时统一报 `ENV_NOT_READY` + 指 `hydro_workspace ensure`。
  *
  * @param {{config: any, io: any}} input
- * @returns {(script: string, params: Record<string, unknown>, options?: {operation?: string, timeoutMs?: number, signal?: unknown}) => Promise<any>}
+ * @returns {(script: string, params: Record<string, unknown>, options?: {operation?: string, timeoutMs?: number, signal?: unknown, onStderr?: (chunk: string) => void}) => Promise<any>}
  */
 export function makeDatasetInvoker({ config, io }) {
   return async function invokePythonForDataset(scriptRelative, params, options = {}) {
@@ -106,6 +106,7 @@ export function makeDatasetInvoker({ config, io }) {
       artifactDir: options.artifactDir ?? join(config.stateRoot, 'tmp', 'dataset'),
       timeoutMs: options.timeoutMs ?? config.installTimeoutMs,
       signal: options.signal,
+      onStderr: options.onStderr,
       io,
     })
   }

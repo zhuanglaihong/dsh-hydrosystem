@@ -26,13 +26,18 @@ import { datasetsRegistryDir, findOrphanDatasetDirs, listDatasetRecords } from '
  * @param {any} io - io 契约。
  * @param {string} dir - 目录绝对路径。
  * @param {number} [depth] - 当前深度。
+ * @param {boolean} [strict] - 真正的数据集大小不跟随内部软链接，且不显示不完整的统计。
  * @returns {Promise<number|null>} 字节数；目录不存在或不可读 → null。
  */
-export async function directoryBytes(io, dir, depth = 0) {
-  if (depth > 12) return 0
+export async function directoryBytes(io, dir, depth = 0, strict = false) {
+  if (depth > (strict ? 64 : 12)) return strict ? null : 0
   let stat = null
   try {
-    stat = await io.fs.stat(dir)
+    if (strict && depth > 0 && typeof io.fs.lstat === 'function') {
+      const local = await io.fs.lstat(dir)
+      if (local.isSymbolicLink()) return local.size
+      stat = { isDirectory: local.isDirectory(), size: local.size }
+    } else stat = await io.fs.stat(dir)
   } catch {
     return null
   }
@@ -44,11 +49,12 @@ export async function directoryBytes(io, dir, depth = 0) {
   try {
     names = await io.fs.readdir(dir)
   } catch {
-    return total
+    return strict ? null : total
   }
   for (const name of names) {
     const child = join(dir, name)
-    const size = await directoryBytes(io, child, depth + 1)
+    const size = await directoryBytes(io, child, depth + 1, strict)
+    if (strict && size === null) return null
     if (size !== null) total += size
   }
   return total

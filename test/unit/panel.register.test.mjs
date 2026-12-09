@@ -211,17 +211,15 @@ test('父目录包一层时自动指到数据集本体（descend-1），并把�
   assert.match(said, /acc_mid/)
 })
 
-test('自查失败只降级成提示，登记本身仍然成功', async () => {
+test('登记成功后由用户决定是否启动全量核查', async () => {
   const root = '/tmp/data/acc-mid'
   const files = selfMadeTree(root)
-  // 环境就绪 → 会尝试自查 → invoke 抛出 → 必须变成 warnings 而不是失败。
   const { service } = makeService(files, { ready: true })
 
   const result = await service.registerDataset({ path: root, id: 'acc_mid', dataType: 'selfmade' })
   assert.equal(result.dataset, 'acc_mid')
   assert.equal(result.check, null)
-  assert.equal(result.warnings.length > 0, true)
-  assert.match(result.warnings.join(' '), /自查/)
+  assert.doesNotMatch(result.warnings.join(' '), /自查/)
 })
 
 test('路径不给、给相对路径、路径不存在：三种拒绝都要能照着改', async () => {

@@ -21,6 +21,7 @@ import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/e
 import { DECISION_GUIDE } from '../../../data/guidance.js'
 import { ASK_USER_CATEGORIES, GUIDE_EXAMPLES, GUIDE_INTENTS } from '../../../data/onboarding.js'
 import * as readersModule from '../../../data/readers.js'
+import { DATASET_ACTIONS } from '../../hydrodataset/tools/dataset.logic.js'
 
 /* ------------------------------------------------------------------ *
  * 常量（单一事实来源：workspace.js 从这里取值）
@@ -797,9 +798,9 @@ function guideAction() {
     tools: [
       {
         name: 'hydro_dataset',
-        purpose: '登记数据集、生成自制数据骨架、下载公开数据集、查看/移除登记',
-        actions: ['register_local', 'download', 'create_template', 'list', 'status', 'remove'],
-        startWith: 'register_local 登记已有目录；create_template 从零建自制数据集骨架',
+        purpose: '登记、下载与管理数据集，查看目录大小与地图，执行完整性及逐流域可用性核查',
+        actions: [...DATASET_ACTIONS],
+        startWith: '先 list 查看登记；用 check_integrity 查文件，用 check_usability 逐流域查三项时序',
       },
       {
         name: 'hydro_catalog',
@@ -839,7 +840,7 @@ function guideAction() {
       },
       {
         name: 'hydro_model',
-        purpose: '模型选择入口：14 个模型里哪些能率定、各有哪些参数、3 种率定算法与 6 个目标函数、依赖是否齐全',
+        purpose: '查询内置和已接入的水文模型、参数范围、率定算法、目标函数及运行依赖',
         actions: ['list', 'describe', 'check'],
         startWith: "action:'list' 把模型摆给用户选；再 describe 看参数范围",
       },
@@ -877,7 +878,7 @@ function guideAction() {
     readers,
     workflow: [
       '1. hydro_dataset register_local 登记数据目录（公开数据集省略 path，默认 <datasetsDir>/<id>）',
-      '2. hydro_dataset status 看 ready / basinCount / timeRange / supportedActions',
+      '2. hydro_dataset status 看登记与读取能力；check_integrity 查文件，check_usability 查全部流域',
       '3. hydro_catalog object_ids 拿到要分析的流域或站点 id',
       '4. hydro_series read_ts 读成 CSV（或直接在 plot/inspect/diagnose 里用 dataset 形态）',
       '5. hydro_plot / hydro_diagnose / hydro_inspect / hydro_qc 消费数据',

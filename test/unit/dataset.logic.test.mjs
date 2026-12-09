@@ -65,16 +65,18 @@ function run(io, args, extraDeps = {}) {
 }
 
 describe('hydro_dataset：action 契约（TC-11-01）', () => {
-  it('六个 action 与并发标记齐全', () => {
-    assert.deepEqual([...DATASET_ACTIONS], ['register_local', 'download', 'create_template', 'list', 'status', 'remove'])
+  it('管理和核查 action 的并发标记齐全', () => {
+    assert.deepEqual([...DATASET_ACTIONS], ['register_local', 'download', 'create_template', 'list', 'status', 'remove',
+      'size', 'basin_map', 'check_integrity', 'check_usability'])
     for (const action of DATASET_ACTIONS) {
       assert.equal(typeof DATASET_CONCURRENCY[action], 'boolean', `${action} 缺并发标记`)
     }
   })
 
-  it('只有 list / status 可并发（其余都会写盘）', () => {
+  it('list / status / size 可并发', () => {
     assert.equal(DATASET_CONCURRENCY.list, true)
     assert.equal(DATASET_CONCURRENCY.status, true)
+    assert.equal(DATASET_CONCURRENCY.size, true)
     for (const action of ['register_local', 'download', 'create_template', 'remove']) {
       assert.equal(DATASET_CONCURRENCY[action], false, `${action} 不应标可并发`)
     }

@@ -69,6 +69,52 @@
       colStatus: '状态',
       statusReady: '就绪',
       statusIncomplete: '缺文件',
+      dataSize: "大小",
+      dataIntegrity: "完整性核查",
+      dataUsability: "流域可用性",
+      dataRunIntegrity: "检查文件",
+      dataRunUsability: "核查全部流域",
+      dataIntegrityText: "对照已知发行清单或本地目录约定，检查必要文件和流域是否齐全。",
+      dataUsabilityText: "逐个流域检查降水、潜在蒸散、径流的缺测、负值及时间轴。",
+      dataIntegrityUnknown: "缺少可核对的发行清单，完整性未验证。",
+      dataUsabilityUnknown: "当前读取器缺少流域清单或时间范围，无法给出可用性结论。可以尝试指定日期范围。",
+      dataUsabilityOverlap: "逐流域检查三项序列共同覆盖的时段。",
+      dataAuditReading: "正在准备核查…",
+      dataAuditProgress: "已核查 {done}/{total} 个流域",
+      dataAuditInventory: "流域清单 {present}/{expected}",
+      dataAuditMissing: "查看 {n} 项缺失",
+      dataAuditSearch: "搜索流域编号",
+      dataAuditOptionalRange: "指定核查时段（可选）",
+      dataAuditDateError: "请选择有效的开始和结束日期。",
+      dataAuditNegative: "负值",
+      dataAuditTimeProblems: "异常时间戳（重复、乱序、无法解析或偏离步长）",
+      dataBasin_ready: "通过",
+      dataBasin_review: "需复核",
+      dataBasin_blocked: "不可用",
+      dataReason_read: "读取失败",
+      dataReason_variables: "缺少所需变量",
+      dataReason_empty: "没有可对齐的有效序列",
+      'dataReason_time-grid': "无法建立可核查的时间轴",
+      dataComplete: "所检查的文件齐全",
+      dataIncomplete: "存在缺项",
+      dataCheckedAt: "核查于",
+      dataPrevious: "上一页",
+      dataNext: "下一页",
+      dataMap: "流域地图",
+      dataMapLoading: "正在读取边界和坐标…",
+      dataMapUnavailable: "未找到可确认的流域边界或经纬度。",
+      dataMapAgent: "交给 Agent 查找并绘图",
+      dataMapPrompt: "请读取以下已登记数据集的本地文件，优先核对官方流域边界及其坐标参考系，其次查找测站经纬度。只使用可验证的实际位置；如果找不到，请告诉我。找到后生成 WGS84 GeoJSON FeatureCollection，每个流域用 basin_id 标识，可选属性 name 和 area_km2。输出 GeoJSON 文件供我选择导入地图。请勿修改原始数据。",
+      dataMapFile: "选择 GeoJSON 地图",
+      dataMapFileError: "无法读取地图文件。",
+      dataMapSources: "空间数据来源",
+      dataMapSelect: "点选边界或点位查看流域信息，也可搜索编号定位。",
+      dataMapBoundary: "流域边界",
+      dataMapPoint: "点位",
+      dataMapCount: "{n} 个流域有可用位置",
+      dataZoomIn: "放大",
+      dataZoomOut: "缩小",
+      dataMapReset: "重置",
       fieldPath: '路径',
       fieldDataType: '数据类型',
       fieldBasins: '流域数',
@@ -235,7 +281,7 @@
       regReadyNo: '还缺文件',
       regMissing: '缺少',
       regCheckSummary: '自查：{ok}/{n} 个流域正常 · {anomalies} 处异常 · 最高缺测 {pct}%',
-      regCheckSkipped: '环境还没就绪，这次没做自查。登记本身已经生效。',
+      regCheckSkipped: '登记已生效，可在数据集详情中启动完整性或流域可用性核查。',
       regDone: '完成',
       regAgentPrompt: '帮我登记这个数据集目录：{dir}（我填的 id 是 {id}）。\n面板直接登记失败了：{reason}\n请先看目录结构判断该用哪个 reader、path 该指到哪一层，再登记；登记完顺手核查一下能不能读。',
       regReasonUnknown: '（没有拿到具体原因）',
@@ -294,6 +340,52 @@
       colStatus: 'Status',
       statusReady: 'Ready',
       statusIncomplete: 'Incomplete',
+      dataSize: "Size",
+      dataIntegrity: "Completeness",
+      dataUsability: "Basin usability",
+      dataRunIntegrity: "Check files",
+      dataRunUsability: "Check all basins",
+      dataIntegrityText: "Compare the local files and basin inventory with the known release or local layout.",
+      dataUsabilityText: "Check precipitation, potential evaporation and streamflow for gaps, negatives and time issues in every basin.",
+      dataIntegrityUnknown: "Release completeness is unverified because a reference inventory is unavailable.",
+      dataUsabilityUnknown: "The reader lacks a basin inventory or date range. Try specifying a date range.",
+      dataUsabilityOverlap: "Each basin is checked over the common coverage of the three variables.",
+      dataAuditReading: "Preparing check…",
+      dataAuditProgress: "{done}/{total} basins checked",
+      dataAuditInventory: "Basin inventory {present}/{expected}",
+      dataAuditMissing: "View {n} missing entries",
+      dataAuditSearch: "Search basins",
+      dataAuditOptionalRange: "Set a date range (optional)",
+      dataAuditDateError: "Choose valid start and end dates.",
+      dataAuditNegative: "Negative",
+      dataAuditTimeProblems: "Duplicate, unordered, invalid or off-grid timestamps",
+      dataBasin_ready: "Passed",
+      dataBasin_review: "Review",
+      dataBasin_blocked: "Unavailable",
+      dataReason_read: "Read failed",
+      dataReason_variables: "Missing required variables",
+      dataReason_empty: "No overlapping usable records",
+      'dataReason_time-grid': "Time grid unavailable",
+      dataComplete: "Required files present",
+      dataIncomplete: "Missing entries",
+      dataCheckedAt: "Checked",
+      dataPrevious: "Previous",
+      dataNext: "Next",
+      dataMap: "Basin map",
+      dataMapLoading: "Reading basin boundaries and coordinates…",
+      dataMapUnavailable: "Verified basin boundaries or coordinates were not found.",
+      dataMapAgent: "Ask Agent to find and map basins",
+      dataMapPrompt: "Inspect the registered dataset below for authentic basin boundaries, their CRS, or station coordinates. Use verified locations only, and report when none exist. Save a WGS84 GeoJSON FeatureCollection using basin_id and optional name and area_km2 properties so I can load it into the map. Leave source data untouched.",
+      dataMapFile: "Choose a GeoJSON map",
+      dataMapFileError: "Could not read the map file.",
+      dataMapSources: "Geometry source",
+      dataMapSelect: "Select a boundary or point for basin details, or search to locate a basin.",
+      dataMapBoundary: "Basin boundary",
+      dataMapPoint: "Point",
+      dataMapCount: "{n} basins mapped",
+      dataZoomIn: "Zoom in",
+      dataZoomOut: "Zoom out",
+      dataMapReset: "Reset",
       fieldPath: 'Path',
       fieldDataType: 'Data type',
       fieldBasins: 'Basins',
@@ -460,7 +552,7 @@
       regReadyNo: 'Missing files',
       regMissing: 'Missing',
       regCheckSummary: 'Self-check: {ok}/{n} basins fine · {anomalies} anomalies · worst missing {pct}%',
-      regCheckSkipped: 'The environment was not ready, so no self-check ran. The registration itself is in effect.',
+      regCheckSkipped: 'Registration is complete. Run completeness or usability checks from the dataset details.',
       regDone: 'Done',
       regAgentPrompt: 'Please register this dataset directory: {dir} (id I filled in: {id}).\nRegistering directly from the panel failed: {reason}\nLook at the directory structure first to decide the reader and which level path should point at, then register and check it reads.',
       regReasonUnknown: '(no specific reason came back)',
@@ -1946,6 +2038,45 @@ function publicAliasOf(value) {
       '@container (max-width:700px){.hyd-rate-layout{grid-template-columns:minmax(0,1fr);}.hyd-rate-summary{position:static;}}' +
       '@container (max-width:360px){.hyd-rate-card{padding:10px;}.hyd-rate-period .hyd-rate-pair,.hyd-rate-presets{grid-template-columns:minmax(0,1fr);}}' +
       '@media (max-width:760px){.hyd-model-pane.is-onboarding{grid-template-columns:minmax(0,1fr);}.hyd-model-pane.is-onboarding .hyd-model-list{display:none;}}' +
+      '.hyd-data-pane{grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);gap:18px;}' +
+      '.hyd-data-list{container-type:inline-size;min-width:0;display:grid;gap:12px;}' +
+      '.hyd-data-table{overflow-x:auto;}.hyd-data-table .hyd-table th{font-size:11px;font-weight:600;letter-spacing:.02em;}' +
+      '.hyd-data-table .hyd-table td{font-size:12px;padding-block:10px;color:var(--hyd-fg2);}' +
+      '.hyd-data-table .hyd-name{font-weight:600;color:var(--hyd-fg);}.hyd-data-table .num{white-space:nowrap;font-variant-numeric:tabular-nums;}' +
+      '.hyd-data-detail{padding:16px;display:grid;gap:14px;min-width:0;}' +
+      '.hyd-data-detail-head{display:flex;align-items:start;justify-content:space-between;gap:8px;}' +
+      '.hyd-data-detail-head h2{font-size:17px;margin:0 0 3px;color:var(--hyd-fg);overflow-wrap:anywhere;}' +
+      '.hyd-data-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}' +
+      '.hyd-data-metrics>div{min-width:0;background:var(--hyd-sunken);padding:8px;border-radius:7px;display:grid;gap:3px;}' +
+      '.hyd-data-metrics span,.hyd-audit-pages{font-size:11px;color:var(--hyd-mut);}.hyd-data-metrics b{font-size:12px;overflow-wrap:anywhere;}' +
+      '.hyd-data-meta{display:grid;gap:5px;overflow-wrap:anywhere;}' +
+      '.hyd-audit-stack,.hyd-audit-section,.hyd-audit-report{min-width:0;display:grid;gap:8px;}' +
+      '.hyd-audit-section{border-top:1px solid var(--hyd-line);padding:12px 0 0;}' +
+      '.hyd-audit-section header,.hyd-audit-counts,.hyd-audit-filters,.hyd-audit-pages{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}' +
+      '.hyd-audit-section header{justify-content:space-between;}.hyd-audit-section h3{font-size:13px;margin:0;color:var(--hyd-fg);}' +
+      '.hyd-audit-section p{margin:0;}.hyd-audit-filters input{flex:1;min-width:100px;}.hyd-audit-gaps{margin:6px 0;max-height:175px;overflow:auto;padding-left:18px;}' +
+      '.hyd-audit-rows details{border-bottom:1px solid var(--hyd-line);font-size:11.5px;}.hyd-audit-rows summary{display:flex;align-items:center;gap:8px;padding:6px 0;cursor:pointer;}' +
+      '.hyd-audit-rows summary:before{content:"›";color:var(--hyd-mut);}.hyd-audit-rows details[open]>summary:before{transform:rotate(90deg);}' +
+      '.hyd-audit-rows summary span:last-child{margin-left:auto;}.hyd-audit-basin-detail{padding:0 0 8px 14px;overflow-wrap:anywhere;}' +
+      '.hyd-audit-progress{display:grid;grid-template-columns:14px 1fr;align-items:center;gap:6px;font-size:12px;}' +
+      '.hyd-audit-progress progress{grid-column:1/-1;width:100%;height:7px;accent-color:var(--hyd-water);}' +
+      '.hyd-audit-spinner{width:10px;height:10px;border:2px solid var(--hyd-line2);border-right-color:var(--hyd-water);border-radius:50%;animation:hyd-audit-spin .8s linear infinite;}' +
+      '@keyframes hyd-audit-spin{to{transform:rotate(360deg);}}@media(prefers-reduced-motion:reduce){.hyd-audit-spinner{animation:none;}}' +
+      '.hyd-audit-dates summary,.hyd-audit-report>details summary{font-size:11.5px;cursor:pointer;color:var(--hyd-fg2);}' +
+      '.hyd-audit-dates .hyd-rate-pair{padding-top:6px;}' +
+      '.hyd-data-map{border:1px solid var(--hyd-line);border-radius:11px;background:var(--hyd-card);}' +
+      '.hyd-data-map>summary{padding:10px 12px;cursor:pointer;color:var(--hyd-fg);font-size:13px;}' +
+      '.hyd-data-map>summary span{margin-left:8px;color:var(--hyd-mut);font-size:11.5px;}' +
+      '.hyd-data-map-body,.hyd-map-layout{min-width:0;display:grid;gap:8px;}.hyd-data-map-body{border-top:1px solid var(--hyd-line);padding:10px 12px;}' +
+      '.hyd-map-toolbar,.hyd-map-controls,.hyd-map-fallback,.hyd-map-selection{display:flex;gap:6px;align-items:center;flex-wrap:wrap;}' +
+      '.hyd-map-toolbar{justify-content:space-between;}.hyd-map-fallback input{max-width:100%;}' +
+      '.hyd-map-selection{background:var(--hyd-sunken);border-radius:7px;padding:7px;font-size:11.5px;}' +
+      '.hyd-map-svg{width:100%;max-height:430px;display:block;background:var(--hyd-sunken);border:1px solid var(--hyd-line);border-radius:8px;cursor:grab;touch-action:none;}' +
+      '.hyd-map-svg:active{cursor:grabbing;}.hyd-map-gridlines{pointer-events:none;}.hyd-map-gridlines line{stroke:var(--hyd-line2);vector-effect:non-scaling-stroke;}' +
+      '.hyd-map-gridlines text{fill:var(--hyd-mut);font-size:9px;}.hyd-map-mark{fill:var(--hyd-water);fill-opacity:.42;stroke:var(--hyd-water);stroke-width:1px;cursor:pointer;}' +
+      '.hyd-map-mark:hover,.hyd-map-mark[data-active]{fill-opacity:.82;stroke:var(--hyd-fg);stroke-width:2px;}' +
+      '@container (max-width:520px){.hyd-data-table .hyd-data-range{display:none;}}' +
+      '@media(max-width:980px){.hyd-pane.hyd-data-pane{grid-template-columns:minmax(0,1fr);}}' +
       '.hyd-detail{min-width:0;overflow-x:auto;}' +
       '@media (max-width:760px){.hyd-pane{grid-template-columns:minmax(0,1fr);}}' +
       '.hyd-tbl{border:1px solid var(--hyd-line);border-radius:11px;overflow:hidden;}' +
@@ -3478,6 +3609,365 @@ function publicAliasOf(value) {
       }
 
 
+      function DatasetAudit(props) {
+        var t = props.t;
+        var id = props.dataset.id;
+        var [audits, setAudits] = React.useState({});
+        var [pending, setPending] = React.useState(null);
+        var [failure, setFailure] = React.useState(null);
+        var [search, setSearch] = React.useState('');
+        var [page, setPage] = React.useState(0);
+        var [filter, setFilter] = React.useState('all');
+        var [start, setStart] = React.useState('');
+        var [end, setEnd] = React.useState('');
+        var running = pending !== null || Object.values(audits).some(function (audit) {
+          return audit && audit.status === 'running';
+        });
+        useEffectSafe(function () {
+          if (!hasFetch()) return;
+          var alive = true;
+          var inFlight = false;
+          function refresh() {
+            if (inFlight) return;
+            inFlight = true;
+            apiGet('/dataset-audit?dataset=' + encodeURIComponent(id)).then(function (body) {
+              if (alive) setAudits(body.audits || {});
+            }).catch(function (error) {
+              if (alive && !running) setFailure(errorText(error));
+            }).finally(function () { inFlight = false; });
+          }
+          refresh();
+          var timer = running ? setInterval(refresh, 1200) : null;
+          return function () { alive = false; if (timer !== null) clearInterval(timer); };
+        }, [id, running]);
+        function run(kind) {
+          var which = kind === 'check_integrity' ? 'integrity' : 'usability';
+          var timeRange = kind === 'check_usability' && (start || end) ? [start, end] : undefined;
+          if (timeRange && (!start || !end || start > end)) {
+            setFailure(t('dataAuditDateError'));
+            return;
+          }
+          setFailure(null);
+          setPending(which);
+          setPage(0);
+          apiPost('/dataset-audit-start', { dataset: id, kind: kind, timeRange: timeRange }).then(function (body) {
+            setAudits(function (previous) { return Object.assign({}, previous, { [which]: body.audit }); });
+          }).catch(function (error) {
+            setFailure(errorText(error));
+          }).finally(function () { setPending(null); });
+        }
+        function progress(audit) {
+          var total = audit && audit.total > 0 ? audit.total : null;
+          return h('div', { className: 'hyd-audit-progress', role: 'status' },
+            h('span', { className: 'hyd-audit-spinner', 'aria-hidden': true }),
+            h('span', null, total === null ? t('dataAuditReading') : fillText(t('dataAuditProgress'), {
+              done: String(audit.done), total: String(total),
+            })),
+            h('progress', total === null ? { 'aria-label': t('dataAuditReading') } : {
+              value: audit.done, max: total, 'aria-label': t('dataUsability'),
+            }),
+          );
+        }
+        function report(kind, audit) {
+          if (!audit) return null;
+          if (audit.status === 'failed') return h('p', { className: 'hyd-rate-error', role: 'alert' }, audit.message);
+          if (audit.status === 'running') return progress(audit);
+          var result = audit.result;
+          if (!result) return null;
+          var checkedAt = h('small', { className: 'hyd-note dim' }, audit.at ? t('dataCheckedAt') + ' ' + String(audit.at).slice(0, 16).replace('T', ' ') : '');
+          if (result.status === 'unverified') return h('div', { className: 'hyd-audit-report' },
+            h('p', { className: 'hyd-note' }, t(kind === 'integrity' ? 'dataIntegrityUnknown' : 'dataUsabilityUnknown')), checkedAt);
+          if (kind === 'integrity') {
+            return h('div', { className: 'hyd-audit-report' },
+              h('div', { className: 'hyd-audit-counts' },
+                h('span', { className: 'hyd-tag ' + (result.status === 'complete' ? 'ok' : 'warn') },
+                  t(result.status === 'complete' ? 'dataComplete' : 'dataIncomplete')),
+                result.expected != null ? h('span', null, fillText(t('dataAuditInventory'), {
+                  present: String(result.present), expected: String(result.expected),
+                })) : null,
+              ),
+              result.missingCount ? h('details', null,
+                h('summary', null, fillText(t('dataAuditMissing'), { n: String(result.missingCount) })),
+                h('ul', { className: 'hyd-audit-gaps' }, result.missing.map(function (label, index) {
+                  return h('li', { key: index }, label);
+                })),
+              ) : null, checkedAt,
+            );
+          }
+          var rows = (result.results || []).filter(function (row) {
+            return (filter === 'all' || row.status === filter) && row.id.toLowerCase().includes(search.trim().toLowerCase());
+          });
+          var pageSize = 20;
+          var lastPage = Math.max(0, Math.ceil(rows.length / pageSize) - 1);
+          var visiblePage = Math.min(page, lastPage);
+          return h('div', { className: 'hyd-audit-report' },
+            h('div', { className: 'hyd-note' }, fillText(t('dataAuditProgress'), { done: String(result.total), total: String(result.total) })),
+            h('div', { className: 'hyd-audit-counts' },
+              ['ready', 'review', 'blocked'].map(function (status) {
+                return h('span', { key: status, className: 'hyd-tag ' + (status === 'ready' ? 'ok' : 'warn') },
+                  (result.counts[status] || 0) + ' ' + t('dataBasin_' + status));
+              }),
+            ),
+            h('div', { className: 'hyd-note dim' }, result.timeRange ? periodText(result.timeRange) : t('dataUsabilityOverlap')),
+            h('div', { className: 'hyd-audit-filters' },
+              h('input', { className: 'hyd-input', type: 'search', value: search, placeholder: t('dataAuditSearch'),
+                'aria-label': t('dataAuditSearch'), onChange: function (event) { setSearch(event.target.value); setPage(0); } }),
+              h('select', { className: 'hyd-select', 'aria-label': t('colStatus'), value: filter,
+                onChange: function (event) { setFilter(event.target.value); setPage(0); } },
+                h('option', { value: 'all' }, t('navAll')),
+                ['ready', 'review', 'blocked'].map(function (key) { return h('option', { key: key, value: key }, t('dataBasin_' + key)); }),
+              ),
+            ),
+            rows.length ? h('div', { className: 'hyd-audit-rows' }, rows.slice(visiblePage * pageSize, (visiblePage + 1) * pageSize).map(function (row) {
+              var issues = Object.keys(row.missing || {}).filter(function (name) {
+                return row.missing[name] > 0 || (row.negative && row.negative[name] > 0);
+              });
+              var ratio = row.steps > 0 ? row.usableSteps + ' / ' + row.steps : '';
+              var timeIssues = (row.duplicate || 0) + (row.invalidTime || 0) + (row.outOfOrder || 0) + (row.offGrid || 0);
+              return h('details', { key: row.id + row.unit },
+                h('summary', null,
+                  h('b', { className: 'hyd-mono' }, row.id),
+                  h('span', null, row.unit),
+                  h('span', null, ratio),
+                  h('span', { className: 'hyd-tag ' + (row.status === 'ready' ? 'ok' : 'warn') }, t('dataBasin_' + row.status)),
+                ),
+                h('div', { className: 'hyd-audit-basin-detail' },
+                  row.window ? h('div', null, periodText(row.window)) : null,
+                  row.reason ? h('div', null, t('dataReason_' + row.reason)) : null,
+                  row.missingVariables ? h('div', { className: 'hyd-mono' }, row.missingVariables.join(', ')) : null,
+                  row.message ? h('div', { className: 'hyd-note' }, row.message) : null,
+                  issues.map(function (name) { return h('div', { key: name }, name + ' · ' + t('colMissing') + ' ' + row.missing[name]
+                    + ' · ' + t('dataAuditNegative') + ' ' + row.negative[name]); }),
+                  timeIssues ? h('div', null, t('dataAuditTimeProblems') + ' ' + timeIssues) : null,
+                ),
+              );
+            })) : h('span', { className: 'hyd-note dim' }, t('emptyFiltered')),
+            lastPage > 0 ? h('div', { className: 'hyd-audit-pages' },
+              h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: !visiblePage,
+                onClick: function () { setPage(visiblePage - 1); }, 'aria-label': t('dataPrevious') }, '‹'),
+              h('span', null, (visiblePage + 1) + ' / ' + (lastPage + 1)),
+              h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: visiblePage === lastPage,
+                onClick: function () { setPage(visiblePage + 1); }, 'aria-label': t('dataNext') }, '›'),
+            ) : null, checkedAt,
+          );
+        }
+        return h('div', { className: 'hyd-audit-stack' },
+          failure ? h('p', { className: 'hyd-rate-error', role: 'alert' }, failure) : null,
+          ['integrity', 'usability'].map(function (which) {
+            var integrity = which === 'integrity';
+            var title = t(integrity ? 'dataIntegrity' : 'dataUsability');
+            return h('section', { key: which, className: 'hyd-audit-section' },
+              h('header', null, h('h3', null, title),
+                h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: running || !hasFetch(),
+                  onClick: function () { run('check_' + which); } }, t(integrity ? 'dataRunIntegrity' : 'dataRunUsability'))),
+              h('p', { className: 'hyd-note dim' }, t(integrity ? 'dataIntegrityText' : 'dataUsabilityText')),
+              integrity ? null : h('details', { className: 'hyd-audit-dates' },
+                h('summary', null, t('dataAuditOptionalRange')),
+                h('div', { className: 'hyd-rate-pair' },
+                  rateField(t('wizardDateStart'), h('input', { className: 'hyd-input', type: 'date', value: start,
+                    onChange: function (event) { setStart(event.target.value); } })),
+                  rateField(t('wizardDateEnd'), h('input', { className: 'hyd-input', type: 'date', value: end,
+                    onChange: function (event) { setEnd(event.target.value); } })),
+                )),
+              pending === which ? progress(null) : report(which, audits[which]),
+            );
+          }),
+        );
+      }
+
+      function mapPosition(point) {
+        return Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]) &&
+          Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90;
+      }
+
+      function readBasinGeoJson(document) {
+        if (!document || document.type !== 'FeatureCollection' || document.crs || !Array.isArray(document.features)) {
+          throw new Error('Expected a WGS84 GeoJSON FeatureCollection');
+        }
+        return document.features.flatMap(function (item) {
+          if (!item || !item.geometry) return [];
+          var p = item.properties || {};
+          var id = p.basin_id ?? p.gauge_id ?? p.station_id ?? item.id;
+          if (typeof id !== 'string' && typeof id !== 'number') return [];
+          var geometry = item.geometry;
+          var rings = geometry.type === 'Polygon' ? geometry.coordinates : geometry.type === 'MultiPolygon'
+            ? (geometry.coordinates || []).flat() : [];
+          rings = Array.isArray(rings) ? rings.filter(function (ring) {
+            return Array.isArray(ring) && ring.length >= 4 && ring.every(mapPosition);
+          }) : [];
+          var point = geometry.type === 'Point' && mapPosition(geometry.coordinates) ? geometry.coordinates : null;
+          return rings.length || point ? [{ id: String(id), name: typeof p.name === 'string' ? p.name : null,
+            area: Number.isFinite(p.area_km2) ? p.area_km2 : null, point: point, rings: rings }] : [];
+        });
+      }
+
+      function BasinMapDrawing(props) {
+        var features = props.features;
+        var t = props.t;
+        var [picked, setPicked] = React.useState(null);
+        var [zoom, setZoom] = React.useState(1);
+        var [pan, setPan] = React.useState([0, 0]);
+        var drag = React.useRef(null);
+        var [query, setQuery] = React.useState('');
+        var width = 700, height = 370;
+        var layer = React.useMemo(function () {
+          var left = 180, right = -180, bottom = 90, top = -90;
+          function include(point) {
+            left = Math.min(left, point[0]); right = Math.max(right, point[0]);
+            bottom = Math.min(bottom, point[1]); top = Math.max(top, point[1]);
+          }
+          features.forEach(function (item) {
+            if (item.point) include(item.point);
+            (item.rings || []).forEach(function (ring) { ring.forEach(include); });
+          });
+          var centerX = (left + right) / 2, centerY = (bottom + top) / 2;
+          var ratio = Math.max(0.16, Math.cos(centerY * Math.PI / 180));
+          var scale = Math.min((width - 64) / Math.max((right - left) * ratio, 0.02),
+            (height - 64) / Math.max(top - bottom, 0.02));
+          function x(lon) { return width / 2 + (lon - centerX) * scale * ratio; }
+          function y(lat) { return height / 2 - (lat - centerY) * scale; }
+          var shapes = new Map();
+          features.forEach(function (item) {
+            var path = (item.rings || []).map(function (ring) {
+              return ring.map(function (point, index) {
+                return (index ? 'L' : 'M') + x(point[0]).toFixed(2) + ',' + y(point[1]).toFixed(2);
+              }).join('') + 'Z';
+            }).join('');
+            shapes.set(item, path);
+          });
+          var grid = [0, 1, 2, 3, 4].map(function (index) {
+            return [left + (right - left) * index / 4, bottom + (top - bottom) * index / 4];
+          });
+          return { x: x, y: y, shapes: shapes, grid: grid };
+        }, [features]);
+        var x = layer.x, y = layer.y;
+        function activate(item) { if (!drag.current?.moved) setPicked(item); }
+        function marker(item) {
+          var common = { key: item.id, 'data-active': picked === item || undefined, className: 'hyd-map-mark',
+            onClick: function () { activate(item); } };
+          var tooltip = h('title', null, item.name ? item.id + ' · ' + item.name : item.id);
+          var path = layer.shapes.get(item);
+          if (path) return h('path', { ...common, d: path, fillRule: 'evenodd', vectorEffect: 'non-scaling-stroke' }, tooltip);
+          return item.point ? h('circle', { ...common, cx: x(item.point[0]), cy: y(item.point[1]), r: 3.2 / zoom,
+            vectorEffect: 'non-scaling-stroke' }, tooltip) : null;
+        }
+        var matches = query.trim() && features.filter(function (item) {
+          return (item.id + ' ' + (item.name || '')).toLowerCase().includes(query.trim().toLowerCase());
+        }).slice(0, 12);
+        return h('div', { className: 'hyd-map-layout' },
+          h('div', { className: 'hyd-map-toolbar' },
+            h('div', { className: 'hyd-map-controls' },
+              h('button', { type: 'button', className: 'hyd-btn hyd-mini', 'aria-label': t('dataZoomIn'),
+                disabled: zoom >= 32, onClick: function () { setZoom(Math.min(32, zoom * 1.6)); } }, '+'),
+              h('button', { type: 'button', className: 'hyd-btn hyd-mini', 'aria-label': t('dataZoomOut'),
+                disabled: zoom <= 1, onClick: function () { setZoom(Math.max(1, zoom / 1.6)); } }, '−'),
+              h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
+                onClick: function () { setZoom(1); setPan([0, 0]); } }, t('dataMapReset')),
+            ),
+            h('span', { className: 'hyd-note dim' }, fillText(t('dataMapCount'), { n: String(features.length) })),
+          ),
+          h('svg', { className: 'hyd-map-svg', viewBox: '0 0 ' + width + ' ' + height, role: 'img',
+            'aria-label': t('dataMap'), onPointerDown: function (event) {
+              drag.current = { x: event.clientX, y: event.clientY, pan: pan, moved: false };
+            }, onPointerMove: function (event) {
+              var track = drag.current;
+              if (!track || !event.buttons) return;
+              var dx = event.clientX - track.x, dy = event.clientY - track.y;
+              if (!track.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+              track.moved = true;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              var factor = width / event.currentTarget.getBoundingClientRect().width;
+              setPan([track.pan[0] + dx * factor, track.pan[1] + dy * factor]);
+            } },
+            h('g', { transform: 'translate(' + pan.join(' ') + ') translate(' + width / 2 + ' ' + height / 2 +
+              ') scale(' + zoom + ') translate(' + -width / 2 + ' ' + -height / 2 + ')' },
+              layer.grid.map(function (lines, index) {
+                return h('g', { className: 'hyd-map-gridlines', key: index },
+                  h('line', { x1: x(lines[0]), y1: 24, x2: x(lines[0]), y2: height - 24 }),
+                  h('line', { x1: 24, y1: y(lines[1]), x2: width - 24, y2: y(lines[1]) }),
+                  h('text', { x: x(lines[0]) + 3, y: height - 12 }, lines[0].toFixed(1) + '°'),
+                  h('text', { x: 8, y: y(lines[1]) - 2 }, lines[1].toFixed(1) + '°'),
+                );
+              }),
+              features.filter(function (item) { return item !== picked; }).map(marker), picked ? marker(picked) : null,
+            ),
+          ),
+          h('input', { className: 'hyd-input', type: 'search', value: query, 'aria-label': t('dataAuditSearch'),
+            placeholder: t('dataAuditSearch'), onChange: function (event) { setQuery(event.target.value); } }),
+          matches && matches.length ? h('div', { className: 'hyd-map-controls' }, matches.map(function (item) {
+            return h('button', { type: 'button', className: 'hyd-btn hyd-mini', key: item.id,
+              onClick: function () {
+                var point = item.point || item.rings[0][0];
+                setPicked(item);
+                setZoom(5);
+                setPan([(width / 2 - x(point[0])) * 5, (height / 2 - y(point[1])) * 5]);
+                setQuery('');
+              } }, item.id + (item.name ? ' · ' + item.name : ''));
+          })) : null,
+          picked ? h('div', { className: 'hyd-map-selection' },
+            h('b', null, picked.id + (picked.name ? ' · ' + picked.name : '')),
+            h('span', null, picked.rings && picked.rings.length ? t('dataMapBoundary') : t('dataMapPoint')),
+            picked.area ? h('span', null, picked.area + ' km²') : null,
+            picked.point ? h('span', { className: 'hyd-mono' }, picked.point[1].toFixed(4) + ', ' + picked.point[0].toFixed(4)) : null,
+          ) : h('div', { className: 'hyd-note dim' }, t('dataMapSelect')),
+        );
+      }
+
+      function DatasetMap(props) {
+        var t = props.t;
+        var dataset = props.dataset;
+        var [open, setOpen] = React.useState(false);
+        var [online, setOnline] = React.useState(null);
+        var [custom, setCustom] = React.useState(null);
+        var [message, setMessage] = React.useState('');
+        useEffectSafe(function () {
+          if (!open || !hasFetch()) return;
+          var alive = true;
+          apiGet('/dataset-map?dataset=' + encodeURIComponent(dataset.id)).then(function (body) {
+            if (!alive) return;
+            var map = body.map;
+            setOnline({ sources: map.sources, features: (map.features || []).map(function (feature) {
+              return { ...feature, rings: (feature.polygons || []).flat() };
+            }) });
+          }).catch(function (error) { if (alive) setOnline({ features: [], error: errorText(error) }); });
+          return function () { alive = false; };
+        }, [open, dataset.id]);
+        async function loadFile(event) {
+          var file = event.target.files && event.target.files[0];
+          if (!file) return;
+          try {
+            if (file.size > 16 * 1024 * 1024) throw new Error('GeoJSON exceeds 16 MiB');
+            var features = readBasinGeoJson(JSON.parse(await file.text()));
+            if (!features.length) throw new Error('No mapped basins');
+            setCustom({ features: features, sources: [file.name] });
+            setMessage('');
+          } catch (error) {
+            setMessage(t('dataMapFileError') + ' ' + errorText(error));
+          }
+        }
+        var map = custom || online;
+        return h('details', { className: 'hyd-data-map', onToggle: function (event) { setOpen(event.currentTarget.open); } },
+          h('summary', null, h('b', null, t('dataMap')), h('span', null, props.name)),
+          open ? h('div', { className: 'hyd-data-map-body' },
+            map && map.features && map.features.length
+              ? h(Frag, null, h(BasinMapDrawing, { key: custom ? 'custom' : dataset.id, features: map.features, t: t }),
+                  h('small', { className: 'hyd-note dim' }, t('dataMapSources') + ' · ' + (map.sources || []).join(' · ')))
+              : h('p', { className: 'hyd-note dim' },
+                  map?.error || t(!map && hasFetch() ? 'dataMapLoading' : 'dataMapUnavailable')),
+            (map && (!map.features.length || custom)) || !hasFetch() ? h('div', { className: 'hyd-map-fallback' },
+              props.handoff ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
+                onClick: function () {
+                  props.handoff.start(t('dataMapPrompt') + '\n' + JSON.stringify({ dataset: dataset.id, path: dataset.path }), t('dataMap'));
+                } }, t('dataMapAgent')) : null,
+              rateField(t('dataMapFile'), h('input', { type: 'file', accept: '.geojson,.json', onChange: loadFile })),
+              custom ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
+                onClick: function () { setCustom(null); } }, t('dataMapReset')) : null,
+            ) : null,
+            message ? h('p', { className: 'hyd-rate-error', role: 'alert' }, message) : null,
+          ) : null,
+        );
+      }
+
       // 数据页：上面一条「数据根」信息条，下面左表右详情。
       // 左表回答「我有哪些数据」，右详情回答「这一份到底得了什么病、能读到什么」。
       function DataTab(props) {
@@ -3524,7 +4014,6 @@ function publicAliasOf(value) {
           if (rows[index].id === selected) current = rows[index];
         }
         if (!current && rows.length > 0) current = rows[0];
-        var checkState = props.check && props.check.state && current ? props.check.state[current.id] || null : null;
 
         var orphanCount = snapshot && snapshot.dataLayer && snapshot.dataLayer.orphanDirs
           ? snapshot.dataLayer.orphanDirs.length
@@ -3542,7 +4031,7 @@ function publicAliasOf(value) {
 
         var table = h(
           'div',
-          { className: 'hyd-tbl' },
+          { className: 'hyd-tbl hyd-data-table' },
           h(
             'table',
             { className: 'hyd-table' },
@@ -3555,7 +4044,8 @@ function publicAliasOf(value) {
                 h('th', null, t('colName')),
                 h('th', null, t('colKind')),
                 h('th', null, t('colBasins')),
-                h('th', null, t('colRange')),
+                h('th', { className: 'hyd-data-range' }, t('colRange')),
+                h('th', { className: 'num' }, t('dataSize')),
                 h('th', null, t('colStatus')),
               ),
             ),
@@ -3568,8 +4058,12 @@ function publicAliasOf(value) {
                   {
                     key: item.id,
                     className: current && item.id === current.id ? 'sel' : '',
-                    onClick: function () {
-                      setSelected(item.id);
+                    tabIndex: 0,
+                    onClick: function () { setSelected(item.id); },
+                    onKeyDown: function (event) {
+                      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                        event.preventDefault(); setSelected(item.id);
+                      }
                     },
                   },
                   h(
@@ -3609,8 +4103,9 @@ function publicAliasOf(value) {
                         ),
                   ),
                   h('td', null, kindLabel(t, item.kind)),
-                  h('td', { className: 'num' }, String(item.basins)),
-                  h('td', { className: 'num' }, item.range),
+                  h('td', { className: 'num' }, item.basins ?? '—'),
+                  h('td', { className: 'hyd-data-range' }, item.range),
+                  h('td', { className: 'num' }, formatBytesText(item.bytes)),
                   h(
                     'td',
                     null,
@@ -3622,136 +4117,26 @@ function publicAliasOf(value) {
           ),
         );
 
-        var detail = current
-          ? h(
-              'div',
-              { className: 'hyd-detail' },
-              h(
-                'div',
-                { className: 'hyd-detail-h' },
-                h('b', null, current.id),
-                h('span', { className: 'hyd-tag' }, kindLabel(t, current.kind)),
-                h(StatusTag, {
-                  ready: current.ready,
-                  label: current.ready ? t('statusReady') : t('statusIncomplete'),
-                }),
-              ),
-              h(
-                'div',
-                { className: 'hyd-fields' },
-                h(Field, { label: t('fieldPath'), value: current.path, mono: true }),
-                h(Field, {
-                  label: t('fieldDataType'),
-                  value: current.kind === 'public' ? current.reader : dataTypeLabel(t, current.dataType),
-                  mono: current.kind === 'public',
-                }),
-                h(Field, { label: t('fieldBasins'), value: String(current.basins) }),
-                h(Field, { label: t('fieldRange'), value: current.range }),
-                h(Field, { label: t('fieldStep'), value: current.step }),
-              ),
-              current.variables.length > 0
-                ? h(
-                    'div',
-                    null,
-                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('fieldVars'))),
-                    h(
-                      'table',
-                      { className: 'hyd-mini' },
-                      h(
-                        'thead',
-                        null,
-                        h(
-                          'tr',
-                          null,
-                          h('th', null, t('colVar')),
-                          h('th', null, t('colUnit')),
-                          h('th', { className: 'num' }, t('colMissing')),
-                        ),
-                      ),
-                      h(
-                        'tbody',
-                        null,
-                        current.variables.map(function (variable) {
-                          return h(
-                            'tr',
-                            { key: variable.name },
-                            h('td', null, h('span', { className: 'hyd-mono' }, variable.name)),
-                            h('td', null, variable.unit),
-                            h('td', { className: 'num' }, variable.missingPct),
-                          );
-                        }),
-                      ),
-                    ),
-                  )
-                : null,
-              current.basinsSample.length > 0
-                ? h(
-                    'div',
-                    null,
-                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('fieldBasinsList'))),
-                    h(
-                      'div',
-                      { className: 'hyd-chipset' },
-                      current.basinsSample.map(function (basin) {
-                        return h('span', { key: basin, className: 'hyd-bchip' }, basin);
-                      }),
-                      current.basins > current.basinsSample.length
-                        ? h(
-                            'span',
-                            { className: 'hyd-bchip more' },
-                            '+' + String(current.basins - current.basinsSample.length),
-                          )
-                        : null,
-                    ),
-                  )
-                : null,
-              current.ready
-                ? h(
-                    'div',
-                    null,
-                    h(
-                      'div',
-                      { className: 'hyd-sec-h' },
-                      h('h2', null, t('fieldInspect')),
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'hyd-btn ghost hyd-mini',
-                          disabled: !!(checkState && checkState.running),
-                          onClick: function () {
-                            if (props.check) props.check.run(current.id);
-                          },
-                        },
-                        checkState && checkState.running ? t('checkRunning') : t('inspectRun'),
-                      ),
-                    ),
-                    checkState && checkState.running
-                      ? h('div', { className: 'hyd-note' }, t('checkRunning'))
-                      : checkState && checkState.error
-                        ? h('div', { className: 'hyd-note' }, t('checkFailed') + checkState.error)
-                        : checkState && checkState.result
-                          ? h(CheckResult, { t: t, check: normalizeCheck(checkState.result) })
-                          : current.lastCheck
-                            ? h(CheckResult, { t: t, check: normalizeCheck(current.lastCheck) })
-                            : h('div', { className: 'hyd-note' }, t('inspectNever')),
-                    h('div', { className: 'hyd-note dim' }, t('inspectHint')),
-                  )
-                : h(
-                    'div',
-                    null,
-                    h('div', { className: 'hyd-sec-h' }, h('h2', null, t('fieldMissing'))),
-                    h(
-                      'ul',
-                      { className: 'hyd-misslist' },
-                      current.missing.map(function (item) {
-                        return h('li', { key: item }, h('span', { className: 'hyd-mono' }, item));
-                      }),
-                    ),
-                    h('div', { className: 'hyd-note' }, t('missingFix')),
-                  ),
-            )
-          : null;
+        var detail = current ? h('div', { className: 'hyd-detail hyd-data-detail' },
+          h('header', { className: 'hyd-data-detail-head' },
+            h('div', null, h('h2', null, displayNameOf(current)),
+              h('span', { className: 'hyd-note dim hyd-mono' }, current.reader)),
+            h(StatusTag, { ready: current.ready, label: current.ready ? t('statusReady') : t('statusIncomplete') }),
+          ),
+          h('div', { className: 'hyd-data-metrics' },
+            [[t('colBasins'), current.basins ?? '—'], [t('dataSize'), formatBytesText(current.bytes)],
+              [t('fieldStep'), current.step]].map(function (item) {
+              return h('div', { key: item[0] }, h('span', null, item[0]), h('b', null, item[1]));
+            }),
+          ),
+          h('div', { className: 'hyd-data-meta' },
+            h(Field, { label: t('fieldRange'), value: current.range }),
+            h(Field, { label: t('fieldPath'), value: current.path, mono: true }),
+          ),
+          current.missing && current.missing.length && !current.ready
+            ? h('ul', { className: 'hyd-misslist' }, current.missing.map(function (item) { return h('li', { key: item }, item); })) : null,
+          h(DatasetAudit, { key: current.id, dataset: current, t: t }),
+        ) : null;
 
         return h(
           Frag,
@@ -3840,7 +4225,10 @@ function publicAliasOf(value) {
               ? h('div', { className: 'hyd-empty' }, t('panelOffline'))
               : rows.length === 0
                 ? h('div', { className: 'hyd-empty' }, t('emptyFiltered'))
-                : h('div', { className: 'hyd-pane' }, table, detail),
+                : h('div', { className: 'hyd-pane hyd-data-pane' },
+                  h('div', { className: 'hyd-data-list' }, table, current ? h(DatasetMap, {
+                    key: current.id, dataset: current, name: displayNameOf(current), t: t, handoff: props.handoff,
+                  }) : null), detail),
           ),
           dialog
             ? h(DataDialog, {
@@ -6791,6 +7179,7 @@ function classLabel(t, value) {
           kind: String((item && item.kind) || 'other'),
           reader: String((item && item.reader) || ''),
           dataType: null,
+          bytes: item && item.directoryBytes,
           path: String((item && item.path) || ''),
           basins: item && typeof item.basinCount === 'number' ? item.basinCount : null,
           range: range,
@@ -6848,45 +7237,6 @@ function classLabel(t, value) {
           return result;
         }
         return { state: state, start: start };
-      }
-
-      // 确定性核查：点「核查」就地调 POST /check（与 hydro_inspect 同源），几秒出结果，
-      // 不开会话。状态按数据集 id 存，切走再切回来还在；完成后刷一次快照拿 lastCheck。
-      function useCheck(onDone) {
-        var [state, setState] = React.useState({});
-        function run(id) {
-          if (!id) return;
-          if (!hasFetch()) {
-            setState(function (prev) {
-              var next = Object.assign({}, prev);
-              next[id] = { running: false, result: null, error: 'no-fetch' };
-              return next;
-            });
-            return;
-          }
-          setState(function (prev) {
-            var next = Object.assign({}, prev);
-            next[id] = { running: true, result: null, error: null };
-            return next;
-          });
-          apiPost('/check', { dataset: id })
-            .then(function (body) {
-              setState(function (prev) {
-                var next = Object.assign({}, prev);
-                next[id] = { running: false, result: body.check, error: null };
-                return next;
-              });
-              if (typeof onDone === 'function') onDone();
-            })
-            .catch(function (error) {
-              setState(function (prev) {
-                var next = Object.assign({}, prev);
-                next[id] = { running: false, result: null, error: errorText(error) };
-                return next;
-              });
-            });
-        }
-        return { state: state, run: run };
       }
 
       // 把「新鲜核查结果」与「登记表里的 lastCheck」统一成一个展示形状。
@@ -7055,9 +7405,6 @@ function classLabel(t, value) {
         var live = useLiveData();
         var snapshot = live.state.snapshot;
         var handoff = useAgentHandoff(function () {
-          void live.refresh();
-        });
-        var check = useCheck(function () {
           void live.refresh();
         });
         // 从别的窗口切回来 / 页面重新可见时也取一次：面板长时间在后台时定时器可能被浏览器节流。
@@ -7291,7 +7638,6 @@ function classLabel(t, value) {
                 datasets: datasets,
                 snapshot: snapshot,
                 handoff: handoff,
-                check: check,
                 live: live,
                 offline: live.state.error === 'no-fetch' || (!hasFetch()),
               })

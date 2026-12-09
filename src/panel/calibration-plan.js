@@ -155,10 +155,11 @@ function complexCount(nParams) {
  * @param {string} model
  * @param {string} preset - fast | precise | custom
  * @param {string} [algorithm] - 默认 SCE_UA
+ * @param {number|null} [parameterCount] - 接入模型的参数个数由清单给出
  * @returns {{plannedEvaluations: number, perLoop: number, loops: number|null, ngs: number}|null}
  */
-export function estimateBudget(model, preset, algorithm = 'SCE_UA') {
-  const nParams = nParamsOf(model)
+export function estimateBudget(model, preset, algorithm = 'SCE_UA', parameterCount = nParamsOf(model)) {
+  const nParams = parameterCount
   if (nParams === null) return null
   const ngs = complexCount(nParams)
   const perLoop = (2 * nParams + 1) * ngs

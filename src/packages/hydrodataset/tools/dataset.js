@@ -29,6 +29,7 @@ import {
   handleDatasetAction,
 } from './dataset.logic.js'
 import { DATASET_KINDS, TIME_UNITS } from '../../../data/readers.js'
+import { SURVEY_ACTIONS } from '../../../data/dataset-survey.js'
 
 /**
  * 注入依赖（形状见 `dataset.logic.js` 的 `DatasetDeps`）。
@@ -57,6 +58,17 @@ function nullableString() {
 /** 可空整数。 */
 function nullableInteger() {
   return { oneOf: [{ type: 'integer' }, { type: 'null' }] }
+}
+
+function nullableArtifact() {
+  return { oneOf: [{
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      id: { type: 'string', required: true },
+      path: { type: 'string', required: true },
+    },
+  }, { type: 'null' }] }
 }
 
 /** 可空字符串数组（`timeUnits` / `missing` 之类）。 */
@@ -347,14 +359,19 @@ export function createDatasetToolDefinition(deps) {
     description: [
       '管理水文数据集登记（只记录路径，不复制数据）。',
       '',
-      '六个动作（action）：',
+      '支持以下动作（action）：',
       '- register_local：登记已有数据目录。自制数据需给 reader（如 selfmade/longterm/station/floodevent）与 timeUnit；',
       '  公开数据集（camels_us、caravan、lamuh_ce 等 27 个别名）可只给 id。',
       '- create_template：生成自制数据骨架（attributes/attributes.csv + timeseries/<unit>/）。',
       '- list / status：查看已登记数据集与就绪情况；status 会给出 basinCount 与近似时间范围。',
       '- remove：只删登记表，数据目录原样保留。',
-      '- download：下载公开数据集（首版只 caravan）。不带 confirm:true 时不会下载，',
+      '- download：下载提供下载来源的公开数据集。不带 confirm:true 时不会下载，',
       '  只返回 requiresUserConsent 与预计体积——必须先把体积告诉用户并得到同意。',
+      '- size：测量登记目录大小，单位字节。',
+      '- basin_map：读取真实的流域边界或坐标，返回 GeoJSON 产物。缺少可靠空间信息时返回 unavailable。',
+      '- check_integrity：按已核对的发行清单或本地目录约定检查文件与流域齐全性。没有可比对清单时返回 unverified。',
+      '- check_usability：确定性检查每个流域的降水、潜在蒸散和径流，按流域报告缺测、负值、时间轴问题。',
+      '  可用 timeRange 指定日期范围，始终检查全部流域。完整逐流域报告可从 result 附带的 artifact 路径读取。',
       '',
       '典型流程：register_local → hydro_catalog 看流域/属性 → hydro_series 取时序 → hydro_diagnose / hydro_plot。',
       '',
@@ -411,7 +428,12 @@ export function createDatasetToolDefinition(deps) {
       },
       dataset: {
         type: 'string',
-        description: 'download 用：要下载的公开数据集 id（首版只 caravan）。',
+        description: '数据集 ID，用于下载、大小、流域地图及两类核查。',
+      },
+      timeRange: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'check_usability 的可选日期范围 [YYYY-MM-DD, YYYY-MM-DD]。省略时逐流域检查三项序列的共同覆盖段。',
       },
       resume: {
         type: 'boolean',
@@ -437,6 +459,16 @@ export function createDatasetToolDefinition(deps) {
           STATUS_BRANCH,
           REMOVE_BRANCH,
           DOWNLOAD_BRANCH,
+          ...SURVEY_ACTIONS.map((action) => ({
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              action: { type: 'string', const: action, required: true },
+              dataset: { type: 'string', required: true },
+              result: { type: 'object', additionalProperties: true, required: true },
+              artifact: { ...nullableArtifact(), required: true },
+            },
+          })),
         ],
       },
       render(_args, value) {

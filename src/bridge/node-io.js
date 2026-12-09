@@ -10,7 +10,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { copyFile, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile, mkdir } from 'node:fs/promises'
+import { copyFile, lstat, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -111,6 +111,7 @@ export function createNodeIo(options = {}) {
        * @param {string} target
        */
       realpath: (target) => realpath(target),
+      lstat,
       /**
        * 在系统临时目录下创建唯一目录。
        * @param {string} prefix
@@ -181,10 +182,10 @@ export function createNodeIo(options = {}) {
      * 由调用方按信封判定。
      *
      * @param {string[]} argv
-     * @param {{timeoutMs?: number, signal?: AbortSignal}} [opts]
+     * @param {{timeoutMs?: number, signal?: AbortSignal, onStderr?: (chunk: string) => void}} [opts]
      */
     run(argv, opts = {}) {
-      const { timeoutMs = 0, signal } = opts
+      const { timeoutMs = 0, signal, onStderr } = opts
       const [command, ...args] = argv
       if (command === undefined) return Promise.reject(new Error('run 缺少可执行文件'))
       // 预检取消（审阅 P0-3）：signal 已 aborted 时 'abort' 事件不会再触发，
@@ -278,9 +279,13 @@ export function createNodeIo(options = {}) {
         })
         child.stderr?.on('data', (chunk) => {
           if (overflow) return
+          const text = chunk.toString('utf8')
+          if (onStderr) {
+            try { onStderr(text) } catch (error) { log.warn('hydrosystem: 读取子进程进度失败：' + error) }
+          }
           stderrBytes += chunk.length
           if (stderrBytes > MAX_CAPTURE_BYTES) return
-          stderr += chunk.toString('utf8')
+          stderr += text
         })
 
         child.once('error', (error) => {

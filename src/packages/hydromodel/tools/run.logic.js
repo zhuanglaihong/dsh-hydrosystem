@@ -80,7 +80,9 @@ export function calibrateTimeoutFor(preset, config) {
  * @property {(options: any) => Promise<any>} [invokePython]
  * @property {{ get?: (id: string) => Promise<any>, list?: () => Promise<any> }} [datasets]
  * @property {{ find?: Function, newStaging?: Function, commit?: Function }} [artifacts]
+ * @property {ReturnType<typeof import('../external-models.js').createExternalModels>} [externalModels]
  * @property {AbortSignal} [signal] - 取消信号（面板任务用）；aborted 时不起子进程、批量不再起剩余流域。
+ * @property {(progress: Record<string, any>) => void} [onProgress]
  * @property {{ cpuCount?: number, freeMemBytes?: number }} [system]
  * @property {() => number} [now]
  */
@@ -335,6 +337,42 @@ function isWithin(root, target) {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
+async function resolveRunModel(input, deps) {
+  if (input?.modelRef === undefined) return { model: readEnum(input?.model, 'model', CALIBRATABLE_MODEL_IDS), external: null }
+  if (!deps.externalModels) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '模型接入服务不可用。')
+  const external = await deps.externalModels.get(input.modelRef)
+  if (input.model !== undefined && input.model !== external.id) {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '模型名称与选择的快照不一致。')
+  }
+  return { model: external.id, external }
+}
+
+const PROGRESS_PREFIX = 'HYDROSYSTEM_PROGRESS '
+
+function calibrationProgressReader(report) {
+  let incomplete = ''
+  return (chunk) => {
+    const lines = (incomplete + chunk).split('\n')
+    incomplete = lines.pop().slice(-32768)
+    for (const line of lines) {
+      if (!line.startsWith(PROGRESS_PREFIX)) continue
+      let event
+      try {
+        event = JSON.parse(line.slice(PROGRESS_PREFIX.length))
+      } catch {
+        continue
+      }
+      if (!isPlainObject(event) || !['optimizing', 'writing'].includes(event.phase)) continue
+      const fields = {}
+      for (const key of ['evaluations', 'plannedEvaluations', 'warmupSteps']) {
+        if (Number.isSafeInteger(event[key]) && event[key] >= 0) fields[key] = event[key]
+      }
+      if (isPlainObject(event.parameterRanges)) fields.parameterRanges = event.parameterRanges
+      report(event.phase, fields)
+    }
+  }
+}
+
 /* ------------------------------------------------------------------ *
  * calibrate
  * ------------------------------------------------------------------ */
@@ -356,12 +394,17 @@ function isWithin(root, target) {
  * @returns {Promise<any>}
  */
 async function calibrateOne(basinId, input, deps) {
-  const model = readEnum(input?.model, 'model', CALIBRATABLE_MODEL_IDS)
+  const report = (phase, fields = {}) => deps.onProgress?.({ basinId, phase, ...fields })
+  report('reading')
+  const { model, external } = await resolveRunModel(input, deps)
   const algorithm = input?.algorithm === undefined ? DEFAULT_ALGORITHM : readEnum(input.algorithm, 'algorithm', ALGORITHM_IDS)
+  if (external && (algorithm !== 'SCE_UA' || input.paramRangeFile !== undefined)) {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '接入模型使用 SCE-UA，参数范围请通过 paramRanges 调整。')
+  }
   const loss = input?.loss === undefined ? DEFAULT_LOSS : readEnum(input.loss, 'loss', LOSSES.map((item) => item.id))
   const trainPeriod = readPeriod(input?.trainPeriod, 'trainPeriod')
   const testPeriod = readPeriod(input?.testPeriod, 'testPeriod')
-  const warmupLength = positiveInteger(input?.warmupLength, 'warmupLength', DEFAULT_WARMUP, 0)
+  const warmupLength = positiveInteger(input?.warmupLength, 'warmupLength', external?.warmupSteps ?? DEFAULT_WARMUP, 0)
   const trainDays = daysBetween(trainPeriod[0], trainPeriod[1])
   const testDays = daysBetween(testPeriod[0], testPeriod[1])
   if (trainDays < MIN_TRAIN_DAYS) {
@@ -384,7 +427,7 @@ async function calibrateOne(basinId, input, deps) {
 
   const dataset = await resolveDataset(deps, input?.dataset)
 
-  const nParams = nParamsOf(model)
+  const nParams = external ? external.parameters.length : nParamsOf(model)
   const givenParams = isPlainObject(input?.algorithmParams) ? { ...input.algorithmParams } : {}
   // 没显式给 preset 但给了 algorithmParams → 视为 custom：用户写参数就是要用，
   // 不能因为漏了 preset 就被档位换算默默覆盖掉。
@@ -430,7 +473,7 @@ async function calibrateOne(basinId, input, deps) {
     }
   }
 
-  if (model === 'dhf') {
+  if (!external && model === 'dhf') {
     const area = input?.basinArea === undefined ? null : positiveNumber(input.basinArea, 'basinArea')
     const length = input?.mainRiverLength === undefined ? null : positiveNumber(input.mainRiverLength, 'mainRiverLength')
     if (area === null || length === null) {
@@ -473,6 +516,11 @@ async function calibrateOne(basinId, input, deps) {
   if (paramRangeFile !== null) params.paramRangeFile = paramRangeFile
   if (paramRanges !== null) params.paramRanges = paramRanges
   if (input?.allowNegativeFlow === true) params.allowNegativeFlow = true
+  if (external) {
+    params.dataset = dataset.id
+    params.modelRef = external.modelRef
+    params.externalModel = { source: external.source, manifest: external.manifest }
+  }
 
   const storeParams = {
     dataset: dataset.id,
@@ -492,6 +540,11 @@ async function calibrateOne(basinId, input, deps) {
   // 只在真的给了覆盖范围时才进键：否则老产物（键里没有这个字段）全部失配，
   // 用户每次都会"重新率定"，等于把复用关掉。
   if (paramRanges !== null) storeParams.paramRanges = paramRanges
+  if (external) {
+    storeParams.modelRef = external.modelRef
+    storeParams.basinArea = params.basinArea ?? null
+    storeParams.allowNegativeFlow = params.allowNegativeFlow === true
+  }
   const artifacts = deps.artifacts
   if (input?.reuse !== false && input?.force !== true && artifacts !== undefined && typeof artifacts.find === 'function') {
     const found = await artifacts.find({
@@ -518,6 +571,7 @@ async function calibrateOne(basinId, input, deps) {
         )
         const warnings = [...kept, notice]
         if (budgetWarning !== null) warnings.push(budgetWarning)
+        report('saved', { artifactId })
         return shapeCalibration(
           { ...result, warnings },
           { ...found.meta, dir: found.dir ?? found.meta.dir },
@@ -534,6 +588,7 @@ async function calibrateOne(basinId, input, deps) {
   let data
   let envelopeWarnings = []
   try {
+    if (deps.onProgress) params.reportProgress = true
     const response = await deps.invokePython({
       python,
       script,
@@ -543,6 +598,7 @@ async function calibrateOne(basinId, input, deps) {
         artifactDir: staging.dir,
         timeoutMs: calibrateTimeoutFor(preset, deps.config),
         ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+        ...(deps.onProgress ? { onStderr: calibrationProgressReader(report) } : {}),
       },
     })
     data = isPlainObject(response?.data) ? response.data : {}
@@ -561,6 +617,7 @@ async function calibrateOne(basinId, input, deps) {
   }
   const result = {
     model: String(data.model ?? model),
+    ...(external ? { modelRef: external.modelRef, testPeriod } : {}),
     algorithm: String(data.algorithm ?? algorithm),
     preset: typeof data.preset === 'string' ? data.preset : preset,
     basinId: String(data.basinId ?? basinId),
@@ -585,6 +642,7 @@ async function calibrateOne(basinId, input, deps) {
   // 当成可用结果喂给 evaluate，比不给结果更糟。
   if (result.diverged === true) {
     await cleanup(staging)
+    report('failed')
     result.warnings = [
       ...result.warnings,
       '率定发散了：目标函数算不出有限值，参数不可用，所以没有保存这次结果。',
@@ -596,6 +654,7 @@ async function calibrateOne(basinId, input, deps) {
     return shapeCalibration({ ...result, artifactId: null }, null, false)
   }
 
+  report('writing')
   let meta
   try {
     meta = await artifacts.commit({
@@ -627,6 +686,7 @@ async function calibrateOne(basinId, input, deps) {
   )
   if (nearMiss !== null) result.warnings = [...result.warnings, nearMiss]
   if (budgetWarning !== null) result.warnings = [...result.warnings, budgetWarning]
+  report('saved', { artifactId: meta?.artifactId })
   return shapeCalibration(result, meta, false)
 }
 
@@ -781,6 +841,7 @@ function shapeCalibration(result, meta, reused) {
     action: 'calibrate',
     state: 'done',
     model: result.model,
+    ...(result.modelRef ? { modelRef: result.modelRef } : {}),
     algorithm: result.algorithm,
     preset: result.preset ?? null,
     basinId: result.basinId,
@@ -993,6 +1054,10 @@ async function runWithLimit(items, limit, worker, signal) {
 }
 
 function batchItemFromResult(basinId, result) {
+  if (result?.diverged === true) {
+    return { ...batchItemFromError(basinId, new HydroToolError(ERROR_CODES.UPSTREAM_ERROR, '率定发散，结果未保存。')),
+      warnings: result.warnings ?? [], hints: result.hints ?? [], evaluationBudget: result.evaluationBudget ?? null }
+  }
   return {
     basinId,
     ok: true,
@@ -1055,6 +1120,9 @@ function batchItemCancelled(basinId) {
  */
 export async function handleCalibrateBatch(input, deps) {
   const basins = readBasins(input)
+  if (input?.modelRef !== undefined && basins.length > 1) {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '接入模型每次率定一个流域。')
+  }
   const parallel = readParallel(input?.parallel)
   const workers = resolveWorkers({
     basinCount: basins.length,
@@ -1070,6 +1138,7 @@ export async function handleCalibrateBatch(input, deps) {
       return batchItemFromResult(basinId, await calibrateOne(basinId, input, deps))
     } catch (error) {
       if (deps.signal?.aborted === true) return batchItemCancelled(basinId)
+      deps.onProgress?.({ basinId, phase: 'failed' })
       // 单个流域失败是**数据问题**（流域不存在、全是负值、数据太短），
       // 不该让另外 9 个流域的结果一起丢掉。
       return batchItemFromError(basinId, error)
@@ -1122,13 +1191,12 @@ export async function handleCalibrate(input, deps) {
 }
 
 export async function handleSimulate(input, deps, options = {}) {
-  const model = readEnum(input?.model, 'model', CALIBRATABLE_MODEL_IDS)
   const fromCalibrationInput = input?.fromCalibration === undefined ? null : String(input.fromCalibration)
+  const calibrationFile = fromCalibrationInput === null ? null : calibrationPath(fromCalibrationInput, deps)
   // period 可以省略——省略时由脚本从率定产物的测试期里恢复（evaluate 的常见用法）。
   const period = input?.period === undefined && fromCalibrationInput !== null
     ? null
     : readPeriod(input?.period, 'period')
-  const warmupLength = positiveInteger(input?.warmupLength, 'warmupLength', DEFAULT_WARMUP, 0)
   const basinId = String(input?.basinId ?? '').trim()
   if (basinId === '') {
     throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '缺少参数 basinId（要模拟的流域 id）。')
@@ -1144,17 +1212,13 @@ export async function handleSimulate(input, deps, options = {}) {
       { details: { hint: '率定过的模型用 fromCalibration 指向 calibration.json；临时试算用 parameters。' } },
     )
   }
-  if (fromCalibration !== null) {
-    const roots = readableRoots(deps.config)
-    const absolute = isAbsolute(fromCalibration) ? fromCalibration : resolvePath(fromCalibration)
-    if (roots.length > 0 && !roots.some((root) => isWithin(root, absolute))) {
-      throw new HydroToolError(
-        ERROR_CODES.INVALID_INPUT,
-        `fromCalibration 不在插件产物库里：${absolute}`,
-        { details: { readableRoots: roots, hint: '用 hydro_calibrate 返回的 artifacts[].path。' } },
-      )
-    }
+  const recovered = fromCalibration === null ? null : options.calibration ?? await readCalibrationContract(fromCalibration, deps)
+  if (fromCalibration !== null && input.modelRef !== undefined && input.modelRef !== recovered?.modelRef) {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '所选快照与率定产物里的模型版本不一致。')
   }
+  const { model, external } = await resolveRunModel({ ...input, modelRef: recovered?.modelRef ?? input.modelRef }, deps)
+  const warmupFallback = external ? recovered?.warmupWindow?.requested ?? external.warmupSteps : DEFAULT_WARMUP
+  const warmupLength = positiveInteger(input?.warmupLength, 'warmupLength', warmupFallback, 0)
 
   await assertReady(deps)
   const { python, script } = wiring(deps)
@@ -1176,13 +1240,24 @@ export async function handleSimulate(input, deps, options = {}) {
     metrics,
   }
   if (parameters !== null) params.parameters = parameters
-  if (fromCalibration !== null) params.fromCalibration = fromCalibration
+  if (calibrationFile !== null) params.fromCalibration = calibrationFile
   if (input?.basinArea !== undefined) params.basinArea = Number(input.basinArea)
   if (input?.allowNegativeFlow === true) params.allowNegativeFlow = true
+  if (external) {
+    params.modelRef = external.modelRef
+    params.externalModel = { source: external.source, manifest: external.manifest }
+    if (params.basinArea === undefined && typeof recovered?.basinArea === 'number') params.basinArea = recovered.basinArea
+  }
 
   const artifacts = deps.artifacts
   const storeParams = {
     dataset: dataset.id, basinId, model, period, warmupLength, unit, parameters, fromCalibration, metrics,
+  }
+  if (external) {
+    storeParams.modelRef = external.modelRef
+    storeParams.basinArea = params.basinArea ?? null
+    storeParams.allowNegativeFlow = params.allowNegativeFlow === true
+    storeParams.datasetRecordUpdatedAt = dataset.updatedAt
   }
   if (input?.reuse !== false && input?.force !== true && artifacts !== undefined && typeof artifacts.find === 'function') {
     const found = await artifacts.find({
@@ -1232,6 +1307,7 @@ export async function handleSimulate(input, deps, options = {}) {
   }
   const result = {
     model: String(data.model ?? model),
+    ...(external ? { modelRef: external.modelRef } : {}),
     basinId: String(data.basinId ?? basinId),
     period: isPlainObject(data.period) ? data.period : { start: period[0], end: period[1] },
     unit: typeof data.unit === 'string' ? data.unit : unit,
@@ -1285,9 +1361,22 @@ function readMetrics(value) {
  * @param {string} path
  * @param {RunDeps} deps
  */
+function calibrationPath(path, deps) {
+  const absolute = isAbsolute(path) ? path : resolvePath(deps?.workingRoot ?? process.cwd(), path)
+  const roots = readableRoots(deps.config)
+  if (roots.length > 0 && !roots.some((root) => isWithin(root, absolute))) {
+    throw new HydroToolError(
+      ERROR_CODES.INVALID_INPUT,
+      `fromCalibration 不在插件产物库里：${absolute}`,
+      { details: { readableRoots: roots, hint: '用 hydro_calibrate 返回的 artifacts[].path。' } },
+    )
+  }
+  return absolute
+}
+
 async function readCalibrationContract(path, deps) {
   try {
-    const absolute = isAbsolute(path) ? path : resolvePath(deps?.workingRoot ?? process.cwd(), path)
+    const absolute = calibrationPath(path, deps)
     const text = await deps.io.fs.readFile(absolute)
     const parsed = JSON.parse(String(text))
     return parsed && typeof parsed === 'object' ? parsed : null
@@ -1301,6 +1390,7 @@ function shapeSimulation(result, meta, reused) {
     action: result.op === 'evaluate' ? 'evaluate' : 'simulate',
     state: 'done',
     model: result.model,
+    ...(result.modelRef ? { modelRef: result.modelRef } : {}),
     basinId: result.basinId,
     period: result.period ?? { start: '', end: '' },
     unit: result.unit ?? 'mm/d',
@@ -1331,7 +1421,8 @@ export async function handleEvaluate(input, deps) {
   }
   // 率定产物里已经记了 model / dataset / basinId / testPeriod，用户只用指一份文件就够了。
   const recovered = await readCalibrationContract(input.fromCalibration, deps)
-  if (recovered === null && (input.model === undefined || input.dataset === undefined || input.basinId === undefined)) {
+  if (recovered === null && ((input.model === undefined && input.modelRef === undefined) ||
+    input.dataset === undefined || input.basinId === undefined)) {
     throw new HydroToolError(
       ERROR_CODES.INVALID_INPUT,
       `读不到率定产物 ${input.fromCalibration}，所以不知道用哪个模型/数据集/流域。`,
@@ -1349,7 +1440,7 @@ export async function handleEvaluate(input, deps) {
     basinId: input.basinId ?? recovered?.basinId,
     period: input.period ?? recovered?.testPeriod,
   }
-  const result = await handleSimulate(merged, deps, { evaluate: true })
+  const result = await handleSimulate(merged, deps, { evaluate: true, calibration: recovered })
   // 复用 simulate 的执行路径，但对模型要如实报出叫的是 evaluate（否则用户以为
   // 自己选错了工具）。
   return { ...result, action: 'evaluate' }

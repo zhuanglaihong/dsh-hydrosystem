@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Hydrology toolkit",
-    "description": "Inspects hydro-meteorological series, scores simulated against observed streamflow (NSE, KGE, RMSE), draws hydrographs and other hydrology figures, converts discharge and runoff-depth units, and manages datasets: register them, query basin/station metadata, read series over a date range. Results go into a reusable artifact library organized by dataset and basin. The one-time Python environment setup (about 420 MB) needs network access.",
+    "title": "Hydrology Workbench · Preview",
+    "description": "Register and check hydrology datasets, explore basin maps, and inspect, score or plot time series. Calibrate built-in or trusted daily Python models in the background and reuse the saved results. Use the workbench or DSH chat. Initial Python setup needs internet access.",
     "detail": "docs/DETAIL.md"
   }
 }

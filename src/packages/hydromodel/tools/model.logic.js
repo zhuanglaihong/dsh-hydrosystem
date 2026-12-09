@@ -23,6 +23,7 @@ import {
   defaultAlgorithmParams,
   nParamsOf,
 } from '../models.js'
+import { externalModelDetails } from '../external-models.js'
 
 /** 环境不可用时的自救入口。 */
 const ENSURE_HINT = "调用 hydro_workspace({action:'ensure'}) 准备 Python 环境。"
@@ -51,12 +52,21 @@ export const MODEL_DESCRIPTION_TAIL = [
  *   env?: {status?: () => Promise<unknown>},
  *   paths?: {python?: string, script?: string},
  *   invokePython?: (call: {python?: string, script: string, params: Record<string, unknown>, options?: Record<string, unknown>}) => Promise<{data?: unknown, warnings?: unknown}>,
+ *   externalModels?: ReturnType<typeof import('../external-models.js').createExternalModels>,
  * }} deps
  * @returns {Promise<Record<string, unknown>>}
  */
 export async function handleModelAction(args, deps) {
   const action = readAction(args)
-  if (action === 'list') return listAction()
+  if (action === 'list') {
+    const result = listAction()
+    const external = deps.externalModels ? await deps.externalModels.list() : []
+    if (external.length === 0) return result
+    return { ...result, models: result.models.concat(external.map((entry) => ({
+      id: entry.id, nParams: entry.nParams, calibratable: entry.calibratable,
+      excludedReason: null, summary: entry.summary, modelRef: entry.modelRef, version: entry.version,
+    }))), hints: [...result.hints, '已接入模型用 modelRef 查询、模拟和率定（SCE-UA）。'] }
+  }
   if (action === 'check') return checkAction(deps)
   return describeAction(args, deps)
 }
@@ -99,7 +109,7 @@ function listAction() {
   }))
   const losses = LOSSES.map((entry) => ({ ...entry }))
   const hints = [
-    `${CALIBRATABLE_MODEL_IDS.length} 个模型可直接率定；其余 4 个各有排除原因（excludedReason）。`,
+    `${CALIBRATABLE_MODEL_IDS.length} 个内置模型可直接率定；另有 4 个内置模型列出不可率定的原因（excludedReason）。`,
     '不知道选哪个：日值中文流域常用 xaj；想快速试算先用 gr4j（单次模拟约 2ms）。',
     "下一步：hydro_model {action:'describe', model:'<id>'} 看参数范围。",
   ]
@@ -111,6 +121,18 @@ function listAction() {
  * @param {Parameters<typeof handleModelAction>[1]} deps
  */
 async function describeAction(args, deps) {
+  if (args.modelRef !== undefined) {
+    if (!deps.externalModels) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '模型接入服务不可用。')
+    const entry = externalModelDetails(await deps.externalModels.get(args.modelRef))
+    if (args.model !== undefined && args.model !== entry.id) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '模型名称与选择的快照不一致。')
+    }
+    return {
+      action: 'describe', model: entry.id, modelRef: entry.modelRef, version: entry.version,
+      nParams: entry.nParams, calibratable: true, excludedReason: null, parameters: entry.parameters,
+      warnings: [], hints: ['此版本支持日步长、单流域和 SCE-UA。'],
+    }
+  }
   const raw = args.model
   if (typeof raw !== 'string' || raw.trim() === '') {
     throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'describe 需要 model 参数（例如 "xaj"）。', {

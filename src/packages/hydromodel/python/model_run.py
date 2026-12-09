@@ -128,6 +128,26 @@ def _diag(message):
     sys.stderr.write('%s\n' % message)
 
 
+def _report_progress(params, phase, **fields):
+    if params.get('reportProgress') is True:
+        _diag('\nHYDROSYSTEM_PROGRESS ' + json.dumps(_json_safe(dict(phase=phase, **fields)), allow_nan=False))
+
+
+def _evaluation_reporter(params):
+    if params.get('reportProgress') is not True:
+        return None
+    last = float('-inf')
+
+    def report(count):
+        nonlocal last
+        now = time.monotonic()
+        if now - last >= 2:
+            last = now
+            _report_progress(params, 'optimizing', evaluations=count)
+
+    return report
+
+
 def _json_safe(value):
     """把 NaN/Inf 换成 null。
 
@@ -606,6 +626,9 @@ def load_inputs(params):
             {'hint': '检查时段是否落在数据范围内；自制数据集还要确认 timeseries/<步长>/ 与 units info。'},
         )
     preferred = params.get('timeUnit')
+    if preferred is None and params.get('externalModel') is not None:
+        preferred = next((unit for unit in unit_map if str(unit).strip().lower() in
+                          ('1d', 'd', 'daily', 'day', '1day', '24h')), None)
     dataset = unit_map.get(preferred) if preferred else None
     if dataset is None:
         dataset = unit_map[sorted(unit_map)[0]]
@@ -627,7 +650,7 @@ def load_inputs(params):
         )
 
     prcp, prcp_attrs = _object_values(dataset, prcp_name)
-    pet, _pet_attrs = _object_values(dataset, pet_name)
+    pet, pet_attrs = _object_values(dataset, pet_name)
     flow, flow_attrs = _object_values(dataset, flow_name)
     times = [str(item)[:19].replace('T', ' ') for item in
              np.asarray(dataset['time'].values).reshape(-1)]
@@ -639,7 +662,7 @@ def load_inputs(params):
 
     step_hours = _step_hours(times, params.get('timeIntervalHours'))
     prcp_scale = _depth_factor(prcp_attrs.get('units') or params.get('prcpUnit'), step_hours)
-    pet_scale = _depth_factor(prcp_attrs.get('units') or params.get('petUnit') or
+    pet_scale = _depth_factor(pet_attrs.get('units') or params.get('petUnit') or
                               prcp_attrs.get('units'), step_hours)
     flow_unit = str(flow_attrs.get('units') or params.get('flowUnit') or '').strip()
     warnings = []
@@ -993,7 +1016,10 @@ def _date_offset(start_text, days):
         base = datetime.date.fromisoformat(str(start_text)[:10])
     except ValueError:
         raise HydroError('INVALID_INPUT', '日期格式应为 YYYY-MM-DD，收到 %r。' % (start_text,))
-    return (base - datetime.timedelta(days=int(days))).isoformat()
+    try:
+        return (base - datetime.timedelta(days=int(days))).isoformat()
+    except OverflowError as error:
+        raise HydroError('INVALID_INPUT', '预热天数超出这个时段可支持的日期范围。') from error
 
 
 def _index_of(times, date_text):
@@ -1077,7 +1103,7 @@ class _StaticLoader(object):
         return {basin: {'basin_area': area} for basin in self.basin_ids}
 
 
-def _masked_loss(name):
+def _masked_loss(name, invalid_value=1e6):
     """包一层"忽略缺测"的目标函数。
 
     上游直接把观测数组喂给 spotpy 的目标函数；观测里有 NaN 时（缺测在真机数据里很常见，
@@ -1096,12 +1122,12 @@ def _masked_loss(name):
         obs = np.asarray(observation, dtype=float).ravel()
         sim = np.asarray(simulation, dtype=float).ravel()
         if obs.shape != sim.shape:
-            return 1e6
+            return invalid_value
         valid = np.isfinite(obs) & np.isfinite(sim)
         if int(valid.sum()) < 30:
-            return 1e6
+            return invalid_value
         value = float(func(obs[valid], sim[valid]))
-        return value if np.isfinite(value) else 1e6
+        return value if np.isfinite(value) else invalid_value
 
     objective.__name__ = 'masked_%s' % str(name)
     return objective
@@ -1290,7 +1316,7 @@ def _plan_algorithm(preset, algorithm, n_params, eval_seconds, override=None):
 
 
 @contextlib.contextmanager
-def _count_model_calls(calibrate_module):
+def _count_model_calls(calibrate_module, on_evaluation=None):
     """数「模型被真正算了多少次」。
 
     三条算法路径（SCE-UA 经 ``UnifiedSpotSetup.simulation``、GA 与 scipy 直接调）
@@ -1304,7 +1330,10 @@ def _count_model_calls(calibrate_module):
 
     def counted(self, params):
         counter['n'] = counter['n'] + 1
-        return original(self, params)
+        simulated = original(self, params)
+        if on_evaluation is not None:
+            on_evaluation(counter['n'])
+        return simulated
 
     calibrate_module.UnifiedCalibrator.simulate = counted
     try:
@@ -1404,75 +1433,95 @@ def _install_command(package):
     return 'uv pip install --python %s %s' % (sys.executable, package)
 
 
-def op_calibrate(params):
-    model = _assert_model(_require(params, 'model'))
-    train_period = _period(params, 'trainPeriod')
-    test_period = _period(params, 'testPeriod')
-    warmup_requested = int(params.get('warmupLength') or DEFAULT_WARMUP)
-    # numpy 放在参数校验之后 import：没有科学栈时用户应当看到 ENV_NOT_READY/参数错误，
-    # 而不是 INTERNAL「No module named 'numpy'」。
+def _external_adapter():
+    """Resolve the sibling script even with PYTHONSAFEPATH enabled."""
+    import importlib.util
+
+    location = os.path.join(os.path.dirname(__file__), 'external_model.py')
+    spec = importlib.util.spec_from_file_location('_hydrosystem_external_model', location)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _external_call(adapter, operation, *args):
+    try:
+        return operation(*args)
+    except adapter.ContractError as error:
+        raise HydroError(error.code, str(error)) from error
+
+
+def _external_runner(params, inputs, period):
     import numpy as np
 
-    extended_start = _date_offset(train_period[0], warmup_requested)
-    load_period = [extended_start, train_period[1]]
-    params = dict(params)
-    params['period'] = load_period
-    inputs = load_inputs(params)
-    warnings = list(inputs['warnings'])
+    times = np.asarray(inputs['times'], dtype='datetime64[s]')
+    if inputs['stepHours'] != 24 or np.any(np.diff(times) != np.timedelta64(1, 'D')):
+        raise HydroError('INVALID_INPUT', '接入模型需要连续的日步长数据，请选择日数据并补齐缺失日期。')
+    begin, end = _window(inputs, period[0], period[1])
+    if (begin >= end or str(inputs['times'][begin])[:10] != period[0] or
+            str(inputs['times'][end - 1])[:10] != period[1]):
+        raise HydroError('INVALID_INPUT', '数据未覆盖接入模型所需的完整时段，请调整起止日期。')
+    for key, name in [('prcp', '降水'), ('pet', '潜在蒸散')]:
+        values = inputs[key]
+        if not np.isfinite(values).all() or (values < 0).any():
+            raise HydroError('INVALID_INPUT', '%s必须是有限、非负的日序列。' % name)
 
-    warmup_steps = _index_of(inputs['times'], train_period[0])
-    train_begin, train_end = _window(inputs, train_period[0], train_period[1])
-    if train_end - train_begin < MIN_TRAIN_DAYS:
-        raise HydroError(
-            'INVALID_INPUT',
-            '训练期只有 %d 天，至少要 %d 天。' % (train_end - train_begin, MIN_TRAIN_DAYS),
-            {'hint': '把 trainPeriod 放宽，或检查数据集的时间范围。'},
-        )
-    if warmup_steps < MIN_WARMUP_DAYS:
-        raise HydroError(
-            'INVALID_INPUT',
-            '训练期之前只有 %d 天可用于预热（至少要 %d 天）。' % (warmup_steps, MIN_WARMUP_DAYS),
-            {'hint': '把 trainPeriod 起点往后挪，让数据在训练期之前还有足够历史。'},
-        )
-    effective_warmup = min(warmup_requested, warmup_steps)
-    shortened = effective_warmup < warmup_requested
-    if shortened:
-        warnings.append('预热期从 %d 天缩短到 %d 天（数据起点限制）。' % (warmup_requested, effective_warmup))
+    adapter = _external_adapter()
+    model = _external_call(adapter, adapter.ExternalModel, params['externalModel'])
+    if model.details['id'] != params['model']:
+        raise HydroError('INVALID_INPUT', '执行模型和快照的标识不一致。')
+    area = _basin_area_from(params, inputs)
 
-    # 档位 → 本算法的具体参数。预算按秒换算成评估次数，所以要先用这套数据量一次
-    # 单次模拟的耗时；这一步同时把"机器快慢"和"序列长短"都吸收进公式。
-    preset = str(params.get('preset') or DEFAULT_PRESET)
-    algorithm_name = str(params.get('algorithm') or 'SCE_UA')
-    if preset != 'custom' and preset not in PRESETS:
-        raise HydroError(
-            'INVALID_INPUT',
-            'preset 只能是 %s 或 custom，收到 %r。' % ('/'.join(sorted(PRESETS)), preset),
-        )
-    if preset == 'custom' and not params.get('algorithmParams'):
-        raise HydroError(
-            'INVALID_INPUT',
-            'preset=custom 需要同时给 algorithmParams（否则没有可用的算法设置）。',
-            {'hint': '要么去掉 preset（默认走 fast），要么把 rep/ngs 等参数显式写进 algorithmParams。'},
-        )
-    default_config = _model_param_config(model, None)
-    n_params = len(_parameter_names(model, default_config[model]))
-    eval_seconds = _measure_eval_seconds(model, inputs, effective_warmup, inputs['stepHours'])
-    planned_params, plan = _plan_algorithm(
-        preset, algorithm_name, n_params, eval_seconds, params.get('algorithmParams')
+    def simulate(physical, warmup):
+        return _external_call(adapter, model.run, inputs['prcp'], inputs['pet'], area, physical, warmup)
+
+    return adapter, model.details, simulate
+
+
+def _external_bounds(details, overrides):
+    bounds = {item['name']: [item['min'], item['max']] for item in details['parameters']}
+    for name, value in (overrides or {}).items():
+        if name not in bounds:
+            raise HydroError('INVALID_INPUT', '模型清单没有参数 %s。' % name)
+        low, high = _bounds_pair(value, name)
+        minimum, maximum = bounds[name]
+        if low < minimum or high > maximum:
+            raise HydroError('INVALID_INPUT', '参数 %s 的率定范围必须位于模型清单范围内。' % name)
+        bounds[name] = [low, high]
+    return bounds
+
+
+def _fit_external(params, runner, bounds, observed, warmup, output_dir, experiment, config):
+    adapter, details, simulate = runner
+    objective = _masked_loss(str(params.get('loss') or DEFAULT_LOSS), math.inf)
+
+    def scored_simulation(physical):
+        return simulate(physical, warmup)[warmup:warmup + len(observed)]
+
+    planned_params = params['algorithmParams']
+    physical, score, evaluations = _external_call(
+        adapter, adapter.calibrate_sceua, scored_simulation, bounds, observed, objective, planned_params,
+        _evaluation_reporter(params),
     )
-    params['algorithmParams'] = planned_params
+    model = details['id']
+    normalized = {name: (physical[name] - low) / (high - low) for name, (low, high) in bounds.items()}
+    entry = {'best_params': physical, 'best_params_normalized': normalized,
+             'best_params_denormalized': physical, 'objective_value': score}
+    param_config = {model: {'param_name': list(bounds), 'param_range': bounds}}
+    config['model_cfgs']['modelRef'] = params['modelRef']
+    config['training_cfgs']['backend'] = 'spotpy'
+    run_dir = os.path.join(output_dir, experiment)
+    _write_run_configs(run_dir, config, param_config)
+    results_path = os.path.join(run_dir, 'calibration_results.json')
+    with open(results_path, 'w', encoding='utf-8') as handle:
+        json.dump({str(params['basinId']): entry}, handle, ensure_ascii=False, allow_nan=False)
+    return entry, param_config, results_path, evaluations
 
-    flow = inputs['flow'][warmup_steps:train_end]
-    finite = _finite(flow)
-    if finite.size and float(np.nanstd(finite)) == 0.0:
-        raise HydroError(
-            'INVALID_INPUT',
-            '训练期观测流量是常数，率定无意义。',
-            {'hint': '换一个时段或流域；也可以先用 hydro_qc check 看数据。'},
-        )
 
-    output_dir = _staging_dir(params)
-    experiment = 'run'
+def _fit_native(params, model, inputs, effective_warmup, output_dir, experiment, plan):
+    import numpy as np
+
+    algorithm_name = str(params.get('algorithm') or 'SCE_UA')
     # 参数范围必须在**调上游之前**就绪：上游的 UnifiedCalibrator 从
     # training_cfgs['param_range_file'] 取它，取不到就用 MODEL_PARAM_DICT 默认值
     # （我们曾经传了 paramRangeFile 却没进 config，等于用户改的范围被静默忽略）。
@@ -1483,6 +1532,9 @@ def op_calibrate(params):
         params.get('paramRanges'),
         run_dir,
     )
+    param_config = _model_param_config(model, param_range_path)
+    _report_progress(params, 'optimizing', evaluations=0, plannedEvaluations=plan.get('plannedEvaluations'),
+                     warmupSteps=effective_warmup, parameterRanges=param_config[model]['param_range'])
     _StaticLoader.payload = {
         'basinIds': [inputs['basin']],
         'basinArea': _basin_area_from(params, inputs),
@@ -1498,7 +1550,7 @@ def op_calibrate(params):
     try:
         from hydromodel import calibrate as upstream_calibrate
 
-        with _count_model_calls(calibrate_module) as calls:
+        with _count_model_calls(calibrate_module, _evaluation_reporter(params)) as calls:
             upstream_calibrate(config)
         counter = calls
     except HydroError:
@@ -1539,23 +1591,128 @@ def op_calibrate(params):
     if algorithm_name == 'scipy':
         # scipy 的收敛由容差决定，返回体里如实写着；SCE-UA/GA 没有这个字段。
         converged = bool(str(entry.get('convergence') or '') == 'success')
-    normalized = _unwrap_model(entry.get('best_params_normalized') or entry.get('best_params'))
-    physical = _unwrap_model(entry.get('best_params_denormalized') or normalized)
-    raw_params = _unwrap_model(entry.get('best_params'))
-    objective = entry.get('objective_value')
-
-    param_config = _model_param_config(model, param_range_path)
     # 配置文件放在参数范围就绪之后写（上游 save_config 关掉了：我们的目标函数是 callable，
     # YAML 序列化不了）。产物里仍然要有 calibration_config.yaml / param_range.yaml，
     # 用户复现时靠它们。
     _write_run_configs(os.path.join(output_dir, experiment), config, param_config)
-    simulated = _simulate_model(
-        model,
-        inputs,
-        {str(key): float(value) for key, value in physical.items()},
-        effective_warmup,
-        inputs['stepHours'],
+    return entry, param_config, results_path, evaluations, converged
+
+
+def _warmup_length(params, external):
+    value = params.get('warmupLength')
+    # 内置模型沿用现有默认值。接入模型可以声明不需要预热。
+    if external:
+        return int(DEFAULT_WARMUP if value is None else value)
+    return int(value or DEFAULT_WARMUP)
+
+
+def op_calibrate(params):
+    external = params.get('externalModel') is not None
+    model = _require(params, 'model')
+    if not external:
+        _assert_model(model)
+    train_period = _period(params, 'trainPeriod')
+    test_period = _period(params, 'testPeriod')
+    warmup_requested = _warmup_length(params, external)
+    # numpy 放在参数校验之后 import：没有科学栈时用户应当看到 ENV_NOT_READY/参数错误，
+    # 而不是 INTERNAL「No module named 'numpy'」。
+    import numpy as np
+
+    extended_start = _date_offset(train_period[0], warmup_requested)
+    load_period = [extended_start, train_period[1]]
+    params = dict(params)
+    params['period'] = load_period
+    inputs = load_inputs(params)
+    warnings = list(inputs['warnings'])
+
+    warmup_steps = _index_of(inputs['times'], train_period[0])
+    train_begin, train_end = _window(inputs, train_period[0], train_period[1])
+    if train_end - train_begin < MIN_TRAIN_DAYS:
+        raise HydroError(
+            'INVALID_INPUT',
+            '训练期只有 %d 天，至少要 %d 天。' % (train_end - train_begin, MIN_TRAIN_DAYS),
+            {'hint': '把 trainPeriod 放宽，或检查数据集的时间范围。'},
+        )
+    minimum_warmup = warmup_requested if external else MIN_WARMUP_DAYS
+    if warmup_steps < minimum_warmup:
+        raise HydroError(
+            'INVALID_INPUT',
+            '训练期之前只有 %d 天可用于预热（至少要 %d 天）。' % (warmup_steps, minimum_warmup),
+            {'hint': '把 trainPeriod 起点往后挪，让数据在训练期之前还有足够历史。'},
+        )
+    effective_warmup = min(warmup_requested, warmup_steps)
+    shortened = effective_warmup < warmup_requested
+    if shortened:
+        warnings.append('预热期从 %d 天缩短到 %d 天（数据起点限制）。' % (warmup_requested, effective_warmup))
+
+    # 档位 → 本算法的具体参数。预算按秒换算成评估次数，所以要先用这套数据量一次
+    # 单次模拟的耗时；这一步同时把"机器快慢"和"序列长短"都吸收进公式。
+    preset = str(params.get('preset') or DEFAULT_PRESET)
+    algorithm_name = str(params.get('algorithm') or 'SCE_UA')
+    if preset != 'custom' and preset not in PRESETS:
+        raise HydroError(
+            'INVALID_INPUT',
+            'preset 只能是 %s 或 custom，收到 %r。' % ('/'.join(sorted(PRESETS)), preset),
+        )
+    if preset == 'custom' and not params.get('algorithmParams'):
+        raise HydroError(
+            'INVALID_INPUT',
+            'preset=custom 需要同时给 algorithmParams（否则没有可用的算法设置）。',
+            {'hint': '要么去掉 preset（默认走 fast），要么把 rep/ngs 等参数显式写进 algorithmParams。'},
+        )
+    if external:
+        if algorithm_name != 'SCE_UA' or params.get('paramRangeFile') is not None:
+            raise HydroError('INVALID_INPUT', '接入模型使用 SCE-UA，参数范围请通过 paramRanges 调整。')
+        runner = _external_runner(params, inputs, train_period)
+        bounds = _external_bounds(runner[1], params.get('paramRanges'))
+        n_params = len(bounds)
+        started = time.perf_counter()
+        runner[2]({key: low + (high - low) / 2 for key, (low, high) in bounds.items()}, effective_warmup)
+        eval_seconds = time.perf_counter() - started
+    else:
+        default_config = _model_param_config(model, None)
+        n_params = len(_parameter_names(model, default_config[model]))
+        eval_seconds = _measure_eval_seconds(model, inputs, effective_warmup, inputs['stepHours'])
+    planned_params, plan = _plan_algorithm(
+        preset, algorithm_name, n_params, eval_seconds, params.get('algorithmParams')
     )
+    params['algorithmParams'] = planned_params
+
+    flow = inputs['flow'][warmup_steps:train_end]
+    finite = _finite(flow)
+    if external and finite.size < 30:
+        raise HydroError('INVALID_INPUT', '训练期至少需要 30 个有效的观测流量值。')
+    if finite.size and float(np.nanstd(finite)) == 0.0:
+        raise HydroError(
+            'INVALID_INPUT',
+            '训练期观测流量是常数，率定无意义。',
+            {'hint': '换一个时段或流域；也可以先用 hydro_qc check 看数据。'},
+        )
+
+    output_dir = _staging_dir(params)
+    experiment = 'run'
+    if external:
+        if preset == 'custom':
+            plan['plannedEvaluations'] = int(planned_params['rep'])
+        _report_progress(params, 'optimizing', evaluations=0, plannedEvaluations=plan.get('plannedEvaluations'),
+                         warmupSteps=effective_warmup, parameterRanges=bounds)
+        config = _calibration_config(params, inputs, effective_warmup, output_dir, experiment)
+        entry, param_config, results_path, evaluations = _fit_external(
+            params, runner, bounds, flow, effective_warmup, output_dir, experiment, config,
+        )
+        converged = None
+    else:
+        entry, param_config, results_path, evaluations, converged = _fit_native(
+            params, model, inputs, effective_warmup, output_dir, experiment, plan,
+        )
+    _report_progress(params, 'writing', evaluations=evaluations)
+    normalized = _unwrap_model(entry.get('best_params_normalized') or entry.get('best_params'))
+    physical = _unwrap_model(entry.get('best_params_denormalized') or normalized)
+    raw_params = _unwrap_model(entry.get('best_params'))
+    objective = entry.get('objective_value')
+    physical = {str(key): float(value) for key, value in physical.items()}
+    simulated = (runner[2](physical, effective_warmup) if external else
+                 _simulate_model(model, inputs, physical, effective_warmup, inputs['stepHours']))
     observed_train = inputs['flow'][warmup_steps:train_end]
     simulated_train = simulated[warmup_steps:train_end]
     metric_names = ['NSE', 'KGE', 'RMSE', 'Bias', 'ubRMSE', 'Corr', 'R2', 'FHV', 'FLV']
@@ -1585,6 +1742,7 @@ def op_calibrate(params):
     contract = {
         'schemaVersion': 1,
         'model': model,
+        **({'modelRef': params['modelRef']} if external else {}),
         'algorithm': algorithm_name,
         'preset': preset,
         'basinId': inputs['basin'],
@@ -1613,14 +1771,8 @@ def op_calibrate(params):
         'evaluationBudget': dict(plan, evaluations=evaluations, converged=converged,
                                  algorithmParams=dict(planned_params)),
     }
-    payload_files = _flatten_artifacts(params, [
-        os.path.join(output_dir, 'calibration.json') if os.path.exists(os.path.join(output_dir, 'calibration.json')) else None,
-        series,
-        results_path,
-        os.path.join(output_dir, experiment, 'calibration_config.yaml'),
-        os.path.join(output_dir, experiment, 'param_range.yaml'),
-    ])
-
+    if external and params.get('basinArea') is not None:
+        contract['basinArea'] = params['basinArea']
     contract_path = os.path.join(output_dir, 'calibration.json')
     with open(contract_path + '.partial', 'w', encoding='utf-8') as handle:
         json.dump(contract, handle, ensure_ascii=False, indent=2, default=str)
@@ -1754,6 +1906,8 @@ def _load_for_period(params, period):
 def _physical_params(params, inputs):
     explicit = params.get('parameters')
     if isinstance(explicit, dict) and explicit:
+        if params.get('externalModel') is not None:
+            return explicit
         return {str(key): float(value) for key, value in explicit.items()}
     calibration = params.get('fromCalibration')
     if not calibration or not os.path.exists(str(calibration)):
@@ -1764,6 +1918,8 @@ def _physical_params(params, inputs):
         )
     with open(str(calibration), 'r', encoding='utf-8') as handle:
         payload = json.load(handle)
+    if payload.get('modelRef') != params.get('modelRef'):
+        raise HydroError('INVALID_INPUT', '率定产物中的模型版本与当前快照不一致。')
     best = payload.get('bestParams') or payload.get('best_params_denormalized') or {}
     if not best and isinstance(payload, dict):
         # 上游 calibration_results.json 按流域平铺：{"01052500": {best_params_denormalized: {model: {...}}}}
@@ -1782,13 +1938,16 @@ def _physical_params(params, inputs):
 
 
 def op_simulate(params):
-    model = _assert_model(_require(params, 'model'))
+    external = params.get('externalModel') is not None
+    model = _require(params, 'model')
+    if not external:
+        _assert_model(model)
     # period 可省略：用率定结果的测试期兜底（evaluate 的默认行为）。
     if params.get('period'):
         period = _period(params, 'period')
     else:
         period = _period_from_calibration(params, 'period')
-    warmup_requested = int(params.get('warmupLength') or DEFAULT_WARMUP)
+    warmup_requested = _warmup_length(params, external)
     import numpy as np
 
     scoped = dict(params)
@@ -1796,10 +1955,15 @@ def op_simulate(params):
     inputs = load_inputs(scoped)
     warnings = list(inputs['warnings'])
     warmup_steps = _index_of(inputs['times'], period[0])
-    if warmup_steps < 1:
+    if external and warmup_steps < warmup_requested:
+        raise HydroError('INVALID_INPUT', '模拟开始日前缺少所请求的预热数据。')
+    if warmup_requested > 0 and warmup_steps < 1:
         warnings.append('时段起点之前没有数据，模型按 0 天预热运行（结果可能偏差）。')
     physical = _physical_params(params, inputs)
-    simulated = _simulate_model(model, inputs, physical, warmup_steps, inputs['stepHours'])
+    if external:
+        simulated = _external_runner(params, inputs, period)[2](physical, warmup_steps)
+    else:
+        simulated = _simulate_model(model, inputs, physical, warmup_steps, inputs['stepHours'])
     begin, end = _window(inputs, period[0], period[1])
     times = inputs['times'][begin:end]
     simulated_window = simulated[begin:end]
@@ -1976,6 +2140,11 @@ def _execute(params):
         return op_simulate(params)
     if operation == 'evaluate':
         return op_evaluate(params)
+    if operation in ('prepareExternalModel', 'probeExternalModel'):
+        adapter = _external_adapter()
+        if operation == 'prepareExternalModel':
+            return {'data': _external_call(adapter, adapter.prepare, params['files'])}
+        return {'data': _external_call(adapter, adapter.probe, params['externalModel'])}
     raise HydroError(
         'INVALID_INPUT',
         '未知 op：%r（只支持 %s）。' % (operation, ' / '.join(OPS)),

@@ -23,6 +23,7 @@
 import { isAbsolute, join } from 'node:path'
 
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
+import { datasetSurveyTool, SURVEY_ACTIONS } from '../../../data/dataset-survey.js'
 import {
   DATASET_KINDS,
   actionsForReader,
@@ -69,7 +70,7 @@ function selfMadeLayoutReaders() {
 
 /** 合法 action（顺序即文档顺序：登记 → 下载 → 建模板 → 查 → 体检 → 移除）。 */
 export const DATASET_ACTIONS = Object.freeze(
-  /** @type {const} */ (['register_local', 'download', 'create_template', 'list', 'status', 'remove']),
+  /** @type {const} */ (['register_local', 'download', 'create_template', 'list', 'status', 'remove', ...SURVEY_ACTIONS]),
 )
 
 /**
@@ -83,6 +84,10 @@ export const DATASET_CONCURRENCY = Object.freeze({
   list: true,
   status: true,
   remove: false,
+  size: true,
+  basin_map: false,
+  check_integrity: false,
+  check_usability: false,
 })
 
 /**
@@ -210,6 +215,7 @@ export async function handleDatasetAction(args, deps) {
   if (action === 'remove') return removeAction(params, deps)
   if (action === 'create_template') return createTemplateAction(params, deps)
   if (action === 'download') return downloadAction(params, deps)
+  if (SURVEY_ACTIONS.includes(action)) return datasetSurveyTool(action, params, deps)
   return registerLocalAction(params, deps)
 }
 
@@ -221,6 +227,7 @@ export async function handleDatasetAction(args, deps) {
  * @property {any} io - io 契约（`io.fs.*`）。
  * @property {(script: string, payload: unknown, options?: Record<string, unknown>) => Promise<{data: any}>} [invoke]
  *   调用 Python 脚本（仅 `download` 用）；缺省时 `download` 报 ENV_NOT_READY。
+ * @property {any} [artifacts]
  */
 
 /* ------------------------------------------------------------------ *

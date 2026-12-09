@@ -1,0 +1,458 @@
+"""Offline geometry and basin-by-basin data checks for the data workbench."""
+
+import csv
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+VARS = ('precipitation', 'potential_evapotranspiration', 'streamflow')
+CSV_READERS = ('selfmade', 'longterm')
+ID_KEYS = ('basin_id', 'gauge_id', 'gage_id', 'station_id', 'hru_id', 'catchment_id', 'station', 'gauge', 'staid',
+           'stationid', 'gaugeid', 'gageid', 'catch_id', 'basin', 'id')
+CAMELS_PREFIX = 'basin_timeseries_v1p2_metForcing_obsFlow/basin_dataset_public_v1p2'
+CAMELS_SHAPE = 'basin_set_full_res/HCDN_nhru_final_671.shp'
+CAMELS_PRODUCTS = ('daymet', 'maurer', 'nldas')
+
+
+def _file(path):
+    return path.is_file() and path.stat().st_size > 0
+
+
+def _camels_root(root):
+    nested = root / 'CAMELS_US'
+    return nested if (nested / 'camels_name.txt').is_file() or (nested / CAMELS_PREFIX).is_dir() else root
+
+
+def _csv_rows(path, delimiter=','):
+    if not _file(path):
+        return
+    with path.open(encoding='utf-8-sig', newline='') as handle:
+        yield from csv.DictReader(handle, delimiter=delimiter)
+
+
+def _id(row, camels=False):
+    value = next((row[key] for key in ID_KEYS if row.get(key) not in (None, '')), None)
+    value = str(value).strip() if value is not None else ''
+    return value.zfill(8) if camels and value.isdigit() else value
+
+
+def _number(value):
+    try:
+        value = float(value)
+        return value if math.isfinite(value) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _xy(lon, lat):
+    lon, lat = _number(lon), _number(lat)
+    if lon is not None and lat is not None and -180 <= lon <= 180 and -90 <= lat <= 90:
+        return [round(lon, 5), round(lat, 5)]
+    return None
+
+
+def _value(row, keys):
+    return next((row[key] for key in keys if row.get(key) not in (None, '')), None)
+
+
+def _attributes(row, local_area=False):
+    name = _value(row, ('gauge_name', 'station_name', 'basin_name', 'name'))
+    area = _number(_value(row, ('area_gages2', 'area_km2', 'area_geospa_fabric', 'catchment_area')))
+    if area is None and local_area:
+        area = _number(row.get('area'))
+    lon = _value(row, ('gauge_lon', 'gauge_longitude', 'gage_lon', 'station_lon', 'longitude', 'lon', 'lon_cen', 'gauge_long'))
+    lat = _value(row, ('gauge_lat', 'gauge_latitude', 'gage_lat', 'station_lat', 'latitude', 'lat', 'lat_cen'))
+    return {key: value for key, value in {
+        'name': str(name)[:200] if name is not None else None, 'area': area if area and area > 0 else None,
+        'point': _xy(lon, lat),
+    }.items() if value is not None}
+
+
+def _geodata_files(root):
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name.lower() not in {
+            '__macosx', 'timeseries', 'time_series', 'usgs_streamflow', 'shapefiles', 'basin_mean_forcing',
+        } and not name.lower().startswith(('basin_timeseries', 'model_output')))
+        if len(Path(directory).relative_to(root).parts) >= 4:
+            dirs.clear()
+        for name in sorted(files):
+            path = Path(directory) / name
+            if path.suffix.lower() in ('.shp', '.geojson') and _file(path) and path.is_relative_to(root):
+                yield path
+
+
+def _source_geometry(path):
+    import shapefile
+    from pyproj import CRS, Transformer
+    from shapely.geometry import shape
+    from shapely.ops import transform
+
+    if path.suffix.lower() == '.geojson':
+        if path.stat().st_size > 64 * 1024 * 1024:
+            return
+        document = json.loads(path.read_text(encoding='utf-8-sig'))
+        if document.get('type') != 'FeatureCollection' or document.get('crs'):
+            return
+        for feature in document['features']:
+            if feature.get('geometry'):
+                yield {'id': feature.get('id'), **(feature.get('properties') or {})}, shape(feature['geometry'])
+        return
+
+    projection = path.with_suffix('.prj')
+    if not _file(projection):
+        return
+    transformer = Transformer.from_crs(CRS.from_wkt(projection.read_text(encoding='utf-8-sig')),
+                                      'EPSG:4326', always_xy=True)
+    with shapefile.Reader(str(path)) as reader:
+        for item in reader.iterShapeRecords():
+            row = item.record.as_dict()
+            raw = item.shape
+            if raw.shapeType == shapefile.NULL:
+                continue
+            geometry = shape(raw.__geo_interface__)
+            yield row, transform(transformer.transform, geometry)
+
+
+def basin_map(params):
+    root = Path(params['uri'])
+    camels = params['reader'] == 'camels_us'
+    base = _camels_root(root) if camels else root
+    features = {}
+    sources = []
+    tables = [(base / name, ';') for name in ('camels_name.txt', 'camels_topo.txt')] if camels else [
+        (base / 'attributes' / 'attributes.csv', ','), (base / 'attributes.csv', ','),
+    ]
+    if not camels:
+        tables.extend((path, ';' if path.suffix == '.txt' else ',') for path in sorted(base.glob('camels_*'))
+                      if path.suffix in ('.txt', '.csv') and any(word in path.stem for word in ('topo', 'name', 'location')))
+        if params['reader'] == 'camels_gb':
+            tables.extend((path, ',') for path in base.glob('**/CAMELS_GB_location_attributes.csv'))
+    for path, delimiter in tables:
+        try:
+            for row in _csv_rows(path, delimiter):
+                row = {key.lower(): value for key, value in row.items() if key}
+                basin = _id(row, camels)
+                if basin:
+                    features.setdefault(basin, {'id': basin}).update(_attributes(row, params['reader'] in CSV_READERS))
+            if _file(path):
+                sources.append(path.name)
+        except (OSError, UnicodeError, csv.Error):
+            continue
+
+    missing_geometry = set(features)
+    paths = [base / CAMELS_SHAPE] if camels else _geodata_files(base)
+    for path in paths:
+        if not _file(path):
+            continue
+        added = False
+        try:
+            for row, geometry in _source_geometry(path):
+                row = {key.lower(): value for key, value in row.items()}
+                basin = _id(row, camels)
+                if not basin or geometry.is_empty or (missing_geometry and basin not in missing_geometry):
+                    continue
+                if not missing_geometry and not any(word in path.name.lower() for word in
+                                                    ('basin', 'catchment', 'watershed', 'station', 'gauge', 'gage')):
+                    continue
+                feature = features.setdefault(basin, {'id': basin})
+                attributes = _attributes(row)
+                for key, value in attributes.items():
+                    feature.setdefault(key, value)
+                if geometry.geom_type == 'Point' and not feature.get('point'):
+                    position = _xy(geometry.x, geometry.y)
+                    if position:
+                        feature['point'] = position
+                        added = True
+                if geometry.geom_type not in ('Polygon', 'MultiPolygon') or feature.get('polygons'):
+                    continue
+                # Generalize below display resolution, keeping each basin's original outline and holes.
+                simplified = geometry.simplify(0.002 if camels else 0.001, preserve_topology=True)
+                polygons = simplified.geoms if simplified.geom_type == 'MultiPolygon' else [simplified]
+                outlines = []
+                for polygon in polygons:
+                    rings = []
+                    for ring in (polygon.exterior, *polygon.interiors):
+                        values = [_xy(x, y) for x, y, *_ in ring.coords]
+                        if len(values) >= 4 and all(values):
+                            rings.append(values)
+                    if rings:
+                        outlines.append(rings)
+                if outlines:
+                    feature['polygons'] = outlines
+                    if not feature.get('point'):
+                        point = simplified.representative_point()
+                        feature['point'] = _xy(point.x, point.y)
+                    added = True
+        except (OSError, ValueError, RuntimeError, ImportError):
+            pass
+        except Exception as error:
+            # A malformed layer does not invalidate trusted points or any other layer.
+            ops._diag('流域图层 %s 无法读取：%s' % (path.name, error))
+        if added:
+            sources.append(path.name)
+    return {'sources': sources, 'features': [feature for feature in features.values()
+                                             if feature.get('point') or feature.get('polygons')]}, []
+
+
+def _named_files(directory, suffix):
+    paths = sorted(directory.glob('*/*' + suffix))
+    result = {}
+    for path in paths:
+        if _file(path):
+            result.setdefault(path.name.removesuffix(suffix), path)
+    return result
+
+
+def _camels_inventory(base):
+    folder = base / CAMELS_PREFIX
+    products = {
+        'streamflow': _named_files(folder / 'usgs_streamflow', '_streamflow_qc.txt'),
+    }
+    for product in CAMELS_PRODUCTS:
+        products['forcing/' + product] = _named_files(folder / 'basin_mean_forcing' / product,
+                                                       '_lump_' + ('cida' if product == 'daymet' else product) + '_forcing_leap.txt')
+        directory = base / ('basin_timeseries_v1p2_modelOutput_' + product)
+        products['model-output/' + product] = _named_files(
+            directory / ('model_output_' + product) / 'model_output' / 'flow_timeseries' / product,
+            '_05_model_output.txt',
+        )
+    return products
+
+
+def _camels_ids(base):
+    return sorted({_id({str(key).lower(): value for key, value in row.items()}, True)
+                   for row in _csv_rows(base / 'camels_name.txt', ';')} - {''})
+
+
+def _safe_id(basin):
+    return basin not in ('', '.', '..') and not any(char in basin for char in ('/', '\\', '\x00'))
+
+
+def _local_catalog(root, params):
+    ids = sorted({_id({str(key).lower(): value for key, value in row.items()})
+                  for row in _csv_rows(root / 'attributes' / 'attributes.csv')} - {''})
+    units = params.get('timeUnits') or sorted(path.name for path in (root / 'timeseries').glob('*') if path.is_dir())
+    return ids, units
+
+
+def integrity(params):
+    root = Path(params['uri'])
+    missing = []
+    if params['reader'] == 'camels_us':
+        base = _camels_root(root)
+        ids = _camels_ids(base)
+        expected = 671  # NCAR CAMELS US, 671 published watershed boundaries and attribute records.
+        present = len(ids)
+        inventory = _camels_inventory(base)
+        for name in ('name', 'topo', 'clim', 'hydro', 'soil', 'geol', 'vege'):
+            relative = 'camels_%s.txt' % name
+            attribute_ids = {_id(row, True) for row in _csv_rows(base / relative, ';')}
+            if not _file(base / relative):
+                missing.append(relative)
+            elif ids:
+                missing.extend('%s · %s' % (relative, basin) for basin in ids if basin not in attribute_ids)
+        for extension in ('.shp', '.shx', '.dbf', '.prj'):
+            path = Path(CAMELS_SHAPE).with_suffix(extension)
+            if not _file(base / path):
+                missing.append(path.as_posix())
+        for group, available in inventory.items():
+            if not available:
+                missing.append(group)
+            else:
+                missing.extend('%s · %s' % (group, basin) for basin in ids if basin not in available)
+        scope = 'camels-us'
+    elif params['reader'] in CSV_READERS:
+        ids, units = _local_catalog(root, params)
+        expected = len(ids) if ids else None
+        present = 0
+        if not ids:
+            missing.append('attributes/attributes.csv · basin_id')
+        if not units:
+            missing.append('timeseries/<timeUnit>')
+        for unit in units:
+            path = root / 'timeseries' / (unit + '_units_info.json')
+            try:
+                units_info = json.loads(path.read_text(encoding='utf-8-sig'))
+                if not isinstance(units_info, dict) or not units_info:
+                    missing.append('timeseries/' + path.name)
+            except (OSError, ValueError):
+                missing.append('timeseries/' + path.name)
+        for basin in ids:
+            absent = [unit for unit in units if not _safe_id(basin) or
+                      not _file(root / 'timeseries' / unit / (basin + '.csv'))]
+            missing.extend('timeseries/%s/%s.csv' % (unit, basin) for unit in absent)
+            present += int(bool(units) and not absent)
+        scope = 'local'
+    else:
+        return {'status': 'unverified', 'scope': 'release-unknown', 'expected': None,
+                'present': None, 'missing': [], 'missingCount': 0}, []
+    status = 'incomplete' if missing or expected != present else 'complete'
+    return {'status': status, 'scope': scope, 'expected': expected, 'present': present,
+            'missing': missing, 'missingCount': len(missing)}, []
+
+
+def _date_index(frame, columns):
+    import pandas as pd
+    frame.index = pd.DatetimeIndex(pd.to_datetime(
+        dict(zip(('year', 'month', 'day'), (frame[column] for column in columns))), errors='coerce'))
+    return frame
+
+
+def _read_camels_series(basin, inventory):
+    import pandas as pd
+
+    flow_path = inventory['streamflow'].get(basin)
+    rain_path = inventory['forcing/daymet'].get(basin)
+    pet_path = inventory['model-output/daymet'].get(basin)
+    if not (flow_path and rain_path and pet_path):
+        return None, [key for key, path in zip(VARS, (rain_path, pet_path, flow_path)) if not path]
+    flow = pd.read_csv(flow_path, sep=r'\s+', header=None, usecols=[1, 2, 3, 4])
+    rain = pd.read_csv(rain_path, sep=r'\s+', skiprows=3, usecols=['Year', 'Mnth', 'Day', 'prcp(mm/day)'])
+    pet = pd.read_csv(pet_path, sep=r'\s+', usecols=['YR', 'MNTH', 'DY', 'PET'])
+    return [
+        _date_index(rain, ['Year', 'Mnth', 'Day'])['prcp(mm/day)'],
+        _date_index(pet, ['YR', 'MNTH', 'DY'])['PET'],
+        _date_index(flow, [1, 2, 3])[4],
+    ], []
+
+
+def _measure(series, freq, period):
+    import numpy as np
+    import pandas as pd
+
+    cleaned = []
+    duplicate = invalid_time = out_of_order = 0
+    for data in series:
+        invalid_time += int(data.index.isna().sum())
+        data = data.loc[~data.index.isna()]
+        duplicate += int(data.index.duplicated().sum())
+        out_of_order += int((data.index[1:] < data.index[:-1]).sum())
+        data = data.loc[~data.index.duplicated(keep='first')].sort_index()
+        values, _ = ops.mask_sentinels(pd.to_numeric(data, errors='coerce').to_numpy())
+        cleaned.append(pd.Series(values, index=data.index))
+    if not all(len(data) for data in cleaned):
+        return {'status': 'blocked', 'reason': 'empty'}
+    if period:
+        start, end = map(pd.Timestamp, period)
+        if freq in ('h', '3h'):
+            end += pd.Timedelta(hours=23)
+    else:
+        start = max(data.index.min() for data in cleaned)
+        end = min(data.index.max() for data in cleaned)
+    if start > end:
+        return {'status': 'blocked', 'reason': 'empty'}
+    # Retain the actual tick alignment for multi-day and monthly readers when no grid was requested.
+    index = pd.date_range(start, end, freq=freq)
+    if not len(index) or len(index) > 2_000_000:
+        return {'status': 'blocked', 'reason': 'time-grid'}
+    arrays = np.stack([data.reindex(index).to_numpy() for data in cleaned])
+    off_grid = sum(len(data.loc[start:end].index.difference(index)) for data in cleaned)
+    finite = np.isfinite(arrays)
+    negative = finite & (arrays < 0)
+    valid = finite & ~negative
+    paired = int(valid.all(axis=0).sum())
+    days = (end - start).days + 1
+    status = 'blocked' if paired == 0 else 'review' if (
+        not valid.all() or duplicate or invalid_time or out_of_order or off_grid or (freq == 'D' and days < 365)
+    ) else 'ready'
+    return {'status': status, 'window': [start.date().isoformat(), end.date().isoformat()], 'steps': len(index),
+            'usableSteps': paired, 'missing': dict(zip(VARS, map(int, (~finite).sum(axis=1)))),
+            'negative': dict(zip(VARS, map(int, negative.sum(axis=1)))),
+            'duplicate': duplicate, 'invalidTime': invalid_time, 'outOfOrder': out_of_order, 'offGrid': off_grid}
+
+
+def usability(params):
+    import pandas as pd
+
+    root = Path(params['uri'])
+    reader = params['reader']
+    period = params.get('timeRange')
+    results = []
+    loaders = []
+    if reader == 'camels_us':
+        base = _camels_root(root)
+        inventory = _camels_inventory(base)
+        # The reader excludes three stations outside its supported CAMELS-US release.
+        ids = sorted(set(_camels_ids(base)) | (set(inventory['streamflow']) -
+                                             {'06775500', '06846500', '09535100'}))
+        loaders.append(('1D', ids, lambda basin: _read_camels_series(basin, inventory)))
+    elif reader in CSV_READERS:
+        ids, units = _local_catalog(root, params)
+        for unit in units:
+            def load(basin, unit=unit):
+                if not _safe_id(basin):
+                    raise ValueError('Invalid basin identifier')
+                data = pd.read_csv(root / 'timeseries' / unit / (basin + '.csv'))
+                columns = [name for name in VARS if name not in data.columns]
+                if columns:
+                    return None, columns
+                data.index = pd.DatetimeIndex(pd.to_datetime(data['time'], errors='coerce', utc=True)).tz_convert(None)
+                return [data[name] for name in VARS], []
+            loaders.append((unit, ids, load))
+    else:
+        obj = ops._construct_reader(params)
+        if not hasattr(obj, 'read_object_ids') or not hasattr(obj, 'read_ts_xrdataset'):
+            return {'status': 'unverified', 'reason': 'reader', 'total': 0, 'results': []}, []
+        ids = sorted(set(ops._all_object_ids(obj)))
+        selection = period or ops._dataset_coverage(obj)
+        if not selection:
+            return {'status': 'unverified', 'reason': 'time-range', 'total': len(ids), 'results': []}, []
+        for unit in params.get('timeUnits') or ['1D']:
+            def load(basin, unit=unit):
+                raw = ops._series_read_one({**params, 'gageIds': [basin], 'variables': list(VARS),
+                                            'timeRange': selection, 'timeUnit': unit}, 'read_ts', reader, obj)
+                datasets = ops._as_unit_map(raw, unit)
+                dataset = datasets.get(unit)
+                if dataset is None and len(datasets) == 1:
+                    dataset = next(iter(datasets.values()))
+                if dataset is None:
+                    return None, list(VARS)
+                missing = [name for name in VARS if name not in dataset]
+                if missing:
+                    return None, missing
+                time_key = ops._time_dim(dataset)
+                if not time_key:
+                    raise ValueError('Missing time coordinate')
+                index = pd.DatetimeIndex(dataset[time_key].values)
+                return [pd.Series(dataset[name].values.reshape(-1), index=index) for name in VARS], []
+            loaders.append((unit, ids, load))
+
+    by_basin = {}
+    intervals = {'1D': 'D', '1h': 'h', '3h': '3h', '8D': '8D', '1M': 'MS'}
+    for unit, ids, load in loaders:
+        for basin in ids:
+            by_basin.setdefault(basin, []).append((unit, intervals.get(unit), load))
+    total = len(by_basin)
+    last_report = float('-inf')
+    counts = dict.fromkeys(('ready', 'review', 'blocked'), 0)
+    for checked, (basin, checks) in enumerate(by_basin.items()):
+        clock = time.monotonic()
+        if clock - last_report >= 1.5:
+            _progress(checked, total)
+            last_report = clock
+        statuses = []
+        for unit, freq, load in checks:
+            try:
+                series, missing = load(basin)
+                if missing:
+                    row = {'status': 'blocked', 'reason': 'variables', 'missingVariables': missing}
+                elif freq is None:
+                    row = {'status': 'blocked', 'reason': 'time-grid'}
+                else:
+                    row = _measure(series, freq, period)
+            except Exception as error:
+                row = {'status': 'blocked', 'reason': 'read', 'message': str(error)[:240]}
+            statuses.append(row['status'])
+            results.append({'id': basin, 'unit': unit, **row})
+        status = 'blocked' if 'blocked' in statuses else 'review' if 'review' in statuses else 'ready'
+        counts[status] += 1
+    _progress(total, total)
+    return {'status': 'checked' if total else 'unverified', 'total': total, 'counts': counts,
+            'variables': list(VARS), 'timeRange': period, 'results': results}, []
+
+
+def _progress(done, total):
+    print('HYDRO_DATA_AUDIT ' + json.dumps({'done': done, 'total': total}), file=sys.stderr, flush=True)

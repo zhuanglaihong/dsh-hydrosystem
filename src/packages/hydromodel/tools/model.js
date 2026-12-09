@@ -37,6 +37,7 @@ import {
  * @property {{status?: () => Promise<unknown>}} env
  * @property {{python?: string, script?: string}} paths
  * @property {(call: {python?: string, script: string, params: Record<string, unknown>, options?: Record<string, unknown>}) => Promise<{data?: unknown, warnings?: unknown}>} [invokePython]
+ * @property {ReturnType<typeof import('../external-models.js').createExternalModels>} [externalModels]
  */
 
 /* ------------------------------------------------------------------ *
@@ -80,6 +81,8 @@ const LIST_BRANCH = {
         additionalProperties: false,
         properties: {
           id: { type: 'string', required: true, description: '模型 id，直接用于 hydro_calibrate 的 model。' },
+          modelRef: { type: 'string', description: '已接入模型的版本快照。' },
+          version: { type: 'string' },
           nParams: { ...NULLABLE_INTEGER, required: true, description: '参数个数；不可率定的模型为 null。' },
           calibratable: { type: 'boolean', required: true, description: '能否直接率定。' },
           excludedReason: { ...NULLABLE_STRING, required: true, description: '不可率定的原因；可率定时为 null。' },
@@ -124,6 +127,8 @@ const DESCRIBE_BRANCH = {
   properties: {
     ...commonBranch('describe'),
     model: { type: 'string', required: true },
+    modelRef: { type: 'string' },
+    version: { type: 'string' },
     nParams: { ...NULLABLE_INTEGER, required: true },
     calibratable: { type: 'boolean', required: true },
     excludedReason: { ...NULLABLE_STRING, required: true },
@@ -134,6 +139,7 @@ const DESCRIBE_BRANCH = {
         additionalProperties: false,
         properties: {
           name: { type: 'string', required: true },
+          unit: { type: 'string' },
           min: { type: 'number', required: true },
           max: { type: 'number', required: true },
         },
@@ -196,6 +202,7 @@ export function createModelToolDefinition(deps) {
         type: 'string',
         description: 'describe 必填：模型 id（见 list 返回的 models[].id，例如 xaj / gr4j）。',
       },
+      modelRef: { type: 'string', description: 'describe 时可指定已接入模型的完整快照标识。' },
     },
     output: {
       schema: { oneOf: [LIST_BRANCH, DESCRIBE_BRANCH, CHECK_BRANCH] },

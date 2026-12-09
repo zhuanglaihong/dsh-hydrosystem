@@ -1,7 +1,7 @@
 {
   "name": "dsh-hydrosystem",
-  "version": "0.1.1",
-  "description": "Hydrology toolkit for DeepSeek Harness: data inspection, simulation diagnostics, hydro-meteorological plots, unit conversion, and a reusable artifact library organized by dataset and basin.",
+  "version": "0.0.1",
+  "description": "Hydrology Workbench preview for DeepSeek Harness: basin maps, dataset checks, time-series analysis, model calibration and reusable artifacts.",
   "type": "module",
   "license": "MIT",
   "main": "src/index.js",
@@ -13,12 +13,21 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "src",
+    "src/**/*.js",
+    "src/**/*.py",
+    "src/skills/hydrosystem/SKILL.md",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "docs",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "docs/TOOLS-DATA.md",
+    "docs/ARCHITECTURE.md",
+    "docs/SELF-MADE-DATASET.md",
+    "docs/MODEL-ONBOARDING.md",
+    "docs/REUSE.md",
+    "examples/model-onboarding/*.py",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
@@ -73,5 +82,10 @@
     "@deepseek-ai/schemastery": {
       "optional": true
     }
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhuanglaihong/dsh-hydrosystem.git"
+  },
+  "icon": "./icon.svg"
 }

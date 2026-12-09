@@ -659,10 +659,10 @@ test('TC-17-20 核查：确定性程序就地跑，不开会话', () => {
   assert.equal(zh.inspectNever.includes('新对话'), false, '核查结果不该出现在新对话里')
   assert.equal('inspectPrompt' in zh, false, '核查提示词已删除')
 
-  // 按钮必须真的调确定性核查端点，而不是把提示词交给会话。
-  assert.match(SOURCE, /props\.check\.run\(current\.id\)/)
-  assert.match(SOURCE, /apiPost\('\/check'/)
-  assert.match(SOURCE, /function useCheck/)
+  assert.equal(zh.dataRunUsability, '核查全部流域')
+  assert.match(SOURCE, /apiPost\('\/dataset-audit-start'/)
+  assert.match(SOURCE, /h\('progress',/)
+  assert.match(zh.dataAuditProgress, /\{done\}\/\{total\}/)
   assert.match(SOURCE, /function CheckResult/)
   assert.match(SOURCE, /function normalizeCheck/)
   assert.doesNotMatch(SOURCE, /inspectPrompt/)

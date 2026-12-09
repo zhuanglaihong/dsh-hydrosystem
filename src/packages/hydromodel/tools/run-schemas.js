@@ -60,6 +60,7 @@ const DATASET_PROPERTY = {
   ...STRING,
   description: '已登记的数据集 id（用 hydro_dataset list 查看）。率定的数据从它读，不走会话文件。',
 }
+const MODEL_REF = { ...STRING, description: '已接入模型的完整快照标识，见 hydro_model list。' }
 
 /** 参数表：`hydro_calibrate`。 */
 export function calibrateParameters() {
@@ -67,9 +68,9 @@ export function calibrateParameters() {
     model: {
       ...STRING,
       enum: CALIBRATABLE_MODEL_IDS,
-      description: '要率定的模型。用 hydro_model {action:"list"} 看全部；这里只列可率定的 10 个。',
-      required: true,
+      description: '内置模型 id。使用已接入模型时传 modelRef。',
     },
+    modelRef: MODEL_REF,
     dataset: { ...DATASET_PROPERTY, required: true },
     basinId: {
       ...STRING,
@@ -132,6 +133,7 @@ const COMMON_RUN_OUTPUT = {
   action: { ...STRING, required: true },
   state: { ...STRING, required: true },
   model: { ...STRING, required: true },
+  modelRef: MODEL_REF,
   basinId: { ...STRING, required: true },
   metrics: metricsSchema(),
   artifactId: NULLABLE_STRING,
@@ -269,7 +271,8 @@ export function calibrateAnyOutputSchema() {
 /** 参数表：`hydro_simulate`。 */
 export function simulateParameters() {
   return {
-    model: { ...STRING, enum: CALIBRATABLE_MODEL_IDS, description: '要运行的模型。', required: true },
+    model: { ...STRING, enum: CALIBRATABLE_MODEL_IDS, description: '内置模型 id。使用已接入模型时传 modelRef。' },
+    modelRef: MODEL_REF,
     dataset: { ...DATASET_PROPERTY, required: true },
     basinId: { ...STRING, description: '流域 id。', required: true },
     period: { ...DATE_RANGE, description: '模拟时段 ["起","止"]，两端含。', required: true },
@@ -325,9 +328,10 @@ export function simulateOutputSchema() {
 export function evaluateParameters() {
   return {
     fromCalibration: { ...STRING, description: '率定产物里的 calibration.json 路径。', required: true },
-    dataset: { ...DATASET_PROPERTY, required: true },
-    basinId: { ...STRING, description: '流域 id（应与率定时一致）。', required: true },
+    dataset: DATASET_PROPERTY,
+    basinId: { ...STRING, description: '流域 id（应与率定时一致）。' },
     model: { ...STRING, enum: CALIBRATABLE_MODEL_IDS, description: '模型；率定结果里没有时必填。' },
+    modelRef: MODEL_REF,
     period: { ...DATE_RANGE, description: '评估时段，默认用率定时给的测试期。' },
     metrics: {
       type: 'array',

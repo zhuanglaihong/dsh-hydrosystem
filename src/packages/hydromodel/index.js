@@ -25,6 +25,7 @@ import { invokePython } from '../../bridge/invoke.js'
 import { readDatasetRecord } from '../../data/registry.js'
 import { readRuntimeState } from '../../env/runtime-state.js'
 import { readProvisioning } from '../../env/provision.js'
+import { createExternalModels } from './external-models.js'
 import { registerCalibrateTool } from './tools/calibrate.js'
 import { registerEvaluateTool } from './tools/evaluate.js'
 import { registerModelTool } from './tools/model.js'
@@ -36,6 +37,7 @@ import { registerSimulateTool } from './tools/simulate.js'
  * @property {import('../../config.normalize.js').ResolvedConfig} config
  * @property {any} io
  * @property {(name: string) => boolean} [isToolEnabled]
+ * @property {ReturnType<typeof createHydromodelCore>} [hydromodelCore]
  */
 
 /**
@@ -47,8 +49,8 @@ import { registerSimulateTool } from './tools/simulate.js'
 export function registerHydromodel(ctx, deps) {
   const { config, io } = deps
   const isToolEnabled = deps.isToolEnabled ?? (() => true)
-  const core = createHydromodelCore({ config, io })
-  const { env, artifacts, datasets, system, pathsFor, runDeps } = core
+  const core = deps.hydromodelCore ?? createHydromodelCore({ config, io })
+  const { env, externalModels, pathsFor, runDeps } = core
 
   /** @type {Array<() => void>} */
   const disposers = []
@@ -59,6 +61,7 @@ export function registerHydromodel(ctx, deps) {
         env,
         paths: pathsFor('model_info.py'),
         invokePython: core.invoker,
+        externalModels,
       }),
     )
   }
@@ -125,6 +128,15 @@ export function createHydromodelCore({ config, io }) {
   }
 
   const invoker = makeInvoker({ config, io, runtime })
+  const externalModels = createExternalModels({
+    config,
+    io,
+    async run(params) {
+      const status = await env.status()
+      if (!status.ready) throw new HydroToolError(ERROR_CODES.ENV_NOT_READY, '请先准备水文工作台的 Python 环境。')
+      return invoker({ ...pathsFor('model_run.py'), params, options: { timeoutMs: 20_000 } })
+    },
+  })
   const runDeps = (scriptName) => ({
     config,
     io,
@@ -133,10 +145,11 @@ export function createHydromodelCore({ config, io }) {
     paths: pathsFor(scriptName),
     datasets,
     artifacts,
+    externalModels,
     invokePython: invoker,
   })
 
-  return { env, artifacts, datasets, system, pathsFor, invoker, runDeps, runtime }
+  return { env, artifacts, datasets, system, pathsFor, invoker, runDeps, runtime, externalModels }
 }
 
 /**
@@ -187,7 +200,7 @@ function createEnvAdapter({ config, io, runtime }) {
 export function makeInvoker({ config, io, runtime }) {
   /**
    * @param {{python?: string, script: string, operation?: string,
-   *   params: Record<string, unknown>, options?: {artifactDir?: string, timeoutMs?: number, signal?: AbortSignal}}} call
+   *   params: Record<string, unknown>, options?: {artifactDir?: string, timeoutMs?: number, signal?: AbortSignal, onStderr?: (chunk: string) => void}}} call
    */
   return async function invoke(call) {
     const { script, params } = call
@@ -210,6 +223,7 @@ export function makeInvoker({ config, io, runtime }) {
       artifactDir: options.artifactDir ?? join(config.stateRoot, 'tmp', 'hydromodel'),
       timeoutMs: options.timeoutMs ?? config.installTimeoutMs,
       signal: options.signal,
+      onStderr: options.onStderr,
     })
   }
 }

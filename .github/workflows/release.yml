@@ -28,6 +28,12 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Check release tag
+        env:
+          RELEASE_REF: ${{ github.ref_name }}
+        run: |
+          node -e 'const expected = "v" + require("./package.json").version; if (process.env.RELEASE_REF !== expected) throw new Error("Expected tag " + expected)'
+
       - name: Pack tarball
         run: npm pack
 
@@ -36,4 +42,5 @@ jobs:
         with:
           files: '*.tgz'
           fail_on_unmatched_files: true
-          generate_release_notes: true
+          body_path: CHANGELOG.md
+          prerelease: true

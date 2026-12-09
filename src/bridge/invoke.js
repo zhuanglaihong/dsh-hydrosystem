@@ -28,7 +28,7 @@ export const DEFAULT_INVOKE_TIMEOUT_MS = 60_000
  * 返回形状不一致，导致真实调用 `TypeError: io.writeFile is not a function`
  * —— 已修正并由 test/integration/invoke-real-io.test.mjs 守护。
  * @property {{ mkdtemp: (prefix: string) => Promise<string>, writeFile: (path: string, text: string) => Promise<void>, rm: (path: string) => Promise<void> }} fs
- * @property {(argv: string[], opts: {timeoutMs: number, signal?: AbortSignal}) =>
+ * @property {(argv: string[], opts: {timeoutMs: number, signal?: AbortSignal, onStderr?: (chunk: string) => void}) =>
  *   Promise<{code: number|null, stdout: string, stderr: string, timedOut?: boolean, aborted?: boolean}>} run
  * @property {() => number} now
  * @property {{info: (m: string) => void, debug: (m: string) => void, warn: (m: string) => void}} logger
@@ -43,6 +43,7 @@ export const DEFAULT_INVOKE_TIMEOUT_MS = 60_000
  * @property {string} artifactDir - 产物目录绝对路径。
  * @property {number} [timeoutMs]
  * @property {AbortSignal} [signal]
+ * @property {(chunk: string) => void} [onStderr]
  * @property {InvokeIo} io
  */
 
@@ -62,6 +63,7 @@ export async function invokePython(options) {
     artifactDir,
     timeoutMs = DEFAULT_INVOKE_TIMEOUT_MS,
     signal,
+    onStderr,
     io,
   } = options
 
@@ -94,6 +96,7 @@ export async function invokePython(options) {
       runResult = await io.run([python, script, requestPath], {
         timeoutMs,
         ...(signal === undefined ? {} : { signal }),
+        ...(onStderr === undefined ? {} : { onStderr }),
       })
     } catch (cause) {
       throw new HydroToolError(

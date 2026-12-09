@@ -130,6 +130,7 @@ export function apply(ctx, config) {
     const skillDisposer = registerSkillProvider(ctx, io.logger)
     if (skillDisposer !== null) disposers.push(skillDisposer)
 
+    const hydromodelCore = createHydromodelCore({ config: resolved, io })
     for (const packageName of resolved.enabledPackages) {
       const register = PACKAGE_REGISTRARS[packageName]
       if (register === undefined) {
@@ -139,7 +140,7 @@ export function apply(ctx, config) {
         continue
       }
       try {
-        disposers.push(...register(ctx, { config: resolved, io, isToolEnabled, data, autoProvision }))
+        disposers.push(...register(ctx, { config: resolved, io, isToolEnabled, data, autoProvision, hydromodelCore }))
       } catch (error) {
         io.logger.warn(
           `hydrosystem: 装配 "${packageName}" 失败：${error instanceof Error ? error.message : String(error)}`,
@@ -159,7 +160,7 @@ export function apply(ctx, config) {
       data,
       artifacts: createArtifactStore({ config: resolved, io }),
       invoke: makeDatasetInvoker({ config: resolved, io }),
-      hydromodel: createHydromodelCore({ config: resolved, io }),
+      hydromodel: hydromodelCore,
       jobsDir: join(resolved.stateRoot, 'panel-jobs'),
       logger: io.logger,
     })

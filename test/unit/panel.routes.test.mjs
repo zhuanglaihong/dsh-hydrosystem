@@ -139,6 +139,8 @@ test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => 
     '/hydrosystem/api/model-params',
     '/hydrosystem/api/model-check',
     '/hydrosystem/api/basins',
+    '/hydrosystem/api/dataset-map',
+    '/hydrosystem/api/dataset-audit',
     '/hydrosystem/api/calibration-plan',
     '/hydrosystem/api/artifact',
     '/hydrosystem/api/artifact-file',
@@ -148,6 +150,7 @@ test('TC-18-10 端点挂在前缀上：读是 resource、写是 handler', () => 
   ]
   const WRITE_PATHS = [
     '/hydrosystem/api/check',
+    '/hydrosystem/api/dataset-audit-start',
     '/hydrosystem/api/register',
     '/hydrosystem/api/calibrate',
     '/hydrosystem/api/calibrate-cancel',

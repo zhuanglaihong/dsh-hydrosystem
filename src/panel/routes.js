@@ -23,7 +23,10 @@
  *   GET  /model-view        → ?id=&w= 模型的「分步公式 + 机理图」（数据在 Host，客户端只画）
  *   GET  /katex.css         → 公式样式表（字体 URL 已改写成本服务的 /katex/fonts/）
  *   GET  /katex/fonts/…     → 公式字体（woff2，随包分发）
- *   POST /check             → { dataset, … } 确定性核查
+ *   GET  /dataset-map       → ?dataset= 本地流域边界或点位
+ *   GET  /dataset-audit     → ?dataset= 两类核查的当前进度或已保存结果
+ *   POST /dataset-audit-start → { dataset, kind, timeRange? } 启动本地确定性核查
+ *   POST /check             → 存量面板的可用性后台核查入口
  *   POST /model-inspect     → 静态检查本地模型文件
  *   POST /model-approve     → 确认可执行的快照、合成数据试跑并入库
  *   POST /calibrate         → { model, dataset, … } 启动后台率定任务
@@ -383,6 +386,12 @@ export function registerPanelRoutes({ ctx, service, io }) {
   reg({ kind: 'exact', path: `${API_PREFIX}/artifact`, resource: readRoute('artifact', (q) => service.artifactDetail(q.get('id') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/artifact-file`, resource: fileRoute((q) => service.artifactFile(q.get('id') ?? '', q.get('name') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/check`, handler: writeRoute('check', (payload) => service.checkDataset(payload)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/dataset-map`, resource: readRoute('map', (q) =>
+    service.datasetAudits.map(q.get('dataset') ?? '')) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/dataset-audit`, resource: readRoute('audits', (q) =>
+    service.datasetAudits.status(q.get('dataset') ?? '')) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/dataset-audit-start`, handler: writeRoute('audit', (payload) =>
+    service.datasetAudits.start(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/register`, handler: writeRoute('registration', (payload) => service.registerDataset(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate`, handler: writeRoute('job', (payload) => service.startCalibration(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate-cancel`, handler: writeRoute('result', (payload) => service.cancelCalibration(payload?.jobId)) })

@@ -1866,6 +1866,23 @@ SERIES_OPS = {
     'materialize_vector': materialize_vector,
 }
 
+def dataset_survey(op, params):
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    spec = importlib.util.spec_from_file_location('_hydro_dataset_survey', Path(__file__).with_name('dataset_survey.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.ops = SimpleNamespace(
+        mask_sentinels=mask_sentinels, _diag=_diag, _construct_reader=_construct_reader,
+        _all_object_ids=_all_object_ids, _dataset_coverage=_dataset_coverage,
+        _series_read_one=_series_read_one, _time_dim=_time_dim, _as_unit_map=_as_unit_map,
+    )
+    checks = {'dataset_basin_map': module.basin_map, 'dataset_integrity': module.integrity,
+              'dataset_usability': module.usability}
+    return checks[op](params)
+
 
 def _reconfigure_stdio():
     """把 stdout/stderr 固定成 UTF-8。
@@ -1905,6 +1922,8 @@ def main(argv=None):
         warnings = []
         if op in CATALOG_OPS:
             data, warnings = CATALOG_OPS[op](params)
+        elif op in ('dataset_basin_map', 'dataset_integrity', 'dataset_usability'):
+            data, warnings = dataset_survey(op, params)
         elif op in SERIES_OPS:
             if not isinstance(artifact_dir, str) or artifact_dir == '':
                 raise HydroError('INVALID_INPUT', '缺少 artifactDir（时序产物目录）。')

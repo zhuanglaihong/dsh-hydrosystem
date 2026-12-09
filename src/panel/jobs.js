@@ -12,8 +12,7 @@
  * - 宿主进程退出后，已起的 Python 子进程在 POSIX 上会被 reparent 继续跑
  *   （node-io 的 spawn 没有进程组清理）。本管理器在下次启动时把磁盘上仍是
  *   running 的任务标为 interrupted——它无法接管一个已经失去父进程的子进程。
- * - 进度是「已耗时 + 定性阶段」，不是假百分比：单次模拟耗时要在 Python 进程里
- *   量过才知道，启动前给不出可信的总时长。
+ * - 进度取自真实运行阶段和已完成的评估次数。运行中的快照在内存更新，任务结束时统一保存。
  *
  * @module dsh-hydrosystem/panel/jobs
  */
@@ -27,9 +26,12 @@ import { join } from 'node:path'
  * @property {string} id
  * @property {string} dataset
  * @property {string} model
+ * @property {string} [modelRef]
  * @property {string[]} basins
  * @property {string} preset
  * @property {'calibrate'|'evaluate'} kind
+ * @property {Record<string, any>} [settings]
+ * @property {Array<Record<string, any>>} [progress]
  * @property {JobStatus} status
  * @property {string} startedAt
  * @property {string|null} endedAt
@@ -47,7 +49,7 @@ const DEFAULT_MAX_CONCURRENT = 2
  * @param {object} input
  * @param {any} input.io
  * @param {string} input.jobsDir - 持久化目录（绝对路径）。
- * @param {(payload: any, signal: AbortSignal) => Promise<any>} input.runCalibration
+ * @param {(payload: any, signal: AbortSignal, kind: string, onProgress: (event: Record<string, any>) => void) => Promise<any>} input.runCalibration
  * @param {any} [input.logger]
  * @param {() => number} [input.now]
  * @param {number} [input.maxConcurrent]
@@ -122,10 +124,13 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
       id,
       dataset,
       model,
+      ...(typeof payload?.modelRef === 'string' ? { modelRef: payload.modelRef } : {}),
       basins,
       preset: String(payload?.preset ?? 'fast'),
       status: 'running',
       kind,
+      ...(options.settings ? { settings: options.settings } : {}),
+      ...(basins.length > 0 ? { progress: basins.map((basinId) => ({ basinId, phase: 'waiting' })) } : {}),
       startedAt: new Date(clock()).toISOString(),
       endedAt: null,
       elapsedSeconds: 0,
@@ -143,7 +148,17 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
   /** @param {string} id @param {any} payload @param {AbortController} controller */
   async function run(id, payload, controller, kind) {
     try {
-      const result = await runCalibration(payload, controller.signal, kind)
+      const result = await runCalibration(payload, controller.signal, kind, (event) => {
+        const entry = jobs.get(id)
+        if (!entry || entry.view.status !== 'running') return
+        const { parameterRanges, ...progress } = event
+        entry.view.progress = entry.view.progress?.map((basin) => basin.basinId === progress.basinId
+          ? { ...basin, ...progress }
+          : basin)
+        if (parameterRanges && entry.view.settings) {
+          entry.view.settings = { ...entry.view.settings, parameterRanges }
+        }
+      })
       if (controller.signal.aborted) {
         await update(id, { status: 'cancelled', endedAt: new Date(clock()).toISOString(), result, note: '已按你的要求取消。' })
         return
@@ -172,14 +187,14 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
       else if (batchPartial) note = `${summary?.failed ?? 0} 个流域失败，成功的已入库。`
       else if (batchFailed) note = '全部流域都失败了，逐条原因可以交给会话排查。'
       await update(id, {
-        status: batchCancelled ? 'cancelled' : batchFailed ? 'failed' : batchPartial ? 'partial' : 'done',
+        status: batchCancelled ? 'cancelled' : batchFailed || diverged ? 'failed' : batchPartial ? 'partial' : 'done',
         endedAt: new Date(clock()).toISOString(),
         result,
         summary,
         note,
-        error: batchFailed
-          ? { code: 'UPSTREAM_ERROR', message: `${summary?.failed ?? 0} 个流域率定失败。` }
-          : null,
+        error: diverged ? { code: 'UPSTREAM_ERROR', message: '率定发散，结果未保存。' }
+          : batchFailed ? { code: 'UPSTREAM_ERROR', message: `${summary?.failed ?? 0} 个流域率定失败。` }
+            : null,
       })
     } catch (error) {
       const aborted = controller.signal.aborted
