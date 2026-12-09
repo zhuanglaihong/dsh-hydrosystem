@@ -417,13 +417,66 @@
     modelParams: '参数范围',
     modelParamsLoading: '正在读参数范围…',
     modelParamsNever: '读不到参数范围（环境未就绪或该模型没有参数表）。',
+    modelListTitle: '模型列表',
+    modelImported: '已接入',
+    modelImport: '接入模型',
+    modelImportFiles: '选择模型文件',
+    modelImportFormat: '拖入或选择 .py、.md、.txt，或同时选择 model.py 和 model.yaml。',
+    modelImportChoose: '选择文件',
+    modelImportInspect: '检查模型',
+    modelImportReview: '核对模型',
+    modelImportConfirm: '确认试跑',
+    modelImportChecked: '已通过静态检查',
+    modelImportTrust: '信任此版本并试跑',
+    modelImportTrustHint: '确认后，DSH 会在本机执行这个版本的 Python 代码。请只接入你已审阅并信任的模型。',
+    modelImportProbe: '正在用合成数据试跑…',
+    modelImportCheckBusy: '正在检查模型…',
+    modelImportInvalidFiles: '请选择一至两个有效文件，总大小不能超过 2 MiB。',
+    modelImportEncoding: '无法读取文件，请确认文件采用 UTF-8 编码。',
+    modelImportHostOutdated: '当前 DSH 宿主尚未加载模型接入接口。请在插件管理中重新加载水文插件，再回来重试。',
+    modelImportInvalidReply: '模型接入接口没有返回有效响应（HTTP {status}）。请确认 DSH 已加载新版水文插件。',
+    apiInvalidReply: '宿主没有返回有效响应（HTTP {status}）。',
+    modelImportSource: '查看源文件',
+    modelImportBack: '上一步',
+    modelImportContinue: '下一步',
+    modelImportNoModels: '还没有接入本地模型。',
+    modelImportDaily: '日步长 · 单流域',
+    modelImportWarmup: '推荐预热 {n} 天',
+    modelImportArea: '需要流域面积（km²），可从数据集读取。',
+    modelImportTrialDone: '已通过接口试跑',
+    modelImportUnit: '单位',
+    modelImportVersion: '模型版本快照',
     modelCalls: '{n} 次模型调用',
     btnCalibrate: '开始率定',
     btnStart: '开始率定',
     btnCancel: '取消',
     btnClose: '关闭',
-    wizardTitle: '新建一次率定',
-    wizardLead: '先选数据，其余用默认值就能跑；想细调再展开。',
+    wizardTitle: '配置率定',
+    wizardLead: '任务在后台运行，结果自动保存到产物库。',
+    wizardBackModel: '返回模型',
+    wizardDataSection: '数据与流域',
+    wizardPeriods: '训练与验证时段',
+    wizardSettings: '率定设置',
+    wizardRunSummary: '本次任务',
+    wizardDateStart: '开始日期',
+    wizardDateEnd: '结束日期',
+    wizardCoverage: '数据覆盖 {start} 至 {end}',
+    wizardDatesInvalid: '训练期至少 365 天，验证期至少 30 天，两段日期需有效且互不重叠。',
+    wizardNumericInvalid: '请填写有效的预热天数、流域面积和主河道长度。',
+    wizardParameterRangeTitle: '参数搜索范围',
+    wizardParameterRangeHelp: '留空使用默认边界。可只调整某个参数的下限或上限。',
+    wizardParameterRangeInvalid: '参数 {name} 的下限必须小于上限，两项都须为有限数值。',
+    wizardCheckingPlan: '正在读取数据时间范围…',
+    wizardWarmupHelp: '预热在训练期之前，用于建立模型状态。',
+    wizardExternalBounds: '{name} 的率定范围须在模型接入时声明的 {min} 至 {max} 之间。',
+    wizardSubmitBusy: '正在提交…',
+    wizardPresetQuickName: '快速',
+    wizardPresetPreciseName: '精细',
+    wizardPresetQuickDetail: '适合先判断模型是否能拟合。',
+    wizardPresetPreciseDetail: '增加搜索预算，通常需要更长时间。',
+    wizardOneBasin: '每次选择一个流域。',
+    wizardCallsEach: '每个流域预计 {n} 次模型评估',
+    wizardMissingJob: '宿主尚未确认任务提交，请到「产物」页查看。',
     wizardPickModel: '模型',
     wizardPickDataset: '数据集',
     wizardPickBasin: '流域',
@@ -462,8 +515,26 @@
     jobCancel: '取消',
     jobClear: '清除已结束',
     jobBusy: '已有任务在跑，等它结束或取消后再启动。',
-    jobsTitle: '率定任务',
+    jobsTitle: '后台任务',
     jobsHint: '关掉页面也会继续跑；进程退出会如实标记为被中断。',
+    jobActiveCount: '{n} 个任务正在执行',
+    jobShowHistory: '已结束任务（{n}）',
+    jobHideHistory: '收起已结束任务',
+    jobDetails: '任务详情',
+    jobPhaseWaiting: '等待流域开始',
+    jobPhaseReading: '读取数据与预热',
+    jobPhaseOptimizing: '搜索最优参数',
+    jobPhaseWriting: '保存率定产物',
+    jobPhaseSaved: '结果已入库',
+    jobPhaseFailed: '未完成',
+    jobPhaseEvaluating: '计算验证期指标',
+    jobCallsKnown: '已评估 {actual} 次 · 计划 {planned} 次',
+    jobCallsActual: '已评估 {actual} 次',
+    jobOpenArtifact: '查看产物',
+    jobParameterBounds: '模型参数范围',
+    jobParameterValues: '本次使用的参数',
+    jobParametersDefault: '使用模型默认范围',
+    jobCancelError: '取消任务失败',
     artifactEmpty: '还没有产物。',
     artifactEmptyHint: '跑一次率定，结果会出现在这里。',
     artifactPick: '左边选一个产物看详情',
@@ -512,13 +583,66 @@
     modelParams: 'Parameter ranges',
     modelParamsLoading: 'Reading parameter ranges…',
     modelParamsNever: 'No parameter ranges available (environment not ready, or the model has none).',
+    modelListTitle: 'Model list',
+    modelImported: 'Imported',
+    modelImport: 'Add model',
+    modelImportFiles: 'Choose model files',
+    modelImportFormat: 'Drop or select a .py, .md or .txt file, or select model.py and model.yaml together.',
+    modelImportChoose: 'Choose files',
+    modelImportInspect: 'Check model',
+    modelImportReview: 'Review model',
+    modelImportConfirm: 'Confirm trial run',
+    modelImportChecked: 'Static checks passed',
+    modelImportTrust: 'Trust this version and run',
+    modelImportTrustHint: 'DSH will run this version of the Python code on this machine. Only proceed with code you have reviewed and trust.',
+    modelImportProbe: 'Running with synthetic inputs…',
+    modelImportCheckBusy: 'Checking model…',
+    modelImportInvalidFiles: 'Choose one or two valid files, up to 2 MiB in total.',
+    modelImportEncoding: 'Cannot read the files. Check that they use UTF-8 encoding.',
+    modelImportHostOutdated: 'The DSH host has not loaded model onboarding. Reload the hydrology plugin in Plugin Manager, then try again.',
+    modelImportInvalidReply: 'The model onboarding endpoint returned an invalid response (HTTP {status}). Check that DSH has loaded the updated plugin.',
+    apiInvalidReply: 'The host returned an invalid response (HTTP {status}).',
+    modelImportSource: 'Review source files',
+    modelImportBack: 'Back',
+    modelImportContinue: 'Next',
+    modelImportNoModels: 'No local models imported yet.',
+    modelImportDaily: 'Daily · One basin',
+    modelImportWarmup: '{n} recommended warm-up days',
+    modelImportArea: 'Requires basin area (km²), which can come from the dataset.',
+    modelImportTrialDone: 'Trial run passed',
+    modelImportUnit: 'Unit',
+    modelImportVersion: 'Model snapshot',
     modelCalls: '{n} model calls',
     btnCalibrate: 'Calibrate',
     btnStart: 'Start',
     btnCancel: 'Cancel',
     btnClose: 'Close',
-    wizardTitle: 'New calibration',
-    wizardLead: 'Pick the data first; defaults are fine. Expand only if you want to tune.',
+    wizardTitle: 'Configure calibration',
+    wizardLead: 'Runs in the background and saves the results to Artifacts.',
+    wizardBackModel: 'Back to model',
+    wizardDataSection: 'Dataset and basins',
+    wizardPeriods: 'Training and validation periods',
+    wizardSettings: 'Calibration settings',
+    wizardRunSummary: 'Run summary',
+    wizardDateStart: 'Start date',
+    wizardDateEnd: 'End date',
+    wizardCoverage: 'Data coverage {start} to {end}',
+    wizardDatesInvalid: 'Use valid, non-overlapping periods with at least 365 training days and 30 validation days.',
+    wizardNumericInvalid: 'Enter valid values for warm-up days, basin area and main river length.',
+    wizardParameterRangeTitle: 'Parameter search bounds',
+    wizardParameterRangeHelp: 'Leave the defaults in place or override either bound for a parameter.',
+    wizardParameterRangeInvalid: 'Enter two finite bounds for {name}, with the lower bound below the upper bound.',
+    wizardCheckingPlan: 'Reading the dataset time range…',
+    wizardWarmupHelp: 'Warm-up runs before training to initialize the model state.',
+    wizardExternalBounds: '{name} must stay within the imported model bounds of {min} to {max}.',
+    wizardSubmitBusy: 'Submitting…',
+    wizardPresetQuickName: 'Fast',
+    wizardPresetPreciseName: 'Precise',
+    wizardPresetQuickDetail: 'Start with a shorter search to assess the fit.',
+    wizardPresetPreciseDetail: 'Use a larger search budget and allow more time.',
+    wizardOneBasin: 'Select one basin per run.',
+    wizardCallsEach: 'About {n} model evaluations per basin',
+    wizardMissingJob: 'The host has not confirmed submission. Check the Artifacts tab.',
     wizardPickModel: 'Model',
     wizardPickDataset: 'Dataset',
     wizardPickBasin: 'Basin',
@@ -557,8 +681,26 @@
     jobCancel: 'Cancel',
     jobClear: 'Clear finished',
     jobBusy: 'A run is already going — wait for it or cancel it first.',
-    jobsTitle: 'Calibration runs',
+    jobsTitle: 'Background tasks',
     jobsHint: 'Keeps running if you close the page; a host exit is reported as interrupted.',
+    jobActiveCount: '{n} tasks running',
+    jobShowHistory: 'Finished tasks ({n})',
+    jobHideHistory: 'Hide finished tasks',
+    jobDetails: 'Task details',
+    jobPhaseWaiting: 'Waiting to start',
+    jobPhaseReading: 'Reading data and warming up',
+    jobPhaseOptimizing: 'Searching parameter values',
+    jobPhaseWriting: 'Saving artifacts',
+    jobPhaseSaved: 'Results saved',
+    jobPhaseFailed: 'Incomplete',
+    jobPhaseEvaluating: 'Computing validation metrics',
+    jobCallsKnown: '{actual} evaluated · {planned} planned',
+    jobCallsActual: '{actual} evaluations completed',
+    jobOpenArtifact: 'View artifact',
+    jobParameterBounds: 'Model parameter bounds',
+    jobParameterValues: 'Parameters used',
+    jobParametersDefault: 'Using model defaults',
+    jobCancelError: 'Unable to cancel task',
     artifactEmpty: 'No artifacts yet.',
     artifactEmptyHint: 'Run a calibration and the result shows up here.',
     artifactPick: 'Pick an artifact on the left',
@@ -1129,8 +1271,12 @@
    */
   function browseDirectory(path) {
     if (!directoryLister) return Promise.resolve({ listing: null, reason: 'no-service' });
+    // 宿主的 listDirectory 只接受「绝对路径」或「干脆不传」（不传=主目录）。
+    // 传 null 会被当成非法路径直接拒绝（`not a fully qualified path`），所以这里必须
+    // 归一成 undefined，否则一打开浏览器就是「无法列目录」。
+    var target = typeof path === 'string' && path !== '' ? path : undefined;
     try {
-      return Promise.resolve(directoryLister(path)).then(
+      return Promise.resolve(directoryLister(target)).then(
         function (result) {
           // 两种来源都要吃：宿主直接给 listing，或我们自己的兜底给 {listing, reason}。
           var listing = result && result.listing ? result.listing : result;
@@ -1602,6 +1748,69 @@ function publicAliasOf(value) {
       // 左右两栏按黄金分割 1.618 : 1 —— 列表这一侧是「长」的一段，详情是「短」的一段。
       // 1.618 : 1 —— 两列都允许收缩（minmax(0,…)），否则窄侧会被最小宽度顶住、比例走样。
       '.hyd-pane{display:grid;grid-template-columns:minmax(0,1.618fr) minmax(260px,1fr);gap:16px;align-items:start;}' +
+      '.hyd-model-list-head,.hyd-model-import-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}' +
+      '.hyd-model-list-head{margin:0 0 9px;}' +
+      '.hyd-model-list button.hyd-card{width:100%;text-align:left;font:inherit;color:inherit;}' +
+      '.hyd-model-list-head h2,.hyd-model-import-head h2{margin:0;font-size:14px;}' +
+      '.hyd-model-pane.is-onboarding{grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);}' +
+      '.hyd-model-import{display:flex;flex-direction:column;gap:12px;}' +
+      '.hyd-model-import-steps{display:flex;flex-wrap:wrap;gap:6px 14px;list-style:none;margin:0;padding:0 0 9px;' +
+      'border-bottom:1px solid var(--hyd-line);font-size:12px;color:var(--hyd-mut);}' +
+      '.hyd-model-import-steps [aria-current]{color:var(--hyd-brand);font-weight:600;}' +
+      '.hyd-model-drop{display:grid;justify-items:start;gap:8px;padding:14px;border:1px dashed var(--hyd-line2);' +
+      'border-radius:10px;background:var(--hyd-sunken);}' +
+      '.hyd-model-drop input[type=file]{max-width:100%;font:inherit;}' +
+      '.hyd-model-file-list,.hyd-model-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;overflow-wrap:anywhere;}' +
+      '.hyd-model-import-source pre{max-height:220px;overflow:auto;margin:6px 0;padding:8px;background:var(--hyd-sunken);font-size:11px;}' +
+      '.hyd-model-import .hyd-table td,.hyd-model-import .hyd-table th{white-space:normal;overflow-wrap:anywhere;}' +
+      '.hyd-model-import .hyd-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;}' +
+      '.hyd-rate{gap:18px;container-type:inline-size;}' +
+      '.hyd-rate-title{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}' +
+      '.hyd-rate-title h2{font-size:20px;line-height:1.25;margin:0;color:var(--hyd-fg);}' +
+      '.hyd-rate-layout{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(230px,1fr);gap:18px;align-items:start;}' +
+      '.hyd-rate-stack,.hyd-rate-fields{display:grid;gap:12px;min-width:0;}' +
+      '.hyd-rate-card,.hyd-jobs{border:1px solid var(--hyd-line);border-radius:12px;background:var(--hyd-card);padding:16px;min-width:0;}' +
+      '.hyd-rate-card>h3,.hyd-job-section h3{margin:0 0 11px;color:var(--hyd-fg);font-size:13px;font-weight:650;}' +
+      '.hyd-rate-summary{position:sticky;top:0;display:flex;flex-direction:column;gap:10px;background:var(--hyd-sunken);}' +
+      '.hyd-rate-summary>h3{margin:0;}' +
+      '.hyd-rate-field{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--hyd-fg2);font-size:12px;}' +
+      '.hyd-rate-field .hyd-input,.hyd-rate-field .hyd-select{box-sizing:border-box;width:100%;min-width:0;min-height:34px;}' +
+      '.hyd-rate-search{display:flex;align-items:end;gap:8px;}.hyd-rate-search .hyd-rate-field{flex:1;}' +
+      '.hyd-rate-basin-grid{display:flex;flex-wrap:wrap;gap:5px;max-height:108px;overflow:auto;padding:2px;}' +
+      '.hyd-rate-picks{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}' +
+      '.hyd-rate-period{margin:0;padding:10px;border:1px solid var(--hyd-line);border-radius:9px;min-width:0;display:grid;gap:8px;}' +
+      '.hyd-rate-period legend{padding:0 4px;font-size:12px;color:var(--hyd-fg);font-weight:600;}' +
+      '.hyd-rate-pair,.hyd-rate-presets{min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}' +
+      '.hyd-rate-preset{width:100%;text-align:left;display:grid;gap:3px;align-content:start;background:var(--hyd-card);' +
+      'color:var(--hyd-fg2);border:1px solid var(--hyd-line);border-radius:9px;padding:9px;font:inherit;cursor:pointer;}' +
+      '.hyd-rate-preset[aria-pressed=true]{border-color:var(--hyd-fg);box-shadow:inset 0 0 0 1px var(--hyd-fg);color:var(--hyd-fg);}' +
+      '.hyd-rate-preset span{font-size:11.5px;color:var(--hyd-mut);}' +
+      '.hyd-rate-options{border-top:1px solid var(--hyd-line);padding-top:10px;}' +
+      '.hyd-rate-options .hyd-rate-fields{margin-top:12px;}' +
+      '.hyd-rate-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:10px;row-gap:7px;font-size:12px;margin:0;}' +
+      '.hyd-rate-facts dt{color:var(--hyd-mut);}.hyd-rate-facts dd{margin:0;color:var(--hyd-fg);overflow-wrap:anywhere;}' +
+      '.hyd-rate-submit.hyd-btn{background:var(--hyd-fg);border-color:var(--hyd-fg);color:var(--hyd-panel);min-height:36px;}' +
+      '.hyd-rate-budget{padding-top:10px;border-top:1px solid var(--hyd-line);font-size:12px;color:var(--hyd-fg2);}' +
+      '.hyd-rate-params{max-height:240px;overflow:auto;}.hyd-rate-params .hyd-input{width:100%;box-sizing:border-box;min-width:0;}' +
+      '.hyd-rate-params th,.hyd-rate-params td{white-space:normal;overflow-wrap:anywhere;}' +
+      '.hyd-rate-error{color:var(--hyd-warn);font-size:12px;margin:0;}' +
+      '.hyd-jobs{display:grid;gap:10px;}.hyd-jobs-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}' +
+      '.hyd-subnav.hyd-artifact-subnav{padding:0;}' +
+      '.hyd-jobs-head h2{margin:0;font-size:14px;}.hyd-jobs-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}' +
+      '.hyd-job-entry{border:1px solid var(--hyd-line);border-radius:9px;min-width:0;}' +
+      '.hyd-job-trigger{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;gap:9px;' +
+      'background:transparent;color:var(--hyd-fg);border:0;padding:9px 11px;font:inherit;cursor:pointer;}' +
+      '.hyd-job-trigger:hover{background:var(--hyd-sunken);}.hyd-job-trigger .main{min-width:0;display:grid;gap:2px;}' +
+      '.hyd-job-trigger .line1{display:flex;align-items:center;flex-wrap:wrap;gap:6px;}.hyd-job-trigger .line2{overflow-wrap:anywhere;color:var(--hyd-mut);font-size:12px;}' +
+      '.hyd-job-detail{display:grid;gap:12px;padding:11px;border-top:1px solid var(--hyd-line);background:var(--hyd-sunken);}' +
+      '.hyd-job-section{min-width:0;}.hyd-job-section>.hyd-table{table-layout:fixed;}.hyd-job-section .hyd-table td{white-space:normal;overflow-wrap:anywhere;}' +
+      '.hyd-job-statusline,.hyd-job-output{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}' +
+      '.hyd-job-output{padding:7px 0;border-top:1px solid var(--hyd-line);}.hyd-job-output p{margin:0;}' +
+      '@media (max-width:740px){.hyd-rate-layout{grid-template-columns:minmax(0,1fr);}.hyd-rate-summary{position:static;}}' +
+      '@media (max-width:380px){.hyd-rate-card,.hyd-jobs{padding:10px;}.hyd-rate-presets{grid-template-columns:minmax(0,1fr);}}' +
+      '@container (max-width:700px){.hyd-rate-layout{grid-template-columns:minmax(0,1fr);}.hyd-rate-summary{position:static;}}' +
+      '@container (max-width:360px){.hyd-rate-card{padding:10px;}.hyd-rate-period .hyd-rate-pair,.hyd-rate-presets{grid-template-columns:minmax(0,1fr);}}' +
+      '@media (max-width:760px){.hyd-model-pane.is-onboarding{grid-template-columns:minmax(0,1fr);}.hyd-model-pane.is-onboarding .hyd-model-list{display:none;}}' +
       '.hyd-detail{min-width:0;overflow-x:auto;}' +
       '@media (max-width:760px){.hyd-pane{grid-template-columns:minmax(0,1fr);}}' +
       '.hyd-tbl{border:1px solid var(--hyd-line);border-radius:11px;overflow:hidden;}' +
@@ -1928,12 +2137,17 @@ function publicAliasOf(value) {
         var [busy, setBusy] = React.useState(true);
         var [failed, setFailed] = React.useState(false);
 
-        function load(path) {
+        function load(path, isRetry) {
           setBusy(true);
           setFailed(false);
           browseDirectory(path).then(function (next) {
             var found = next && next.listing ? next.listing : null;
             if (found === null) {
+              // 输入框里填的路径可能还不存在：退回主目录再试一次，别让用户卡住。
+              if (!isRetry && typeof path === 'string' && path !== '') {
+                load(null, true);
+                return;
+              }
               setFailed(true);
               setListing(null);
               // 原因只写控制台：界面不出现英文报错与宿主内部名词。
@@ -1948,7 +2162,9 @@ function publicAliasOf(value) {
         }
 
         React.useEffect(function () {
-          load(null);
+          // 从输入框里已有的绝对路径开始浏览；空着就从主目录开始。
+          var start = typeof props.startPath === 'string' && props.startPath.charAt(0) === '/' ? props.startPath : null;
+          load(start);
         }, []);
 
         var crumbs = listing ? listing.crumbs || [] : [];
@@ -2397,6 +2613,7 @@ function publicAliasOf(value) {
           browsing
             ? h(DirectoryBrowser, {
                 t: t,
+                startPath: dir,
                 onClose: function () {
                   setBrowsing(false);
                 },
@@ -4427,8 +4644,7 @@ function publicAliasOf(value) {
         );
       }
 
-      // 任务结束后在界面上留一小会儿（能看清结果），过了就自动消失——
-      // 用户的原话是「跑完了也没消退」，所以不能一直挂着。
+      // 已结束的任务短时间留在列表里，之后仍能通过历史打开。
       var JOB_LINGER_MS = 90 * 1000;
       function visibleJobs(jobs, nowMs) {
         return (jobs || []).filter(function (job) {
@@ -4439,81 +4655,324 @@ function publicAliasOf(value) {
         });
       }
 
-      function JobStrip(props) {
+      function jobPhaseText(t, phase) {
+        return phase ? t('jobPhase' + phase.charAt(0).toUpperCase() + phase.slice(1)) : t('jobRunning');
+      }
+
+      function jobCallsText(t, progress) {
+        if (!progress || !Number.isInteger(progress.evaluations)) return '';
+        return fillText(t(Number.isInteger(progress.plannedEvaluations) ? 'jobCallsKnown' : 'jobCallsActual'), {
+          actual: String(progress.evaluations), planned: String(progress.plannedEvaluations),
+        });
+      }
+
+      function JobParameterTable(props) {
+        var entries = Object.entries(props.values || {});
+        if (!entries.length) return null;
         var t = props.t;
-        var nowMs = typeof props.now === 'number' ? props.now : Date.now();
-        var jobs = visibleJobs(props.jobs, nowMs);
-        if (jobs.length === 0) return null;
-        var finished = jobs.filter(function (job) { return job.status !== 'running'; }).length;
-        return h(
-          'div',
-          { className: 'hyd-sec' },
-          h(
-            'div',
-            { className: 'hyd-sec-h' },
-            h('h2', null, t('jobsTitle')),
-            finished > 0 && props.onClear
-              ? h('button', {
-                  type: 'button',
-                  className: 'hyd-btn ghost hyd-mini',
-                  onClick: function () { props.onClear(); },
-                }, t('jobClear'))
-              : null,
-          ),
-          h(
-            'div',
-            { className: 'hyd-list' },
-            jobs.map(function (job) {
-              // done 才是绿的：partial / failed / interrupted 都是「没跑圆满」，不能冒充成功。
-              var tone = job.status === 'done' ? 'ok' : job.status === 'running' ? '' : 'warn';
-              var label = t('job' + job.status.charAt(0).toUpperCase() + job.status.slice(1));
-              var seconds = typeof job.elapsedSeconds === 'number' ? job.elapsedSeconds : 0;
-              var counts = job.summary && job.summary.requested > 1
-                ? ' · ' + String(job.summary.succeeded) + '/' + String(job.summary.requested)
-                : '';
-              var nse = job.result && job.result.metrics && typeof job.result.metrics.NSE === 'number'
-                ? ' · NSE ' + job.result.metrics.NSE.toFixed(2)
-                : '';
-              var isProvision = job.kind === 'provision';
-              return h(
-                'div',
-                { className: 'hyd-card', key: job.id },
-                h(
-                  'div',
-                  { className: 'main' },
-                  h(
-                    'div',
-                    { className: 'line1' },
-                    h('b', null, isProvision ? t('calibPrepare') : job.model),
-                    h('span', { className: 'hyd-tag ' + tone }, label),
-                    job.kind === 'evaluate' ? h('span', { className: 'hyd-tag' }, t('jobEvaluate')) : null,
-                    isProvision ? null : h('span', { className: 'hyd-mono' }, String(job.dataset)),
-                    isProvision ? null : h('span', { className: 'hyd-tag' }, job.preset === 'precise' ? '精细' : '快速'),
-                  ),
-                  h('div', { className: 'line2' },
-                    (job.basins || []).join(' · '),
-                    counts,
-                    nse,
-                  ),
-                  job.error && job.error.message ? h('div', { className: 'line2' }, String(job.error.message)) : null,
-                  job.note ? h('div', { className: 'hyd-note dim' }, String(job.note)) : null,
-                ),
-                h('div', { className: 'hyd-when' }, fillText(t('jobElapsed'), { s: String(Math.round(seconds)) })),
-                job.status === 'running' && props.onCancel
-                  ? h('button', {
-                      type: 'button',
-                      className: 'hyd-btn ghost hyd-mini',
-                      onClick: function () {
-                        props.onCancel(job.id);
-                      },
-                    }, t('jobCancel'))
-                  : null,
+        return h('div', { className: 'hyd-job-section' },
+          h('h3', null, props.title),
+          h('table', { className: 'hyd-table' },
+            h('tbody', null, entries.map(function (entry) {
+              var value = entry[1];
+              return h('tr', { key: entry[0] },
+                h('th', { scope: 'row', className: 'hyd-mono' }, entry[0]),
+                h('td', null, Array.isArray(value) ? value.join(' – ') : String(value ?? '—')),
               );
-            }),
+            })),
           ),
         );
       }
-      
+
+      function JobDetail(props) {
+        var t = props.t;
+        var job = props.job;
+        var settings = job.settings || {};
+        var progress = job.progress || [];
+        var resultItems = job.result && Array.isArray(job.result.items) ? job.result.items : job.result ? [job.result] : [];
+        var outputs = progress.filter(function (row) { return row.artifactId; }).map(function (row) {
+          return resultItems.find(function (item) { return item.artifactId === row.artifactId; }) || row;
+        });
+        resultItems.forEach(function (item) {
+          if ((!item.artifactId && item.error) || item.artifactId && !outputs.some(function (row) { return item.artifactId === row.artifactId; })) outputs.push(item);
+        });
+        var warmup = progress.length === 1 && Number.isInteger(progress[0].warmupSteps) ? progress[0].warmupSteps : settings.warmupLength;
+        var running = job.status === 'running';
+        var statusRows = [
+          [t('wizardPickDataset'), job.dataset],
+          [t('wizardPickBasin'), (job.basins || []).join(' · ')],
+          [t('modelImportVersion'), [settings.modelVersion, job.modelRef].filter(Boolean).join(' · ')],
+          [t('wizardTrain'), settings.trainPeriod && periodText(settings.trainPeriod)],
+          [t('wizardTest'), settings.testPeriod && periodText(settings.testPeriod)],
+          [t('wizardPreset'), job.kind === 'calibrate' && job.preset ? presetText(t, job.preset) : null],
+          [t('wizardAlgorithm'), settings.algorithm && algorithmText(t, settings.algorithm)],
+          [t('wizardLoss'), settings.loss],
+          [t('wizardWarmup'), warmup],
+          [t('wizardArea'), settings.basinArea],
+          [t('wizardRiver'), settings.mainRiverLength],
+        ].filter(function (row) { return row[1] !== null && row[1] !== undefined && row[1] !== ''; });
+        return h('div', { className: 'hyd-job-detail' },
+          h('div', { className: 'hyd-job-statusline' },
+            h('b', null, t('jobDetails')),
+            props.onCancel && running ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
+              disabled: props.cancelling, onClick: function () { props.onCancel(job.id); } }, t('jobCancel')) : null,
+          ),
+          props.cancelError ? h('p', { className: 'hyd-rate-error', role: 'alert' }, props.cancelError) : null,
+          job.error && job.error.message ? h('p', { className: 'hyd-rate-error' }, job.error.message) : null,
+          job.note ? h('p', { className: 'hyd-note' }, job.note) : null,
+          statusRows.length ? rateFacts(statusRows) : null,
+          progress.length && running ? h('div', { className: 'hyd-job-section' },
+            h('table', { className: 'hyd-table' },
+              h('tbody', null, progress.map(function (row) {
+                return h('tr', { key: row.basinId },
+                  h('th', { scope: 'row', className: 'hyd-mono' }, row.basinId),
+                  h('td', null, jobPhaseText(t, row.phase)),
+                  h('td', null, jobCallsText(t, row)),
+                );
+              })),
+            ),
+          ) : null,
+          job.kind === 'calibrate' && (!settings.parameterRanges || Object.keys(settings.parameterRanges).length === 0) && settings.algorithm
+            ? h('p', { className: 'hyd-note dim' }, t('jobParametersDefault')) : null,
+          h(JobParameterTable, { t: t, title: t('jobParameterBounds'), values: settings.parameterRanges }),
+          h(JobParameterTable, { t: t, title: t('jobParameterValues'), values: settings.parameters }),
+          outputs.map(function (item, index) {
+            var calls = jobCallsText(t, item.evaluationBudget);
+            var nse = item.metrics && Number.isFinite(item.metrics.NSE) ? 'NSE ' + item.metrics.NSE.toFixed(3) : '';
+            return h('div', { key: item.basinId || item.artifactId || index },
+              h('div', { className: 'hyd-job-output' },
+                h('div', null, h('b', null, item.basinId || (job.basins || []).join(' · ')),
+                  calls || nse ? h('p', { className: 'hyd-note dim' }, [nse, calls].filter(Boolean).join(' · ')) : null,
+                  item.error && item.error.message ? h('p', { className: 'hyd-rate-error' }, item.error.message) : null,
+                ),
+                item.artifactId && props.onArtifact ? h('button', { type: 'button', className: 'hyd-btn hyd-mini',
+                  onClick: function () { props.onArtifact(item.artifactId); } }, t('jobOpenArtifact')) : null,
+              ),
+              h(JobParameterTable, { t: t, title: t('artifactParams'), values: item.bestParams }),
+            );
+          }),
+        );
+      }
+
+      function JobStrip(props) {
+        var t = props.t;
+        var [picked, setPicked] = React.useState(props.focusId || null);
+        var [history, setHistory] = React.useState(false);
+        var [cancelling, setCancelling] = React.useState(null);
+        var [cancelError, setCancelError] = React.useState(null);
+        var all = (props.jobs || []).filter(Boolean);
+        if (all.length === 0) return null;
+        var nowMs = typeof props.now === 'number' ? props.now : Date.now();
+        var recent = visibleJobs(all, nowMs);
+        var active = all.filter(function (job) { return job.status === 'running'; }).length;
+        var finished = all.length - active;
+        var rows = history ? all : all.filter(function (job) { return job.id === picked || recent.indexOf(job) >= 0; });
+
+        async function cancel(id) {
+          setCancelling(id);
+          setCancelError(null);
+          try {
+            await props.onCancel(id);
+          } catch (failure) {
+            setCancelError({ id: id, message: t('jobCancelError') + ' · ' + errorText(failure) });
+          } finally {
+            setCancelling(null);
+          }
+        }
+
+        return h('section', { className: 'hyd-jobs', 'aria-label': t('jobsTitle') },
+          h('header', { className: 'hyd-jobs-head' },
+            h('div', { className: 'hyd-jobs-tools' },
+              h('h2', null, t('jobsTitle')),
+              active ? h('span', { className: 'hyd-tag' }, fillText(t('jobActiveCount'), { n: String(active) })) : null,
+            ),
+            finished ? h('div', { className: 'hyd-jobs-tools' },
+              h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini', 'aria-pressed': history,
+                onClick: function () { setHistory(!history); } },
+                history ? t('jobHideHistory') : fillText(t('jobShowHistory'), { n: String(finished) })),
+              props.onClear && (history || recent.length > active) ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
+                onClick: props.onClear }, t('jobClear')) : null,
+            ) : null,
+          ),
+          rows.length ? h('div', { className: 'hyd-list' }, rows.map(function (job) {
+            var running = job.status === 'running';
+            var phase = (job.progress || []).find(function (row) { return row.phase !== 'saved' && row.phase !== 'failed'; });
+            var tone = job.status === 'done' ? 'ok' : running ? '' : 'warn';
+            var label = t('job' + job.status.charAt(0).toUpperCase() + job.status.slice(1));
+            var opened = picked === job.id;
+            var rowId = 'hyd-job-details-' + job.id;
+            return h('article', { className: 'hyd-job-entry', key: job.id },
+              h('button', { type: 'button', className: 'hyd-job-trigger', 'aria-expanded': opened,
+                'aria-controls': rowId, onClick: function () { setPicked(opened ? null : job.id); } },
+                h('span', { className: 'main' },
+                  h('span', { className: 'line1' },
+                    h('b', null, job.kind === 'provision' ? t('calibPrepare') : (job.settings && job.settings.modelName) || job.model),
+                    h('span', { className: 'hyd-tag ' + tone }, label),
+                    job.kind === 'evaluate' ? h('span', { className: 'hyd-tag' }, t('jobEvaluate')) : null,
+                  ),
+                  h('span', { className: 'line2' }, [job.dataset, running && phase ? jobPhaseText(t, phase.phase) : '',
+                    fillText(t('jobElapsed'), { s: String(Math.round(job.elapsedSeconds || 0)) })].filter(Boolean).join(' · ')),
+                ),
+                h('span', { 'aria-hidden': 'true' }, opened ? '⌃' : '⌄'),
+              ),
+              opened ? h('div', { id: rowId }, h(JobDetail, {
+                t: t, job: job, onCancel: props.onCancel ? cancel : null, onArtifact: props.onArtifact,
+                cancelling: cancelling === job.id, cancelError: cancelError && cancelError.id === job.id ? cancelError.message : null,
+              })) : null,
+            );
+          })) : null,
+        );
+      }
+
+      function ModelParameterTable(props) {
+        var t = props.t;
+        return h('table', { className: 'hyd-table' },
+          h('thead', null, h('tr', null,
+            h('th', { scope: 'col' }, t('paramCol')),
+            props.units ? h('th', { scope: 'col' }, t('modelImportUnit')) : null,
+            h('th', { scope: 'col' }, t('paramMin')),
+            h('th', { scope: 'col' }, t('paramMax')),
+          )),
+          h('tbody', null, (props.parameters || []).map(function (param) {
+            return h('tr', { key: param.name },
+              h('td', null, h('span', { className: 'hyd-mono' }, param.name)),
+              props.units ? h('td', null, param.unit || '—') : null,
+              h('td', { className: 'num' }, String(param.min)),
+              h('td', { className: 'num' }, String(param.max)),
+            );
+          })),
+        );
+      }
+
+      function ModelOnboarding(props) {
+        var t = props.t;
+        var [files, setFiles] = React.useState([]);
+        var [review, setReview] = React.useState(null);
+        var [step, setStep] = React.useState(0);
+        var [busy, setBusy] = React.useState('');
+        var [error, setError] = React.useState('');
+
+        function invalidReply(status) {
+          return fillText(t('modelImportInvalidReply'), { status: status });
+        }
+
+        function acceptFiles(list) {
+          if (busy) return;
+          var next = Array.from(list || []);
+          setReview(null);
+          if (next.length < 1 || next.length > 2 || next.reduce(function (size, file) { return size + file.size; }, 0) > 2 * 1024 * 1024) {
+            setFiles([]);
+            setError(t('modelImportInvalidFiles'));
+            return;
+          }
+          setError('');
+          setFiles(next);
+        }
+
+        async function inspect() {
+          if (busy || props.hostOutdated || files.length === 0) return;
+          setBusy('inspect');
+          setError('');
+          try {
+            var contents;
+            try {
+              contents = await Promise.all(files.map(async function (file) {
+                return { name: file.name, text: new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()) };
+              }));
+            } catch {
+              throw new Error(t('modelImportEncoding'));
+            }
+            var response = await apiPost('/model-inspect', { files: contents }, invalidReply);
+            setReview({ model: response.model, files: contents });
+            setStep(1);
+          } catch (failure) {
+            setError(errorText(failure));
+          } finally {
+            setBusy('');
+          }
+        }
+
+        async function approve() {
+          if (busy || props.hostOutdated || review === null) return;
+          setBusy('probe');
+          setError('');
+          try {
+            var response = await apiPost('/model-approve', {
+              files: review.files,
+              modelRef: review.model.modelRef,
+              trusted: true,
+            }, invalidReply);
+            props.onAdded(response.model);
+          } catch (failure) {
+            setError(errorText(failure));
+          } finally {
+            setBusy('');
+          }
+        }
+
+        function goTo(value) {
+          setStep(value);
+          setError('');
+        }
+
+        return h('section', { id: 'hyd-model-onboarding', className: 'hyd-detail hyd-model-import', 'aria-labelledby': 'hyd-model-onboarding-title' },
+          h('div', { className: 'hyd-model-import-head' },
+            h('h2', { id: 'hyd-model-onboarding-title' }, t('modelImport')),
+            h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini', disabled: !!busy, onClick: props.onClose }, t('btnCancel')),
+          ),
+          h('ol', { className: 'hyd-model-import-steps' }, ['modelImportFiles', 'modelImportReview', 'modelImportConfirm'].map(function (key, index) {
+            return h('li', { key: key, 'aria-current': step === index ? 'step' : undefined }, String(index + 1) + ' · ' + t(key));
+          })),
+          props.hostOutdated ? h('div', { className: 'hyd-note', role: 'alert' }, t('modelImportHostOutdated')) : null,
+          step === 0
+            ? h(Frag, null,
+                h('div', {
+                  className: 'hyd-model-drop',
+                  onDragOver: function (event) { event.preventDefault(); },
+                  onDrop: function (event) { event.preventDefault(); acceptFiles(event.dataTransfer.files); },
+                },
+                h('div', { className: 'hyd-note' }, t('modelImportFormat')),
+                h('input', { type: 'file', multiple: true, accept: '.py,.md,.txt,.yaml', 'aria-label': t('modelImportChoose'),
+                  disabled: !!busy, onChange: function (event) {
+                    acceptFiles(event.currentTarget.files);
+                    event.currentTarget.value = '';
+                  } }),
+                ),
+                h('div', { className: 'hyd-model-file-list' }, files.map(function (file) {
+                  return h('span', { className: 'hyd-tag', key: file.name }, file.name);
+                })),
+              )
+            : h(Frag, null,
+                h('div', { className: 'hyd-model-meta' },
+                  h('b', null, review.model.name),
+                  h('span', { className: 'hyd-tag' }, review.model.version),
+                  h('code', { className: 'hyd-mono', title: review.model.modelRef }, review.model.modelRef.slice(13, 21)),
+                  step === 1 ? h('span', { className: 'hyd-tag ok' }, t('modelImportChecked')) : null,
+                ),
+                step === 1 ? h(Frag, null,
+                  h('div', { className: 'hyd-note' }, t('modelImportDaily') + ' · ' + fillText(t('modelImportWarmup'), { n: review.model.warmupSteps })),
+                  review.model.basinAreaRequired ? h('div', { className: 'hyd-note' }, t('modelImportArea')) : null,
+                  h(ModelParameterTable, { t: t, parameters: review.model.parameters, units: true }),
+                  h('details', { className: 'hyd-model-import-source' },
+                    h('summary', null, t('modelImportSource')),
+                    review.files.map(function (file) {
+                      return h('div', { key: file.name }, h('b', null, file.name), h('pre', null, file.text));
+                    }),
+                  ),
+                ) : h('div', { className: 'hyd-note' }, t('modelImportTrustHint')),
+              ),
+          error ? h('div', { className: 'hyd-note', role: 'alert' }, error) : null,
+          h('div', { className: 'hyd-actions' },
+            step > 0 ? h('button', { type: 'button', className: 'hyd-btn ghost', disabled: !!busy, onClick: function () { goTo(step - 1); } }, t('modelImportBack')) : null,
+            step === 0 ? h('button', { type: 'button', className: 'hyd-btn', disabled: !!busy || props.hostOutdated || files.length === 0, onClick: inspect },
+              busy ? t('modelImportCheckBusy') : t('modelImportInspect')) : null,
+            step === 1 ? h('button', { type: 'button', className: 'hyd-btn', onClick: function () { goTo(2); } }, t('modelImportContinue')) : null,
+            step === 2 ? h('button', { type: 'button', className: 'hyd-btn', disabled: !!busy || props.hostOutdated, onClick: approve },
+              busy ? t('modelImportProbe') : t('modelImportTrust')) : null,
+          ),
+        );
+      }
+
       function CalibrationTab(props) {
         var t = props.t;
         var env = props.env || null;
@@ -4538,32 +4997,43 @@ function publicAliasOf(value) {
           : hasFetch()
             ? []
             : DEMO_MODELS_EXCLUDED;
+        var external = catalog && Array.isArray(catalog.externalModels) ? catalog.externalModels : [];
         var [scope, setScope] = React.useState('calibratable');
         var [picked, setPicked] = React.useState(null);
         var [wizard, setWizard] = React.useState(false);
+        var [onboarding, setOnboarding] = React.useState(false);
         // 参数表默认折叠：15 个模型参数平铺会把主按钮压到折叠线以下。
         var [paramsOpen, setParamsOpen] = React.useState(false);
         var [shapeOpen, setShapeOpen] = React.useState(false);
         var params = props.modelParams || { state: {}, ensure: function () {} };
-        var rows = scope === 'excluded' ? excluded : models;
+        var rows = scope === 'external' ? external : scope === 'excluded' ? excluded : models;
+        function modelKey(item) { return item.modelRef || item.id; }
         var current = null;
         if (picked !== null) {
-          current = rows.filter(function (item) { return item.id === picked; })[0] || null;
+          current = rows.filter(function (item) { return modelKey(item) === picked; })[0] || null;
         }
         if (!current && rows.length > 0) current = rows[0];
         // 选中哪个就去读哪个的参数范围（懒加载 + 缓存）。
-        var currentId = current ? current.id : null;
+        var currentId = current && !current.modelRef ? current.id : null;
         useEffectSafe(function () {
           if (currentId && params && typeof params.ensure === 'function') params.ensure(currentId);
         }, [currentId]);
         var chips = [
           { id: 'calibratable', label: t('modelsTitle') + '（' + String(models.length) + '）' },
+          { id: 'external', label: t('modelImported') + '（' + String(external.length) + '）' },
           { id: 'excluded', label: t('modelExcludedTitle') + '（' + String(excluded.length) + '）' },
         ];
 
+        if (wizard && current && !isExcludedModel(scope, current)) {
+          var modelInfo = current.modelRef ? current : params.state[current.id];
+          return h(CalibrationWizard, {
+            t: t, model: current, parameters: modelInfo && modelInfo.parameters, datasets: props.datasets || [],
+            plan: props.plan, onClose: function () { setWizard(false); }, onSubmit: props.onStart,
+          });
+        }
         var detail = null;
         if (current) {
-          var info = params.state[current.id] || null;
+          var info = current.modelRef ? current : params.state[current.id] || null;
           var excludedHere = isExcludedModel(scope, current);
           var reasonText = excludedReasonText(t, current.reason, current.summary);
           var paramsCount = info && Array.isArray(info.parameters) ? info.parameters.length : Number(current.nParams || 0);
@@ -4602,13 +5072,17 @@ function publicAliasOf(value) {
             h(
               'div',
               { className: 'hyd-detail-h' },
-              h('b', null, current.id),
+              h('b', null, current.name || current.id),
               current.badge ? h('span', { className: 'hyd-tag' }, t(current.badge === '快速上手' ? 'modelQuick' : 'modelCjk')) : null,
-              h('span', { className: 'hyd-tag' }, String(current.nParams || 0) + ' 参数'),
+              h('span', { className: 'hyd-tag' }, String(current.nParams || 0) + ' ' + t('modelParamsUnit')),
+              current.modelRef ? h('span', { className: 'hyd-tag', title: current.modelRef }, current.version + ' · ' + current.modelRef.slice(13, 21)) : null,
               h('span', { className: 'hyd-spacer' }),
               cta,
             ),
             current.summary ? h('div', { className: 'hyd-note' }, String(current.summary)) : null,
+            current.modelRef ? h('div', { className: 'hyd-note' },
+              t('modelImportDaily') + ' · ' + t('modelImportTrialDone') + ' · ' + fillText(t('modelImportWarmup'), { n: current.warmupSteps }),
+            ) : null,
             envReady || excludedHere ? null : h('div', { className: 'hyd-note dim' }, t('envNotReadyHint')),
             excludedHere || !envReady || calibReady
               ? null
@@ -4628,29 +5102,18 @@ function publicAliasOf(value) {
                   ? h('div', { className: 'hyd-note dim' }, t('modelParamsLoading'))
                   : info.error
                     ? h('div', { className: 'hyd-note' }, String(info.error))
-                    : h(
-                        'table',
-                        { className: 'hyd-table' },
-                        h('thead', null, h('tr', null, h('th', null, t('paramCol')), h('th', null, t('paramMin')), h('th', null, t('paramMax')))),
-                        h('tbody', null, (info.parameters || []).map(function (param) {
-                          return h('tr', { key: param.name },
-                            h('td', null, h('span', { className: 'hyd-mono' }, param.name)),
-                            h('td', { className: 'num' }, String(param.min)),
-                            h('td', { className: 'num' }, String(param.max)),
-                          );
-                        })),
-                      ))
+                    : h(ModelParameterTable, { t: t, parameters: info.parameters, units: !!current.modelRef }))
               : null,
             // 结构示意留在卡片里，且默认收起：直接铺开会把整页拉很长（窄卡片里公式要折很多行）
-            h('div', { className: 'hyd-sec-h' },
+            !current.modelRef ? h('div', { className: 'hyd-sec-h' },
               h('h2', null, t('modelSchematic')),
               h('button', {
                 type: 'button',
                 className: 'hyd-btn ghost hyd-mini',
                 onClick: function () { setShapeOpen(!shapeOpen); },
               }, shapeOpen ? t('shapeCollapse') : t('shapeExpand')),
-            ),
-            shapeOpen || props.shapeView
+            ) : null,
+            !current.modelRef && (shapeOpen || props.shapeView)
               ? h(ModelShape, { t: t, model: current.id, initialView: props.shapeView })
               : null,
           );
@@ -4669,6 +5132,7 @@ function publicAliasOf(value) {
                   key: chip.id,
                   type: 'button',
                   className: 'hyd-chip' + (scope === chip.id ? ' on' : ''),
+                  disabled: onboarding,
                   onClick: function () {
                     setScope(chip.id);
                   },
@@ -4682,352 +5146,396 @@ function publicAliasOf(value) {
             { className: 'hyd-body' },
             h(
               'div',
-              { className: 'hyd-pane' },
-              rows.length === 0
-                ? h('div', { className: 'hyd-empty' }, t('emptyFiltered'))
+              { className: 'hyd-pane hyd-model-pane' + (onboarding ? ' is-onboarding' : '') },
+              h('div', { className: 'hyd-model-list' },
+                h('div', { className: 'hyd-model-list-head' },
+                  h('h2', null, t('modelListTitle')),
+                  h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: onboarding,
+                    'aria-expanded': onboarding, 'aria-controls': 'hyd-model-onboarding',
+                    onClick: function () { setOnboarding(true); } }, '＋ ' + t('modelImport')),
+                ),
+                rows.length === 0
+                ? h('div', { className: 'hyd-empty' }, t(scope === 'external' ? 'modelImportNoModels' : 'emptyFiltered'))
                 : h(
                     'div',
                     { className: 'hyd-list' },
-                    rows.map(function (item, index) {
-                      var isCurrent = current !== null && item.id === current.id;
+                    rows.map(function (item) {
+                      var isCurrent = !onboarding && current !== null && modelKey(item) === modelKey(current);
                       return h(
-                        'div',
+                        'button',
                         {
+                          type: 'button',
                           className: 'hyd-card' + (isCurrent ? ' on' : ''),
-                          key: String(item.id) + index,
+                          key: modelKey(item),
+                          disabled: onboarding,
+                          'aria-pressed': isCurrent,
                           onClick: function () {
-                            setPicked(item.id);
+                            setPicked(modelKey(item));
                           },
                         },
                         h('div', { className: 'main' },
                           h('div', { className: 'line1' },
-                            h('b', null, String(item.id).toUpperCase()),
+                            h('b', null, item.name || String(item.id).toUpperCase()),
                             item.badge ? h('span', { className: 'hyd-tag' }, String(item.badge)) : null,
                           ),
-                          h('div', { className: 'line2' }, String(item.summary || '')),
+                          h('div', { className: 'line2' }, (item.modelRef ? item.version + ' · ' + item.modelRef.slice(13, 21) + ' · ' : '') + String(item.summary || '')),
                         ),
                         h('div', { className: 'hyd-when' }, String(Number(item.nParams || 0)) + ' ' + t('modelParamsUnit')),
                       );
                     }),
                   ),
-              detail,
+              ),
+              onboarding ? h(ModelOnboarding, {
+                t: t,
+                hostOutdated: catalog !== null && !Array.isArray(catalog.externalModels),
+                onClose: function () { setOnboarding(false); },
+                onAdded: function (model) {
+                  props.onModelAdded(model);
+                  setPicked(model.modelRef);
+                  setScope('external');
+                  setParamsOpen(true);
+                  setOnboarding(false);
+                },
+              }) : detail,
             ),
           ),
-          wizard && current && !isExcludedModel(scope, current)
-            ? h(CalibrationWizard, {
-                t: t,
-                model: current.id,
-                datasets: props.datasets || [],
-                plan: props.plan,
-                onClose: function () {
-                  setWizard(false);
-                },
-                onSubmit: function (payload) {
-                  setWizard(false);
-                  if (props.onStart) props.onStart(payload);
-                },
-              })
-            : null,
         );
       }
 
       function CalibrationWizard(props) {
         var t = props.t;
-        var base = props.model;
+        var base = typeof props.model === 'string' ? { id: props.model } : props.model;
+        var external = !!base.modelRef;
+        var dhf = !external && base.id === 'dhf';
         var datasets = props.datasets || [];
-        var firstReady = datasets.filter(function (item) { return item.ready === true; })[0] || datasets[0] || null;
-        var [dataset, setDataset] = React.useState(firstReady ? firstReady.id : '');
-        // props.basins / props.plan / props.initial* 只给静态预览与测试用；
-        // 真实面板里一律走下面的 fetch 与 useEffect。
+        var readyDatasets = datasets.filter(function (item) { return item.ready !== false; });
+        var [dataset, setDataset] = React.useState(readyDatasets[0] ? readyDatasets[0].id : '');
         var [basins, setBasins] = React.useState(props.basins || []);
         var [pickedBasins, setPickedBasins] = React.useState(props.initialBasins || []);
-        // 流域可能上千个：只列前 40 个等于「选不到想率的那个」，所以给搜索框 + 手输 id。
         var [basinQuery, setBasinQuery] = React.useState('');
-        // 读流域失败不能一直显示「正在读…」——那是最容易被误读成卡死的状态。
+        var [basinsLoading, setBasinsLoading] = React.useState(false);
         var [basinsError, setBasinsError] = React.useState(false);
-        var [train, setTrain] = React.useState(props.initialTrain || '');
-        var [test, setTest] = React.useState(props.initialTest || '');
+        var [trainPeriod, setTrainPeriod] = React.useState(initialPeriod(props.initialTrain));
+        var [testPeriod, setTestPeriod] = React.useState(initialPeriod(props.initialTest));
+        var [editedPeriods, setEditedPeriods] = React.useState(!!(props.initialTrain || props.initialTest));
         var [preset, setPreset] = React.useState('fast');
         var [loss, setLoss] = React.useState('NSE');
         var [algorithm, setAlgorithm] = React.useState('SCE_UA');
         var [warmup, setWarmup] = React.useState('');
         var [area, setArea] = React.useState('');
         var [river, setRiver] = React.useState('');
-        var [ranges, setRanges] = React.useState('');
+        var [ranges, setRanges] = React.useState({});
         var [advanced, setAdvanced] = React.useState(false);
         var [busy, setBusy] = React.useState(false);
         var [error, setError] = React.useState('');
-        var hookPlan = useCalibrationPlan(dataset, base.id);
-        var plan = props.plan ? { state: props.plan } : hookPlan;
+        var hookPlan = useCalibrationPlan(dataset, base.id, base.modelRef, warmup, algorithm);
+        var plan = props.plan || (hookPlan.state && hookPlan.state.dataset === dataset ? hookPlan.state : null);
+        var periods = plan && plan.periods;
+        var timeRange = plan && plan.timeRange;
+        var parameters = props.parameters || base.parameters || [];
 
-        // 时间窗只从登记表的真实范围派生；用户之后仍可手改。
         React.useEffect(function () {
-          var periods = plan.state && plan.state.periods ? plan.state.periods : null;
-          if (periods && periods.ok === true) {
-            setTrain(periods.trainPeriod[0] + ' ~ ' + periods.trainPeriod[1]);
-            setTest(periods.testPeriod[0] + ' ~ ' + periods.testPeriod[1]);
+          if (!editedPeriods && periods && periods.ok) {
+            setTrainPeriod(periods.trainPeriod);
+            setTestPeriod(periods.testPeriod);
           }
-        }, [plan.state]);
+        }, [periods, editedPeriods]);
 
         React.useEffect(function () {
           if (!dataset || props.basins) return undefined;
           var alive = true;
-          setBasins([]);
-          setPickedBasins([]);
+          setBasinsLoading(true);
           setBasinsError(false);
           apiGet('/basins?dataset=' + encodeURIComponent(dataset) + '&limit=1000')
             .then(function (body) {
-              if (!alive) return;
-              var list = body.basins && Array.isArray(body.basins.ids) ? body.basins.ids : [];
-              setBasins(list);
+              if (alive) setBasins(body.basins && Array.isArray(body.basins.ids) ? body.basins.ids : []);
             })
-            .catch(function () {
-              if (!alive) return;
-              setBasins([]);
-              setBasinsError(true);
-            });
+            .catch(function () { if (alive) setBasinsError(true); })
+            .finally(function () { if (alive) setBasinsLoading(false); });
           return function () { alive = false; };
         }, [dataset]);
 
-        var budget = null;
-        if (plan.state && Array.isArray(plan.state.presets)) {
-          var hit = plan.state.presets.filter(function (item) { return item.preset === preset; })[0];
-          if (hit) budget = hit.budget;
-        }
+        var selectedPreset = plan && Array.isArray(plan.presets) && plan.presets.find(function (item) { return item.preset === preset; });
+        var budget = selectedPreset ? selectedPreset.budget : null;
+        var defaultWarmup = periods && periods.ok ? periods.warmupDays : base.warmupSteps;
+        var typedBasins = basinQuery.split(/[,，\s]+/).filter(Boolean);
+        var matches = basins.filter(function (id) { return id.toLowerCase().indexOf(basinQuery.trim().toLowerCase()) >= 0; }).slice(0, 40);
+        var manualIds = Array.from(new Set(typedBasins)).filter(function (id) { return pickedBasins.indexOf(id) < 0; });
+        var pickedNames = pickedBasins.join(' · ');
 
-        // 搜索词里带逗号就当成手输 id 列表（研究生会照工具文档写 id）；否则按子串过滤。
-        var typedBasins = basinQuery.indexOf(',') >= 0
-          ? basinQuery.split(',').map(function (item) { return item.trim(); }).filter(function (item) { return item !== ''; })
-          : [];
-        var needle = typedBasins.length > 0 ? '' : basinQuery.trim();
-        var candidateBasins = (needle === ''
-          ? basins
-          : basins.filter(function (id) { return id.indexOf(needle) >= 0; })
-        ).slice(0, 40);
-
-        function parsePeriod(text) {
-          var parts = String(text || '').split('~');
-          if (parts.length !== 2) return null;
-          var from = parts[0].trim();
-          var to = parts[1].trim();
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return null;
-          return [from, to];
+        function chooseDataset(event) {
+          setDataset(event.target.value);
+          setPickedBasins([]);
+          setBasins([]);
+          setBasinQuery('');
+          setTrainPeriod(['', '']);
+          setTestPeriod(['', '']);
+          setEditedPeriods(false);
+          setError('');
         }
 
         function toggleBasin(id) {
           setPickedBasins(function (prev) {
-            var exists = prev.indexOf(id) >= 0;
-            if (exists) return prev.filter(function (item) { return item !== id; });
-            if (prev.length >= 32) return prev;
-            return prev.concat([id]);
+            if (prev.indexOf(id) >= 0) return prev.filter(function (item) { return item !== id; });
+            if (external) return [id];
+            return prev.length >= 32 ? prev : prev.concat([id]);
           });
         }
 
-        function submit() {
-          var trainPeriod = parsePeriod(train);
-          var testPeriod = parsePeriod(test);
-          if (!dataset) { setError(t('wizardNoDataset')); return; }
-          if (pickedBasins.length === 0) { setError(t('wizardPickBasin')); return; }
-          if (trainPeriod === null || testPeriod === null) { setError(t('wizardPeriodsNever')); return; }
-          var payload = {
-            model: base.id,
-            dataset: dataset,
-            basins: pickedBasins,
-            trainPeriod: trainPeriod,
-            testPeriod: testPeriod,
-            preset: preset,
-            loss: loss,
-            algorithm: algorithm,
-          };
-          if (warmup.trim() !== '' && /^\d+$/.test(warmup.trim())) payload.warmupLength = Number(warmup.trim());
-          if (area.trim() !== '' && isFinite(Number(area))) payload.basinArea = Number(area);
-          if (river.trim() !== '' && isFinite(Number(river))) payload.mainRiverLength = Number(river);
-          if (ranges.trim() !== '') {
-            try {
-              payload.paramRanges = JSON.parse(ranges);
-            } catch (parseError) {
-              setError(t('wizardParams') + '：' + String(parseError.message || parseError));
-              return;
-            }
-          }
-          setBusy(true);
-          setError('');
-          props.onSubmit(payload)
-            .then(function () {
-              setBusy(false);
-              props.onClose();
-            })
-            .catch(function (failure) {
-              setBusy(false);
-              setError(String(failure && failure.message ? failure.message : failure));
-            });
+        function addBasins() {
+          if (!manualIds.length) return;
+          setPickedBasins(function (previous) {
+            return external ? manualIds.slice(0, 1) : Array.from(new Set(previous.concat(manualIds))).slice(0, 32);
+          });
+          setBasinQuery('');
         }
 
-        return h(
-          'div',
-          { className: 'hyd-modal' },
-          h('div', { className: 'hyd-dialog hyd-dialog-wide' },
-            h('div', { className: 'hyd-dialog-h' }, h('h3', null, t('wizardTitle')), h('div', { className: 'hyd-note dim' }, t('wizardLead'))),
-            h(
-              'div',
-              { className: 'hyd-fields' },
-              h(Field, { label: t('wizardPickModel'), value: base.id + ' · ' + String(base.nParams || 0) + ' 参数' }),
-              h(
-                'div',
-                { className: 'hyd-field' },
-                h('span', { className: 'lab' }, t('wizardPickDataset')),
-                datasets.length === 0
-                  ? h('div', { className: 'hyd-note' }, t('wizardNoDataset'))
-                  : h('select', {
-                      className: 'hyd-select',
-                      value: dataset,
-                      onChange: function (event) { setDataset(event.target.value); },
-                    }, datasets.map(function (item) {
-                      return h('option', { key: item.id, value: item.id }, item.id + (item.ready ? '' : '（未就绪）'));
-                    })),
-              ),
-              h(
-                'div',
-                { className: 'hyd-field' },
-                h('span', { className: 'lab' }, t('wizardPickBasin') + ' · ' + fillText(t('wizardPicked'), { n: String(pickedBasins.length) })),
-                basinsError
-                  ? h('div', { className: 'hyd-note' }, t('wizardBasinsError'))
-                  : basins.length === 0
-                  ? h('div', { className: 'hyd-note dim' }, t('wizardBasinsLoading'))
-                  : h(Frag, null,
-                      h('input', {
-                        type: 'search',
-                        className: 'hyd-input',
-                        value: basinQuery,
-                        placeholder: t('wizardBasinQuery'),
-                        onChange: function (event) { setBasinQuery(event.target.value); },
-                      }),
-                      h('div', { className: 'hyd-chipset' },
-                        candidateBasins.map(function (id) {
-                          return h('button', {
-                            key: id,
-                            type: 'button',
-                            className: 'hyd-bchip' + (pickedBasins.indexOf(id) >= 0 ? ' on' : ''),
-                            onClick: function () { toggleBasin(id); },
-                          }, id);
-                        }),
-                        typedBasins.filter(function (id) { return pickedBasins.indexOf(id) < 0 && basins.indexOf(id) < 0; }).length > 0
-                          ? h('button', {
-                              type: 'button',
-                              className: 'hyd-btn ghost hyd-mini',
-                              onClick: function () { typedBasins.forEach(toggleBasin); setBasinQuery(''); },
-                            }, t('wizardBasinAdd'))
-                          : null,
-                        candidateBasins.length === 0 && typedBasins.length === 0
-                          ? h('span', { className: 'hyd-note dim' }, t('wizardBasinNone'))
-                          : null,
-                        h('span', { className: 'hyd-note dim' }, t('wizardMaxBasins')),
-                      ),
+        function datePair(label, hint, values, update) {
+          return h('fieldset', { className: 'hyd-rate-period' },
+            h('legend', null, label),
+            h('span', { className: 'hyd-note dim' }, hint),
+            h('div', { className: 'hyd-rate-pair' }, values.map(function (value, index) {
+              var dateLabel = t(index === 0 ? 'wizardDateStart' : 'wizardDateEnd');
+              return rateField(dateLabel, h('input', { type: 'date', value: value, className: 'hyd-input',
+                'aria-label': label + ' · ' + dateLabel, onChange: function (event) {
+                  var next = values.slice();
+                  next[index] = event.target.value;
+                  setEditedPeriods(true);
+                  update(next);
+                } }), label + index);
+            })),
+          );
+        }
+
+        function updateBound(name, index, value) {
+          setRanges(function (previous) {
+            var next = Object.assign(Object.create(null), previous);
+            var pair = next[name] ? next[name].slice() : ['', ''];
+            pair[index] = value;
+            next[name] = pair;
+            return next;
+          });
+        }
+
+        async function submit(event) {
+          event.preventDefault();
+          if (busy) return;
+          setError('');
+          if (!dataset) { setError(t('wizardNoDataset')); return; }
+          if (!pickedBasins.length) { setError(t('wizardPickBasin')); return; }
+          if (periodDays(trainPeriod) < 365 || periodDays(testPeriod) < 30 || testPeriod[0] <= trainPeriod[1]) {
+            setError(t('wizardDatesInvalid')); return;
+          }
+          if ((warmup !== '' && (!Number.isSafeInteger(Number(warmup)) || Number(warmup) < (external ? 0 : 30))) ||
+              (area !== '' && !(Number.isFinite(Number(area)) && Number(area) > 0)) ||
+              (river !== '' && !(Number.isFinite(Number(river)) && Number(river) > 0)) ||
+              (dhf && (!area || !river))) {
+            setError(t('wizardNumericInvalid')); return;
+          }
+          var payload = {
+            model: base.id, dataset: dataset, basins: pickedBasins, trainPeriod: trainPeriod,
+            testPeriod: testPeriod, preset: preset, loss: loss, algorithm: algorithm,
+          };
+          if (external) payload.modelRef = base.modelRef;
+          if (warmup !== '') payload.warmupLength = Number(warmup);
+          if (area !== '') payload.basinArea = Number(area);
+          if (river !== '') payload.mainRiverLength = Number(river);
+          var overrides = [];
+          for (var param of parameters) {
+            var pair = ranges[param.name];
+            if (!Array.isArray(pair) || pair.every(function (item) { return item === ''; })) continue;
+            var lower = pair[0] === '' ? Number(param.min) : Number(pair[0]);
+            var upper = pair[1] === '' ? Number(param.max) : Number(pair[1]);
+            if (!Number.isFinite(lower) || !Number.isFinite(upper) || lower >= upper) {
+              setError(fillText(t('wizardParameterRangeInvalid'), { name: param.name }));
+              return;
+            }
+            if (external && (lower < Number(param.min) || upper > Number(param.max))) {
+              setError(fillText(t('wizardExternalBounds'), { name: param.name, min: String(param.min), max: String(param.max) }));
+              return;
+            }
+            overrides.push([param.name, [lower, upper]]);
+          }
+          if (overrides.length) payload.paramRanges = Object.fromEntries(overrides);
+          setBusy(true);
+          try {
+            await props.onSubmit(payload);
+            props.onClose();
+          } catch (failure) {
+            setError(errorText(failure));
+            setBusy(false);
+          }
+        }
+
+        return h('div', { className: 'hyd-body hyd-rate' },
+          h('header', { className: 'hyd-rate-title' },
+            h('button', { type: 'button', className: 'hyd-btn ghost', onClick: props.onClose, disabled: busy }, '‹ ' + t('wizardBackModel')),
+            h('h2', null, t('wizardTitle')),
+          ),
+          h('form', { className: 'hyd-rate-layout', onSubmit: submit, noValidate: true },
+            h('div', { className: 'hyd-rate-stack' },
+              h('section', { className: 'hyd-rate-card' },
+                h('h3', null, t('wizardDataSection')),
+                h('div', { className: 'hyd-rate-fields' },
+                  readyDatasets.length
+                    ? rateField(t('wizardPickDataset'), h('select', { className: 'hyd-select', value: dataset, onChange: chooseDataset },
+                        readyDatasets.map(function (item) { return h('option', { key: item.id, value: item.id }, item.name || item.id); })))
+                    : h('span', { className: 'hyd-note' }, t('wizardNoDataset')),
+                  dataset ? h(Frag, null,
+                    h('div', { className: 'hyd-rate-search' },
+                      rateField(t('wizardPickBasin'), h('input', { type: 'search', value: basinQuery, className: 'hyd-input',
+                        placeholder: t('wizardBasinQuery'), onChange: function (event) { setBasinQuery(event.target.value); },
+                        onKeyDown: function (event) { if (event.key === 'Enter') { event.preventDefault(); addBasins(); } } })),
+                      h('button', { type: 'button', className: 'hyd-btn ghost', disabled: !manualIds.length, onClick: addBasins }, t('wizardBasinAdd')),
                     ),
-              ),
-              h(Field, { label: t('wizardTrain'), value: train, hint: t('wizardTrainHint'), editable: setTrain }),
-              h(Field, { label: t('wizardTest'), value: test, hint: t('wizardTestHint'), editable: setTest }),
-              // dhf 的两个必填项如果留在「高级」里，用户选完模型直接点开始必然失败。
-              base.id === 'dhf'
-                ? h(Frag, null,
-                    h('div', { className: 'hyd-note' }, t('wizardDhfHint')),
-                    h(Field, { label: t('wizardArea'), value: area, editable: setArea }),
-                    h(Field, { label: t('wizardRiver'), value: river, hint: t('wizardRiverHint'), editable: setRiver }),
-                  )
-                : null,
-            ),
-            h('div', { className: 'hyd-sec-h' }, h('h2', null, t('wizardMore'))),
-            h(
-              'div',
-              { className: 'hyd-fields' },
-              h(
-                'div',
-                { className: 'hyd-field' },
-                h('span', { className: 'lab' }, t('wizardPreset')),
-                h('div', { className: 'hyd-seg' },
-                  (plan.state && Array.isArray(plan.state.presets) ? plan.state.presets : [{ preset: 'fast' }, { preset: 'precise' }]).map(function (item) {
-                    return h('button', {
-                      key: item.preset,
-                      type: 'button',
-                      className: preset === item.preset ? 'on' : '',
-                      onClick: function () { setPreset(item.preset); },
-                    }, t(item.preset === 'fast' ? 'wizardPresetFast' : 'wizardPresetPrecise'));
-                  }),
+                    h('div', { className: 'hyd-rate-picks' },
+                      h('span', { className: 'hyd-note dim' }, fillText(t('wizardPicked'), { n: String(pickedBasins.length) })),
+                      pickedBasins.map(function (id) { return h('button', { type: 'button', key: id, className: 'hyd-bchip on',
+                        onClick: function () { toggleBasin(id); }, 'aria-pressed': true }, id + ' ×'); }),
+                    ),
+                    basinsLoading || basinsError ? h('span', { className: 'hyd-note dim', role: 'status' }, t(basinsError ? 'wizardBasinsError' : 'wizardBasinsLoading'))
+                      : matches.length ? h('div', { className: 'hyd-rate-basin-grid' }, matches.map(function (id) {
+                          var picked = pickedBasins.indexOf(id) >= 0;
+                          return h('button', { type: 'button', key: id, className: 'hyd-bchip' + (picked ? ' on' : ''),
+                            'aria-pressed': picked, onClick: function () { toggleBasin(id); } }, id);
+                        })) : h('span', { className: 'hyd-note dim' }, t('wizardBasinNone')),
+                    h('span', { className: 'hyd-note dim' }, t(external ? 'wizardOneBasin' : 'wizardMaxBasins')),
+                  ) : null,
+                  dhf || base.basinAreaRequired ? h('div', { className: 'hyd-rate-pair' },
+                    rateNumber(t('wizardArea'), area, setArea),
+                    dhf ? rateNumber(t('wizardRiver'), river, setRiver) : null,
+                  ) : null,
                 ),
               ),
-              h(
-                'div',
-                { className: 'hyd-field' },
-                h('span', { className: 'lab' }, t('wizardLoss')),
-                h('select', {
-                  className: 'hyd-select',
-                  value: loss,
-                  onChange: function (event) { setLoss(event.target.value); },
-                }, LOSS_CHOICES.map(function (item) {
-                  return h('option', { key: item.id, value: item.id }, t(item.label));
-                })),
+              h('section', { className: 'hyd-rate-card' },
+                h('h3', null, t('wizardPeriods')),
+                h('div', { className: 'hyd-rate-fields' },
+                  timeRange ? h('span', { className: 'hyd-note dim' }, fillText(t('wizardCoverage'), timeRange))
+                    : dataset && !plan ? h('span', { className: 'hyd-note dim', role: 'status' }, t(hookPlan.loading ? 'wizardCheckingPlan' : 'wizardPeriodsNever'))
+                      : null,
+                  periods && periods.ok === false ? h('span', { className: 'hyd-note dim' }, periods.reason || t('wizardPeriodsNever')) : null,
+                  datePair(t('wizardTrain'), t('wizardTrainHint'), trainPeriod, setTrainPeriod),
+                  datePair(t('wizardTest'), t('wizardTestHint'), testPeriod, setTestPeriod),
+                  rateNumber(t('wizardWarmup'), warmup, setWarmup, defaultWarmup, external ? 0 : 30, '1'),
+                  h('span', { className: 'hyd-note dim' }, t('wizardWarmupHelp')),
+                ),
               ),
-              h(
-                'div',
-                { className: 'hyd-field' },
-                h('span', { className: 'lab' }, t('wizardAlgorithm')),
-                h('select', {
-                  className: 'hyd-select',
-                  value: algorithm,
-                  onChange: function (event) { setAlgorithm(event.target.value); },
-                }, ALGORITHM_CHOICES.map(function (item) {
-                  return h('option', { key: item.id, value: item.id }, t(item.label));
-                })),
+              h('section', { className: 'hyd-rate-card' },
+                h('h3', null, t('wizardSettings')),
+                h('div', { className: 'hyd-rate-fields' },
+                  h('div', { className: 'hyd-rate-presets', role: 'group', 'aria-label': t('wizardPreset') }, ['fast', 'precise'].map(function (key) {
+                    var name = key === 'fast' ? 'wizardPresetQuick' : 'wizardPresetPrecise';
+                    return h('button', { type: 'button', key: key, className: 'hyd-rate-preset', 'aria-pressed': preset === key,
+                      onClick: function () { setPreset(key); } }, h('b', null, t(name + 'Name')), h('span', null, t(name + 'Detail')));
+                  })),
+                  h('div', { className: 'hyd-rate-options' },
+                    h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini', 'aria-expanded': advanced,
+                      onClick: function () { setAdvanced(!advanced); } }, t('wizardAdvanced')),
+                    advanced ? h('div', { className: 'hyd-rate-fields' },
+                      h('div', { className: 'hyd-rate-pair' },
+                        rateField(t('wizardLoss'), h('select', { className: 'hyd-select', value: loss,
+                          onChange: function (event) { setLoss(event.target.value); } }, LOSS_CHOICES.map(function (item) {
+                            return h('option', { key: item.id, value: item.id }, t(item.label));
+                          }))),
+                        rateField(t('wizardAlgorithm'), h('select', { className: 'hyd-select', value: algorithm, disabled: external,
+                          onChange: function (event) { setAlgorithm(event.target.value); } }, ALGORITHM_CHOICES.filter(function (item) {
+                            return !external || item.id === 'SCE_UA';
+                          }).map(function (item) { return h('option', { key: item.id, value: item.id }, t(item.label)); }))),
+                      ),
+                      !dhf && !base.basinAreaRequired ? rateNumber(t('wizardArea'), area, setArea) : null,
+                      parameters.length ? h('div', { className: 'hyd-rate-fields' },
+                        h('b', null, t('wizardParameterRangeTitle')),
+                        h('span', { className: 'hyd-note dim' }, t('wizardParameterRangeHelp')),
+                        h('div', { className: 'hyd-rate-params' }, h('table', { className: 'hyd-table' },
+                          h('thead', null, h('tr', null, h('th', { scope: 'col' }, t('paramCol')),
+                            h('th', { scope: 'col' }, t('paramMin')), h('th', { scope: 'col' }, t('paramMax')))),
+                          h('tbody', null, parameters.map(function (param) {
+                            return h('tr', { key: param.name },
+                              h('th', { scope: 'row', className: 'hyd-mono' }, param.name),
+                              [param.min, param.max].map(function (limit, index) {
+                                var label = t(index === 0 ? 'paramMin' : 'paramMax') + ' · ' + param.name;
+                                return h('td', { key: index }, h('input', { type: 'number', step: 'any', className: 'hyd-input',
+                                  'aria-label': label, placeholder: String(limit),
+                                  value: Array.isArray(ranges[param.name]) ? ranges[param.name][index] : '',
+                                  onChange: function (event) { updateBound(param.name, index, event.target.value); } }));
+                              }),
+                            );
+                          })),
+                        )),
+                      ) : h('span', { className: 'hyd-note dim' }, t('modelParamsNever')),
+                    ) : null,
+                  ),
+                ),
               ),
             ),
-            h('div', { className: 'hyd-note' },
-              budget
-                ? fillText(t('wizardBudget'), { n: String(budget.plannedEvaluations) })
-                : t('wizardBudgetNone'),
-              h('span', { className: 'dim' }, ' ' + t('wizardBudgetHint')),
-            ),
-            h('button', {
-              type: 'button',
-              className: 'hyd-btn ghost hyd-mini',
-              onClick: function () { setAdvanced(!advanced); },
-            }, t('wizardAdvanced')),
-            advanced
-              ? h(
-                  'div',
-                  { className: 'hyd-fields' },
-                  h(Field, { label: t('wizardWarmup'), value: warmup, editable: setWarmup }),
-                  h(Field, { label: t('wizardArea'), value: area, editable: setArea }),
-                  h(Field, { label: t('wizardRiver'), value: river, hint: t('wizardRiverHint'), editable: setRiver }),
-                  h(Field, { label: t('wizardParams'), value: ranges, hint: t('wizardParamsHint'), editable: setRanges }),
-                )
-              : null,
-            error ? h('div', { className: 'hyd-note' }, error) : null,
-            h('div', { className: 'hyd-note' }, fillText(
-              budget ? t('wizardSummary') : t('wizardSummaryNoBudget'),
-              {
-                dataset: dataset || '—',
-                n: String(pickedBasins.length),
-                model: base.id,
-                train: String(train || '—'),
-                test: String(test || '—'),
-                preset: preset === 'fast' ? '快速' : '精细',
-                calls: budget ? String(budget.plannedEvaluations) : '—',
-              },
-            )),
-            h('div', { className: 'hyd-confirm' },
-              h('span', null, t('btnStart') + '？'),
-              h('div', { className: 'hyd-actions' },
-                h('button', { type: 'button', className: 'hyd-btn ghost', onClick: props.onClose }, t('btnCancel')),
-                h('button', {
-                  type: 'button',
-                  className: 'hyd-btn',
-                  disabled: busy === true,
-                  onClick: submit,
-                }, busy ? t('jobRunning') : t('btnStart')),
-              ),
+            h('aside', { className: 'hyd-rate-card hyd-rate-summary', 'aria-label': t('wizardRunSummary') },
+              h('h3', null, t('wizardRunSummary')),
+              rateFacts([
+                [t('wizardPickModel'), [base.name || base.id, base.version].filter(Boolean).join(' · ')],
+                [t('wizardPickDataset'), dataset || '—'],
+                [t('wizardPickBasin'), pickedNames || '—'],
+                [t('wizardTrain'), periodText(trainPeriod)],
+                [t('wizardTest'), periodText(testPeriod)],
+                [t('wizardWarmup'), warmup !== '' ? warmup : (defaultWarmup ?? '—')],
+                [t('wizardPreset'), presetText(t, preset)],
+                [t('wizardAlgorithm'), algorithmText(t, algorithm)],
+                [t('wizardLoss'), loss],
+              ]),
+              budget && Number.isFinite(budget.plannedEvaluations)
+                ? h('div', { className: 'hyd-rate-budget' }, fillText(t('wizardCallsEach'), { n: String(budget.plannedEvaluations) })) : null,
+              h('div', { className: 'hyd-note dim' }, t('wizardLead')),
+              error ? h('p', { className: 'hyd-rate-error', role: 'alert' }, error) : null,
+              h('button', { type: 'submit', className: 'hyd-btn hyd-rate-submit', disabled: busy || !dataset },
+                t(busy ? 'wizardSubmitBusy' : 'btnStart')),
             ),
           ),
         );
+      }
+
+      function initialPeriod(value) {
+        if (Array.isArray(value) && value.length === 2) return value;
+        var parts = String(value || '').split('~');
+        return parts.length === 2 ? parts.map(function (item) { return item.trim(); }) : ['', ''];
+      }
+
+      function periodDays(period) {
+        var parsed = period.map(function (day) {
+          var date = new Date(day + 'T00:00:00Z');
+          return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day ? date.getTime() : NaN;
+        });
+        return parsed.every(Number.isFinite) ? (parsed[1] - parsed[0]) / 86400000 + 1 : 0;
+      }
+
+      function periodText(period) {
+        return Array.isArray(period) && period.length === 2 && period.every(Boolean) ? period.join(' – ') : '—';
+      }
+
+      function rateFacts(rows) {
+        return h('dl', { className: 'hyd-rate-facts' }, rows.map(function (row) {
+          return h(Frag, { key: row[0] }, h('dt', null, row[0]), h('dd', null, row[1]));
+        }));
+      }
+
+      function rateField(label, input, key) {
+        return h('label', { className: 'hyd-rate-field', key: key }, h('span', null, label), input);
+      }
+
+      function rateNumber(label, value, update, placeholder, minimum, step) {
+        return rateField(label, h('input', { type: 'number', className: 'hyd-input', value: value,
+          min: minimum === undefined ? 0 : minimum, step: step || 'any',
+          placeholder: Number.isFinite(placeholder) ? String(placeholder) : undefined,
+          onChange: function (event) { update(event.target.value); } }));
+      }
+
+      function algorithmText(t, id) {
+        var item = ALGORITHM_CHOICES.find(function (choice) { return choice.id === id; });
+        return item ? t(item.label) : (id || '—');
+      }
+
+      function presetText(t, preset) {
+        if (preset === 'fast') return t('wizardPresetQuickName');
+        if (preset === 'precise') return t('wizardPresetPreciseName');
+        return preset;
       }
 
       // ---- 产物页 ----
@@ -5123,6 +5631,15 @@ function classLabel(t, value) {
         var byClass = snapshot && snapshot.artifacts && snapshot.artifacts.byClass ? snapshot.artifacts.byClass : {};
         var [scope, setScope] = React.useState('all');
         var [picked, setPicked] = React.useState(null);
+        var [artifactRequest, setArtifactRequest] = React.useState(null);
+        var detailRef = React.useRef ? React.useRef(null) : { current: null };
+        React.useEffect(function () {
+          var target = detailRef.current;
+          if (artifactRequest && target) {
+            target.focus({ preventScroll: true });
+            target.scrollIntoView({ block: 'nearest' });
+          }
+        }, [artifactRequest]);
         var classes = Object.keys(byClass);
         var rows = items.filter(function (item) {
           return scope === 'all' || item.class === scope;
@@ -5133,25 +5650,37 @@ function classLabel(t, value) {
             || items.filter(function (item) { return artifactIdOf(item) === picked; })[0]
             || null;
         }
-        if (!current && rows.length > 0) current = rows[0];
-        // 详情按当前选中的产物取（只读一次，切走再取）。
-        var detail = useArtifact(current ? artifactIdOf(current) : null);
+        if (!current && picked === null && rows.length > 0) current = rows[0];
+        var detailId = current ? artifactIdOf(current) : picked;
+        var detail = useArtifact(detailId);
+        var info = props.detail || (detail.state && detail.state.artifactId === detailId ? detail.state : null);
+        if (!current && picked && info && info.meta) {
+          current = Object.assign({}, info.meta, { artifactId: picked });
+        }
+        var taskSection = h(JobStrip, {
+          key: props.focusJobId || 'jobs', focusId: props.focusJobId, t: t, jobs: props.jobs,
+          onCancel: props.onCancel, onClear: props.onClearJobs, now: props.now,
+          onArtifact: function (id) {
+            setScope('all');
+            setPicked(id);
+            setArtifactRequest({ id: id });
+          },
+        });
 
         var chips = [{ id: 'all', label: t('navAll') + '（' + String(items.length) + '）' }].concat(
           classes.map(function (name) { return { id: name, label: classLabel(t, name) + '（' + String(byClass[name]) + '）' }; }),
         );
 
-        if (items.length === 0) {
+        if (items.length === 0 && picked === null) {
           return h(
             'div',
             { className: 'hyd-body' },
+            taskSection,
             h('div', { className: 'hyd-empty' }, t('artifactEmpty')),
             h('div', { className: 'hyd-note dim' }, t('artifactEmptyHint')),
           );
         }
 
-        // props.detail 只给静态预览用：真实路径一律走 useArtifact 拉 /artifact。
-        var info = props.detail ? props.detail : detail.state || null;
         var result = info && info.result ? info.result : null;
         // 图片类负载（绘图产物）单独提出来：文件表里只有名字与大小，看不出图长什么样。
         var imageFiles = (info && Array.isArray(info.files) ? info.files : []).filter(function (file) {
@@ -5172,18 +5701,18 @@ function classLabel(t, value) {
         return h(
           Frag,
           null,
-          h('div', { className: 'hyd-subnav' }, chips.map(function (chip) {
-            return h('button', {
-              key: chip.id,
-              type: 'button',
-              className: 'hyd-chip' + (scope === chip.id ? ' on' : ''),
-              onClick: function () { setScope(chip.id); },
-            }, chip.label);
-          })),
           h(
             'div',
             { className: 'hyd-body' },
-            h(JobStrip, { t: t, jobs: props.jobs, onCancel: props.onCancel, onClear: props.onClearJobs, now: props.now }),
+            taskSection,
+            h('div', { className: 'hyd-subnav hyd-artifact-subnav' }, chips.map(function (chip) {
+              return h('button', {
+                key: chip.id,
+                type: 'button',
+                className: 'hyd-chip' + (scope === chip.id ? ' on' : ''),
+                onClick: function () { setScope(chip.id); setPicked(null); },
+              }, chip.label);
+            })),
             h(
               'div',
               { className: 'hyd-sec' },
@@ -5228,7 +5757,7 @@ function classLabel(t, value) {
                 current
                   ? h(
                       'div',
-                      { className: 'hyd-detail' },
+                      { className: 'hyd-detail', ref: detailRef, tabIndex: -1 },
                       h(
                         'div',
                         { className: 'hyd-detail-h' },
@@ -5245,6 +5774,11 @@ function classLabel(t, value) {
                               null,
                               h('div', { className: 'hyd-fields' },
                                 h(Field, { label: t('wizardPickDataset'), value: String(current.dataset || '—'), mono: true }),
+                                result && result.modelRef ? h(Field, {
+                                  label: t('modelImportVersion'),
+                                  value: result.modelRef,
+                                  mono: true,
+                                }) : null,
                                 h(Field, {
                                   label: t('artifactIdLabel'),
                                   value: artifactIdOf(current),
@@ -5349,7 +5883,8 @@ function classLabel(t, value) {
                                 : null,
                             ),
                     )
-                  : h('div', { className: 'hyd-detail' }, h('div', { className: 'hyd-note dim' }, t('artifactPick'))),
+                  : h('div', { className: 'hyd-detail', ref: detailRef, tabIndex: -1 },
+                      h('div', { className: 'hyd-note dim' }, picked ? (info && info.error) || t('artifactLoading') : t('artifactPick'))),
               ),
             ),
           ),
@@ -5366,29 +5901,33 @@ function classLabel(t, value) {
         return typeof fetch === 'function';
       }
 
-      function readBody(response) {
-        return response.json().then(function (body) {
-          if (!response.ok || !body || body.ok !== true) {
-            var message =
-              body && body.error && typeof body.error.message === 'string'
-                ? body.error.message
-                : String(response.status);
-            throw new Error(message);
-          }
-          return body;
-        });
+      async function readBody(response, invalidReply) {
+        function message() {
+          var status = String(response.status);
+          return invalidReply ? invalidReply(status) : fillText(translator(readLocale())('apiInvalidReply'), { status: status });
+        }
+        var body;
+        try {
+          body = await response.json();
+        } catch {
+          throw new Error(message());
+        }
+        if (!response.ok || !body || body.ok !== true) {
+          throw new Error(body && body.error && typeof body.error.message === 'string' ? body.error.message : message());
+        }
+        return body;
       }
 
       function apiGet(path) {
         return fetch(API_BASE + path, { headers: { accept: 'application/json' } }).then(readBody);
       }
 
-      function apiPost(path, payload) {
+      function apiPost(path, payload, invalidReply) {
         return fetch(API_BASE + path, {
           method: 'POST',
           headers: { 'content-type': 'application/json', accept: 'application/json' },
           body: JSON.stringify(payload || {}),
-        }).then(readBody);
+        }).then(function (response) { return readBody(response, invalidReply); });
       }
 
 
@@ -5442,21 +5981,30 @@ function classLabel(t, value) {
         };
       }
 
-      // 快照：进面板取一次；下载完成后由调用方再取一次（不轮询，避免无意义流量）。
+      // 快照：调用方负责轮询。较早的请求不能覆盖最新一次的任务状态。
       function useLiveData() {
         var [state, setState] = React.useState({ loading: true, snapshot: null, error: null, at: null });
+        var requests = React.useRef ? React.useRef({ next: 0, applied: 0 }) : { current: { next: 0, applied: 0 } };
         function refresh() {
           if (!hasFetch()) {
             setState({ loading: false, snapshot: null, error: 'no-fetch' });
             return Promise.resolve(null);
           }
+          var request = ++requests.current.next;
           return apiGet('/snapshot')
             .then(function (body) {
-              setState({ loading: false, snapshot: body.snapshot, error: null, at: new Date() });
+              if (request > requests.current.applied) {
+                requests.current.applied = request;
+                setState({ loading: false, snapshot: body.snapshot, error: null, at: new Date() });
+              }
               return body.snapshot;
             })
             .catch(function (error) {
-              setState({ loading: false, snapshot: null, error: errorText(error), at: null });
+              if (request <= requests.current.applied) return null;
+              requests.current.applied = request;
+              setState(function (previous) {
+                return { loading: false, snapshot: previous.snapshot, error: errorText(error), at: previous.at };
+              });
               return null;
             });
         }
@@ -5559,8 +6107,9 @@ function classLabel(t, value) {
         return null;
       }
 
-      function useCatalog() {
+      function useCatalog(refreshKey) {
         var [state, setState] = React.useState(null);
+        var [revision, setRevision] = React.useState(0);
         React.useEffect(function () {
           if (!hasFetch()) return undefined;
           var alive = true;
@@ -5568,12 +6117,18 @@ function classLabel(t, value) {
             .then(function (body) {
               if (alive) setState(body && body.models ? body.models : null);
             })
-            .catch(function () {
-              if (alive) setState(null);
-            });
+            .catch(function () {});
           return function () { alive = false; };
-        }, []);
-        return state;
+        }, [refreshKey, revision]);
+        function add(model) {
+          setState(function (previous) {
+            var catalog = previous || {};
+            var local = (catalog.externalModels || []).filter(function (item) { return item.modelRef !== model.modelRef; });
+            return Object.assign({}, catalog, { externalModels: local.concat([model]) });
+          });
+          setRevision(function (previous) { return previous + 1; });
+        }
+        return { state: state, add: add };
       }
 
       function useModelParams() {
@@ -5606,25 +6161,31 @@ function classLabel(t, value) {
       }
 
       // 率定计划：数据集 + 模型确定后取一次（真实时间范围派生 + 各档位预算）。
-      function useCalibrationPlan(dataset, model) {
+      function useCalibrationPlan(dataset, model, modelRef, warmup, algorithm) {
         var [state, setState] = React.useState(null);
+        var [loading, setLoading] = React.useState(false);
         React.useEffect(function () {
           if (!dataset || !model || !hasFetch()) {
             setState(null);
+            setLoading(false);
             return undefined;
           }
           var alive = true;
-          setState(null);
-          apiGet('/calibration-plan?dataset=' + encodeURIComponent(dataset) + '&model=' + encodeURIComponent(model))
+          setLoading(true);
+          apiGet('/calibration-plan?dataset=' + encodeURIComponent(dataset) + '&model=' + encodeURIComponent(model) +
+            (modelRef ? '&modelRef=' + encodeURIComponent(modelRef) : '') +
+            (warmup !== '' ? '&warmup=' + encodeURIComponent(warmup) : '') +
+            (algorithm !== 'SCE_UA' ? '&algorithm=' + encodeURIComponent(algorithm) : ''))
             .then(function (body) {
               if (alive) setState((body && body.plan) || null);
             })
             .catch(function () {
               if (alive) setState(null);
-            });
+            })
+            .finally(function () { if (alive) setLoading(false); });
           return function () { alive = false; };
-        }, [dataset, model]);
-        return { state: state };
+        }, [dataset, model, modelRef, warmup, algorithm]);
+        return { state: state, loading: loading };
       }
 
       // 产物详情：只读一次，切到别的产物再取。
@@ -5644,13 +6205,15 @@ function classLabel(t, value) {
               var meta = artifact && artifact.meta ? artifact.meta : {};
               var extra = meta.extra && meta.extra.result ? meta.extra.result : {};
               setState({
+                artifactId: id,
+                meta: meta,
                 files: artifact && Array.isArray(artifact.files) ? artifact.files : [],
                 result: extra,
                 warnings: Array.isArray(extra.warnings) ? extra.warnings : [],
               });
             })
             .catch(function (error) {
-              if (alive) setState({ error: String(error && error.message ? error.message : error), result: null, warnings: [], files: [] });
+              if (alive) setState({ artifactId: id, error: errorText(error), result: null, warnings: [], files: [] });
             });
           return function () { alive = false; };
         }, [id]);
@@ -5662,19 +6225,12 @@ function classLabel(t, value) {
       function App() {
         var [lang, setLang] = React.useState(readLocale);
         var [tab, setTab] = React.useState('data');
+        var [submittedJob, setSubmittedJob] = React.useState(null);
+        var [focusJobId, setFocusJobId] = React.useState(null);
         var t = translator(lang);
-        // 快照进面板取一次；之后每 10 秒取一次——下载是 agent 在会话里做的，
-        // 面板只能通过「磁盘真状态」知道它什么时候完成，所以这里必须轮询。
+        // 快照用于读取宿主后台任务和其他会话写入的数据变更。
         var live = useLiveData();
         var snapshot = live.state.snapshot;
-        React.useEffect(function () {
-          var timer = setInterval(function () {
-            void live.refresh();
-          }, 10000);
-          return function () {
-            clearInterval(timer);
-          };
-        }, []);
         var handoff = useAgentHandoff(function () {
           void live.refresh();
         });
@@ -5692,24 +6248,34 @@ function classLabel(t, value) {
             document.removeEventListener('visibilitychange', onVisible);
           };
         }, []);
-        var catalog = useCatalog();
         var modelParams = useModelParams();
         // 有任务在跑就快一点轮询（5 秒），否则 10 秒够了。
-        var jobs = snapshot && Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+        var snapshotJobs = snapshot && Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
+        var seenSubmission = submittedJob && snapshotJobs.some(function (job) { return job.id === submittedJob.id; });
+        var jobs = submittedJob && !seenSubmission ? [submittedJob].concat(snapshotJobs) : snapshotJobs;
+        React.useEffect(function () {
+          if (seenSubmission) setSubmittedJob(null);
+        }, [seenSubmission]);
+        var provision = jobs.filter(function (job) { return job.kind === 'provision'; })[0];
+        var catalog = useCatalog(tab + '|' + String(snapshot && snapshot.env && snapshot.env.ready) +
+          '|' + (provision ? provision.id + ':' + provision.status : ''));
         var running = jobs.filter(function (job) { return job.status === 'running'; }).length;
         React.useEffect(function () {
-          if (running === 0) return undefined;
           var timer = setInterval(function () {
             void live.refresh();
-          }, 5000);
+          }, running ? 5000 : 10000);
           return function () {
             clearInterval(timer);
           };
         }, [running]);
         var startCalibration = function (payload) {
           return apiPost('/calibrate', payload).then(function (body) {
+            if (!body.job || !body.job.id) throw new Error(t('wizardMissingJob'));
+            setSubmittedJob(body.job);
+            setFocusJobId(body.job.id);
+            setTab('artifacts');
             void live.refresh();
-            return body && body.job ? body.job : null;
+            return body.job;
           });
         };
         var [evaluatingId, setEvaluatingId] = React.useState(null);
@@ -5766,9 +6332,6 @@ function classLabel(t, value) {
           return apiPost('/calibrate-cancel', { jobId: jobId })
             .then(function () {
               void live.refresh();
-            })
-            .catch(function (error) {
-              console.warn('[hydrosystem] 取消失败：', error);
             });
         };
         // 只有静态预览（没有 fetch）才显示演示数据；真实环境里没连上就是空的，
@@ -5912,7 +6475,8 @@ function classLabel(t, value) {
           tab === 'calib'
             ? h(CalibrationTab, {
                 t: t,
-                catalog: catalog,
+                catalog: catalog.state,
+                onModelAdded: catalog.add,
                 env: snapshot ? snapshot.env : null,
                 datasets: datasets,
                 jobs: jobs,
@@ -5927,6 +6491,7 @@ function classLabel(t, value) {
                 t: t,
                 snapshot: snapshot,
                 jobs: jobs,
+                focusJobId: focusJobId,
                 onCancel: cancelCalibration,
                 onClearJobs: clearFinishedJobs,
                 now: Date.now(),
@@ -6138,6 +6703,7 @@ function classLabel(t, value) {
         dialog: DataDialog,
         models: MODEL_SHAPES,
         CalibrationTab: CalibrationTab,
+        ModelOnboarding: ModelOnboarding,
         CalibrationWizard: CalibrationWizard,
         ArtifactsTab: ArtifactsTab,
         ModelShape: ModelShape,

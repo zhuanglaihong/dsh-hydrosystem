@@ -12,7 +12,7 @@ const CLIENT_FILE = fileURLToPath(new URL('../client.js', import.meta.url));
 const SOURCE = readFileSync(CLIENT_FILE, 'utf8');
 
 /** 按 client.js 的用法造最小宿主环境，返回 { module, warnings, styles } */
-function loadClient() {
+function loadClient(options = {}) {
   const warnings = [];
   const styles = [];
   let loaded = null;
@@ -54,6 +54,8 @@ function loadClient() {
     navigator: { language: 'zh-CN' },
     localStorage,
     console: { warn: (...args) => warnings.push(args.join(' ')), log() {}, error() {} },
+    TextDecoder,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
   };
   vm.createContext(sandbox);
   vm.runInContext(SOURCE, sandbox, { filename: CLIENT_FILE });
@@ -61,7 +63,8 @@ function loadClient() {
   assert.ok(loaded, 'client.js 必须调用 window.__ModuleLoader__.load');
   const React = {
     createElement: (type, props, ...children) => ({ type, props, children }),
-    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useState: options.useState || ((initial) => [typeof initial === 'function' ? initial() : initial, () => {}]),
+    useEffect() {},
   };
   const module = loaded.factory((name) => {
     assert.equal(name, 'react', '客户端只应 require("react")');
@@ -1081,6 +1084,47 @@ test('TC-17-28 率定向导：流域可搜索/可手输，提交前给一句「�
   assert.match(SOURCE, /LOSS_CHOICES/);
 })
 
+test('率定配置显示四个日期控件，接入模型的参数范围经过校验后随任务提交', async () => {
+  const states = [];
+  let position = 0;
+  const submissions = [];
+  const { module } = loadClient({
+    useState(initial) {
+      const index = position++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], (value) => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+    },
+  });
+  const app = module.__test;
+  const model = { id: 'bucket', name: '双水库', modelRef: 'model:sha256:' + 'a'.repeat(64),
+    parameters: [{ name: 'scale', min: 0.1, max: 0.9 }], warmupSteps: 0 };
+  function render() {
+    position = 0;
+    return collect(app.CalibrationWizard({
+      t: app.t, model, datasets: [{ id: 'sample', ready: true }], basins: ['B001'], initialBasins: ['B001'],
+      initialTrain: ['2000-01-01', '2001-01-01'], initialTest: ['2001-01-02', '2001-04-02'],
+      onClose() {}, onSubmit(payload) { submissions.push(payload); },
+    }));
+  }
+  const fields = render();
+  assert.deepEqual(fields.filter((node) => node.props.type === 'date').map((node) => node.props.value),
+    ['2000-01-01', '2001-01-01', '2001-01-02', '2001-04-02']);
+  const advanced = fields.find((node) => node.type === 'button' && textOf(node).trim() === '高级选项');
+  assert.equal(advanced.props['aria-expanded'], false);
+  advanced.props.onClick();
+  const lower = () => render().find((node) => node.props['aria-label'] === '下限 · scale');
+  const submit = () => render().find((node) => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  lower().props.onChange({ target: { value: '0' } });
+  await submit();
+  assert.equal(submissions.length, 0);
+  assert.match(textOf(render().find((node) => node.props.role === 'alert')), /0\.1 至 0\.9/);
+  lower().props.onChange({ target: { value: '0.2' } });
+  await submit();
+  assert.equal(submissions[0].modelRef, model.modelRef);
+  assert.deepEqual(Object.keys(submissions[0].paramRanges), ['scale']);
+  assert.deepEqual(Array.from(submissions[0].paramRanges.scale), [0.2, 0.9]);
+});
+
 test('TC-17-29 面板刷新时机可见：切页立刻刷、页面重新可见时刷、头部显示上次刷新时间', () => {
   const { module } = loadClient();
   const zh = module.__test.strings.zh;
@@ -1271,7 +1315,7 @@ function collect(node, out = []) {
   return out;
 }
 
-test('TC-17-39 任务条：跑着的一直在，结束的只留一小会儿，还能手动清除', () => {
+test('TC-17-39 任务区保留运行任务，较早的已结束任务可从历史展开', () => {
   const { module } = loadClient();
   const now = Date.parse('2026-12-07T12:00:00Z');
   const jobs = [
@@ -1287,8 +1331,41 @@ test('TC-17-39 任务条：跑着的一直在，结束的只留一小会儿，�
   const classes = classesOf(tree);
   assert.ok(classes.some((name) => String(name).includes('hyd-btn')), '有清除按钮');
   assert.match(textOf(tree), /清除已结束/);
-  // 全都清空了就整块消失（不留一个空壳标题）
-  assert.equal(module.__test.JobStrip({ t: module.__test.t, jobs: [jobs[2]], now: now }), null);
+  const archived = module.__test.JobStrip({ t: module.__test.t, jobs: [jobs[2]], now: now });
+  assert.match(textOf(archived), /已结束任务（1）/);
+  assert.ok(!classesOf(archived).includes('hyd-job-entry'));
+  assert.equal(module.__test.JobStrip({ t: module.__test.t, jobs: [], now }), null);
+});
+
+test('产物库为空时也展示任务，展开后可看进度、参数范围并打开已保存产物', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  const job = {
+    id: 'task', status: 'running', kind: 'calibrate', model: 'bucket', dataset: 'sample', basins: ['B001'],
+    settings: { modelName: '双水库', trainPeriod: ['2000-01-01', '2001-01-01'], parameterRanges: { scale: [0.1, 0.9] } },
+    progress: [{ basinId: 'B001', phase: 'optimizing', evaluations: 35, plannedEvaluations: 90 }],
+  };
+  const body = app.ArtifactsTab({ t: app.t, snapshot: { artifacts: { recent: [] } }, jobs: [job], focusJobId: job.id });
+  assert.equal(body.children[0].type, app.JobStrip);
+  const taskSection = app.JobStrip(body.children[0].props);
+  const trigger = collect(taskSection).find((node) => node.props.className === 'hyd-job-trigger');
+  assert.equal(trigger.props['aria-expanded'], true);
+  assert.match(textOf(trigger), /双水库.*搜索最优参数/);
+  const detail = collect(taskSection).find((node) => node.props.job === job);
+  const running = detail.type(detail.props);
+  assert.match(textOf(running), /已评估 35 次 · 计划 90 次/);
+  const ranges = collect(running).find((node) => node.props.values === job.settings.parameterRanges);
+  assert.match(textOf(ranges.type(ranges.props)), /scale .*0\.1 – 0\.9/);
+
+  const artifactId = 'sample/B001/calibration/result';
+  let opened;
+  const finished = detail.type({
+    ...detail.props, onArtifact(id) { opened = id; },
+    job: { ...job, status: 'done', result: { artifactId, bestParams: { scale: 0.4 } } },
+  });
+  const open = collect(finished).find((node) => node.type === 'button' && textOf(node).trim() === '查看产物');
+  open.props.onClick();
+  assert.equal(opened, artifactId);
 });
 
 test('TC-17-40 产物 ID 可点击打开所在文件夹（宿主按 id 重算目录）', () => {
@@ -1302,4 +1379,137 @@ test('TC-17-40 产物 ID 可点击打开所在文件夹（宿主按 id 重算目
   const tree = collect(field);
   assert.ok(tree.some((node) => String((node.props && node.props.className) || '').includes('hyd-linkbtn')), '值是按钮');
   assert.deepEqual(module.__test.strings.zh.artifactRevealHint.length > 0, true);
+});
+
+test('模型接入在右栏打开，核对阶段只检查，确认阶段才执行并选中新版本', async () => {
+  const states = [];
+  let position = 0;
+  const calls = [];
+  const model = { id: 'bucket', name: 'Bucket', modelRef: 'model:sha256:' + 'a'.repeat(64),
+    version: '1.0.0', parameters: [{ name: 'a', unit: 'mm', min: 1, max: 2 }], warmupSteps: 0 };
+  const { module } = loadClient({
+    useState(initial) {
+      const index = position++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], (value) => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+    },
+    async fetch(path, init) {
+      calls.push([path, JSON.parse(init.body)]);
+      return { ok: true, json: async () => ({ ok: true, model }) };
+    },
+  });
+  const app = module.__test;
+  const button = (tree, label) => collect(tree).find((node) => node.type === 'button' && textOf(node).trim() === label);
+  const catalog = { models: [{ id: 'gr4j', nParams: 4 }], externalModels: [] };
+  function renderTab() {
+    position = 0;
+    return app.CalibrationTab({ t: app.t, catalog, onModelAdded(value) { catalog.externalModels.push(value); } });
+  }
+  button(renderTab(), '＋ 接入模型').props.onClick();
+  const pane = collect(renderTab()).find((node) => node.props.className?.includes('is-onboarding'));
+  const wizard = collect(pane).find((node) => node.type === app.ModelOnboarding);
+  assert.ok(wizard);
+  assert.ok(collect(pane).some((node) => node.props.className === 'hyd-model-list'));
+  const panelStateCount = position;
+  function renderWizard() {
+    position = panelStateCount;
+    return app.ModelOnboarding(wizard.props);
+  }
+  const selection = collect(renderWizard()).find((node) => node.type === 'input' && node.props.type === 'file');
+  const bytes = new TextEncoder().encode('print("demo")');
+  selection.props.onChange({ currentTarget: { files: [{ name: 'demo.py', size: bytes.length,
+    arrayBuffer: async () => bytes.buffer }] } });
+  await button(renderWizard(), '检查模型').props.onClick();
+  assert.deepEqual(calls, [['/hydrosystem/api/model-inspect', { files: [{ name: 'demo.py', text: 'print("demo")' }] }]]);
+  assert.match(textOf(renderWizard()), /已通过静态检查/);
+  button(renderWizard(), '下一步').props.onClick();
+  assert.equal(calls.length, 1);
+  await button(renderWizard(), '信任此版本并试跑').props.onClick();
+  assert.equal(calls[1][0], '/hydrosystem/api/model-approve');
+  assert.equal(calls[1][1].trusted, true);
+  assert.equal(calls[1][1].modelRef, model.modelRef);
+  const finished = renderTab();
+  assert.match(textOf(finished), /已通过接口试跑/);
+  assert.equal(collect(finished).some((node) => node.type === app.ModelOnboarding), false);
+});
+
+test('模型接入提示旧宿主，并把空响应以及非 JSON 响应转换成可读错误', async () => {
+  const states = [];
+  let position = 0;
+  const responses = [
+    new Response(null, { status: 404 }),
+    new Response('<html>Unavailable</html>', { status: 200 }),
+    Response.json({ ok: false, error: { message: '模型清单缺少参数。' } }, { status: 400 }),
+  ];
+  let requests = 0;
+  const { module } = loadClient({
+    useState(initial) {
+      const index = position++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], (value) => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+    },
+    async fetch() {
+      requests += 1;
+      return responses.shift();
+    },
+  });
+  const app = module.__test;
+  const catalog = { models: [] };
+  function render() {
+    position = 0;
+    const tab = app.CalibrationTab({ t: app.t, catalog });
+    const wizard = collect(tab).find((node) => node.type === app.ModelOnboarding);
+    return wizard ? app.ModelOnboarding(wizard.props) : tab;
+  }
+  const button = (label) => collect(render()).find((node) => node.type === 'button' && textOf(node).trim() === label);
+  button('＋ 接入模型').props.onClick();
+  const fileInput = collect(render()).find((node) => node.type === 'input');
+  const bytes = new TextEncoder().encode('# Example');
+  fileInput.props.onChange({ currentTarget: { files: [{ name: 'example.py', size: bytes.length,
+    arrayBuffer: async () => bytes.buffer }] } });
+  assert.match(textOf(render()), /当前 DSH 宿主尚未加载模型接入接口/);
+  assert.equal(button('检查模型').props.disabled, true);
+  await button('检查模型').props.onClick();
+  assert.equal(requests, 0);
+
+  catalog.externalModels = [];
+  for (const expected of [/HTTP 404/, /HTTP 200/, /模型清单缺少参数。/]) {
+    assert.equal(button('检查模型').props.disabled, false);
+    await button('检查模型').props.onClick();
+    const alert = collect(render()).find((node) => node.props.role === 'alert');
+    assert.match(textOf(alert), expected);
+    assert.doesNotMatch(textOf(alert), /Unexpected end of JSON input/);
+  }
+  assert.equal(requests, 3);
+});
+
+test('TC-17-41 目录浏览器不把 null 当路径交给宿主（否则一打开就是「无法列目录」）', async () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  const seen = [];
+  app.setDirectoryLister((path) => {
+    seen.push(path);
+    return Promise.resolve({ path: '/Users/me', home: '/Users/me', crumbs: [], entries: [] });
+  });
+
+  const fromHome = await app.browseDirectory(null);
+  assert.equal(seen[0], undefined, 'null 必须归一成 undefined（宿主只认「绝对路径」或「不传」）');
+  assert.equal(fromHome.listing.path, '/Users/me');
+
+  await app.browseDirectory('');
+  assert.equal(seen[1], undefined);
+
+  await app.browseDirectory('/Users/me/data');
+  assert.equal(seen[2], '/Users/me/data', '绝对路径要原样传下去');
+
+  app.setDirectoryLister(() => Promise.reject(new Error('directory-unreadable')));
+  const failed = await app.browseDirectory(undefined);
+  assert.equal(failed.listing, null);
+  assert.match(failed.reason, /directory-unreadable/);
+});
+
+test('TC-17-42 目录浏览器从输入框起手，列不出就退回主目录', () => {
+  assert.match(SOURCE, /props\.startPath\.charAt\(0\) === '\//, '输入框里是绝对路径时从那里开始');
+  assert.match(SOURCE, /load\(null, true\)/, '起手路径列不出来时退回主目录重试一次');
+  assert.match(SOURCE, /startPath: dir,/, '把输入框当前值交给浏览器');
 });
