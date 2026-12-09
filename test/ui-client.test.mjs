@@ -1483,6 +1483,66 @@ test('模型接入提示旧宿主，并把空响应以及非 JSON 响应转换�
   assert.equal(requests, 3);
 });
 
+test('TC-17-43 createFolder 的几种失败都归一成 { ok:false, reason }', async () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  // 跨 vm realm 的对象原型不同，deepEqual 会假红，只能逐字段断言。
+  const shape = (result) => `${result.ok}|${result.path || ''}|${result.reason || ''}`;
+
+  app.setDirectoryCreator(null);
+  assert.equal(shape(await app.createFolder('/Users/me', 'data')), 'false||no-service');
+
+  let calls = 0;
+  app.setDirectoryCreator((parent, name) => {
+    calls += 1;
+    assert.equal(parent, '/Users/me');
+    assert.equal(name, 'data');
+    return '/Users/me/data';
+  });
+  assert.equal(shape(await app.createFolder('/Users/me', 'data')), 'true|/Users/me/data|');
+
+  assert.equal(shape(await app.createFolder('', 'data')), 'false||invalid', '空父路径不该打到宿主');
+  assert.equal(shape(await app.createFolder('/Users/me', '')), 'false||invalid', '空名字不该打到宿主');
+  assert.equal(calls, 1, '参数非法时不应该调宿主的 createDirectory');
+
+  app.setDirectoryCreator(() => '');
+  assert.equal(shape(await app.createFolder('/Users/me', 'data')), 'false||empty');
+
+  app.setDirectoryCreator(() => Promise.reject(new Error('EEXIST')));
+  assert.equal(shape(await app.createFolder('/Users/me', 'data')), 'false||EEXIST');
+
+  app.setDirectoryCreator(() => {
+    throw new Error('no-service');
+  });
+  assert.equal(shape(await app.createFolder('/Users/me', 'data')), 'false||no-service');
+});
+
+test('TC-17-44 目录浏览器能新建文件夹，且真的接上了宿主的 createDirectory', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+
+  // 接线：apply() 里必须把 uiWorkspace.createDirectory 交给浏览器。
+  assert.match(SOURCE, /setDirectoryCreator\(function \(parent, name\)/);
+  assert.match(SOURCE, /service\.createDirectory\(parent, name\)/);
+  assert.match(SOURCE, /className: 'hyd-newrow'/);
+  assert.match(SOURCE, /confirmCreate\(\)/);
+  assert.match(SOURCE, /disabled: String\(newName \|\| ''\)\.trim\(\) === ''/, '名字为空时「新建」必须禁用');
+  assert.match(SOURCE, /\.hyd-newrow\{display:flex/, '新行要有自己的样式');
+  assert.match(SOURCE, /load\(result\.path\)/, '建成后直接进入新目录');
+
+  // 渲染：页脚必须有「新建文件夹」入口。
+  const tree = app.DirectoryBrowser({
+    t: (key) => module.__test.strings.zh[key],
+    onPick() {},
+    onClose() {},
+    startPath: '',
+  });
+  const texts = textOf(tree);
+  assert.match(texts, /新建文件夹/);
+  assert.match(texts, /选择这个文件夹/);
+  assert.match(texts, /主目录/, '面包屑首项是主目录');
+});
+
 test('TC-17-41 目录浏览器不把 null 当路径交给宿主（否则一打开就是「无法列目录」）', async () => {
   const { module } = loadClient();
   const app = module.__test;

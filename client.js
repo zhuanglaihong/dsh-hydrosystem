@@ -208,6 +208,10 @@
       browseEmpty: '这个目录下没有子文件夹。',
       browseUnavailable: '这台机器无法列目录，请在下面直接填完整路径。',
       browsePickThis: '选择这个文件夹',
+      browseNewFolder: '新建文件夹',
+      browseNewFolderName: '文件夹名称',
+      browseCreate: '新建',
+      browseCreateFailed: '建不出来：这一层可能没有写权限，或名字里不能有斜杠。',
     },
     en: {
       appName: 'Hydrology Workbench',
@@ -402,6 +406,10 @@
       browseEmpty: 'No subfolders here.',
       browseUnavailable: 'Cannot list folders on this machine — type the full path below.',
       browsePickThis: 'Use this folder',
+      browseNewFolder: 'New folder',
+      browseNewFolderName: 'Folder name',
+      browseCreate: 'Create',
+      browseCreateFailed: 'Could not create it — the folder may be read-only, or the name may contain a slash.',
     },
   };
 
@@ -1221,11 +1229,45 @@
   // 打开系统目录选择框：宿主提供 uiWorkspace.pickDirectory 时才有；没有就返回 null。
   var directoryPicker = null;
   var directoryLister = null;
+  var directoryCreator = null;
+  // 上次浏览到的目录：下次打开浏览器从这儿接着走，而不是每次都从主目录开始。
+  var lastBrowsedPath = null;
   function setDirectoryPicker(fn) {
     directoryPicker = typeof fn === 'function' ? fn : null;
   }
   function setDirectoryLister(fn) {
     directoryLister = typeof fn === 'function' ? fn : null;
+  }
+  function setDirectoryCreator(fn) {
+    directoryCreator = typeof fn === 'function' ? fn : null;
+  }
+
+  /**
+   * 在当前目录下新建一个子目录（宿主 uiWorkspace.createDirectory）。
+   *
+   * @param {string} parent 绝对路径
+   * @param {string} name 单层名字
+   * @returns {Promise<{ok: boolean, path?: string, reason?: string}>}
+   */
+  function createFolder(parent, name) {
+    if (!directoryCreator) return Promise.resolve({ ok: false, reason: 'no-service' });
+    if (typeof parent !== 'string' || parent === '' || typeof name !== 'string' || name === '') {
+      return Promise.resolve({ ok: false, reason: 'invalid' });
+    }
+    try {
+      return Promise.resolve(directoryCreator(parent, name)).then(
+        function (created) {
+          return typeof created === 'string' && created !== ''
+            ? { ok: true, path: created }
+            : { ok: false, reason: 'empty' };
+        },
+        function (error) {
+          return { ok: false, reason: errorText(error) };
+        },
+      );
+    } catch (error) {
+      return Promise.resolve({ ok: false, reason: errorText(error) });
+    }
   }
 
   /**
@@ -1721,6 +1763,10 @@ function publicAliasOf(value) {
       '.hyd-browserow .chev{color:var(--hyd-mutt);font-size:15px;line-height:1;}' +
       '.hyd-browsefoot{display:flex;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--hyd-line);}' +
       '.hyd-browsefoot code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--hyd-mutt);}' +
+      '.hyd-newrow{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;}' +
+      '.hyd-newrow .hyd-input{flex:1 1 140px;min-width:0;}' +
+      '.hyd-newrow .hyd-hint{flex:1 1 100%;margin:0;}' +
+      '.hyd-browsefoot .hyd-newbtn{margin-right:auto;}' +
       '.hyd-name{display:inline-flex;align-items:center;gap:6px;cursor:text;}' +
       '.hyd-name .pen{opacity:0;font-size:10px;color:var(--hyd-mutt);}' +
       '.hyd-name:hover .pen{opacity:1;}' +
@@ -2136,6 +2182,9 @@ function publicAliasOf(value) {
         var [listing, setListing] = React.useState(null);
         var [busy, setBusy] = React.useState(true);
         var [failed, setFailed] = React.useState(false);
+        var [creating, setCreating] = React.useState(false);
+        var [newName, setNewName] = React.useState('');
+        var [createError, setCreateError] = React.useState(false);
 
         function load(path, isRetry) {
           setBusy(true);
@@ -2156,14 +2205,38 @@ function publicAliasOf(value) {
               }
             } else {
               setListing(found);
+              lastBrowsedPath = found.path;
             }
             setBusy(false);
           });
         }
 
+        function confirmCreate() {
+          var name = String(newName || '').trim();
+          if (name === '' || !listing) return;
+          createFolder(listing.path, name).then(function (result) {
+            if (!result.ok) {
+              // 原因只进控制台；界面给一句人话。
+              if (typeof console === 'object' && console && typeof console.warn === 'function') {
+                console.warn('[hydrosystem] 新建文件夹失败：', result.reason || 'unknown');
+              }
+              setCreateError(true);
+              return;
+            }
+            setCreateError(false);
+            setCreating(false);
+            setNewName('');
+            // 直接进到新建的目录里——用户建文件夹基本就是为了往里面放数据。
+            load(result.path);
+          });
+        }
+
         React.useEffect(function () {
-          // 从输入框里已有的绝对路径开始浏览；空着就从主目录开始。
-          var start = typeof props.startPath === 'string' && props.startPath.charAt(0) === '/' ? props.startPath : null;
+          // 起手顺序：输入框里的绝对路径 → 上次浏览到的目录 → 主目录。
+          var start =
+            typeof props.startPath === 'string' && props.startPath.charAt(0) === '/'
+              ? props.startPath
+              : lastBrowsedPath;
           load(start);
         }, []);
 
@@ -2246,9 +2319,50 @@ function publicAliasOf(value) {
               }),
             ),
             body,
+            creating
+              ? h(
+                  'div',
+                  { className: 'hyd-newrow' },
+                  h('input', {
+                    className: 'hyd-input',
+                    value: newName,
+                    placeholder: t('browseNewFolderName'),
+                    autoFocus: true,
+                    onChange: function (event) {
+                      setNewName(pick(event));
+                      setCreateError(false);
+                    },
+                    onKeyDown: function (event) {
+                      if (event && event.key === 'Enter') confirmCreate();
+                      if (event && event.key === 'Escape') setCreating(false);
+                    },
+                  }),
+                  h(
+                    'button',
+                    { type: 'button', className: 'hyd-btn primary', onClick: confirmCreate, disabled: String(newName || '').trim() === '' },
+                    t('browseCreate'),
+                  ),
+                  h('button', { type: 'button', className: 'hyd-btn ghost', onClick: function () { setCreating(false); } }, t('btnCancel')),
+                  createError ? h('div', { className: 'hyd-hint' }, t('browseCreateFailed')) : null,
+                )
+              : null,
             h(
               'div',
               { className: 'hyd-browsefoot' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'hyd-btn ghost',
+                  disabled: !listing || creating,
+                  onClick: function () {
+                    setNewName('');
+                    setCreateError(false);
+                    setCreating(true);
+                  },
+                },
+                t('browseNewFolder'),
+              ),
               h('code', null, listing ? listing.path : ''),
               h(
                 'button',
@@ -6637,6 +6751,20 @@ function classLabel(t, value) {
           }
         });
 
+        setDirectoryCreator(function (parent, name) {
+          var service = null;
+          try {
+            service = typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : null;
+            if (!service) service = ctx.uiWorkspace;
+          } catch (error) {
+            service = null;
+          }
+          if (!service || typeof service.createDirectory !== 'function') {
+            return Promise.reject(new Error('no-service'));
+          }
+          return service.createDirectory(parent, name);
+        });
+
         // 主面板 + 侧栏条目必须成对注册，且 main 的 key 等于侧栏条目 id。
         try {
           ctx.slots.inject('sidebar.panellist', function* () {
@@ -6765,7 +6893,10 @@ function classLabel(t, value) {
         setDirectoryPicker: setDirectoryPicker,
         openDirectoryPicker: openDirectoryPicker,
         setDirectoryLister: setDirectoryLister,
+        setDirectoryCreator: setDirectoryCreator,
+        createFolder: createFolder,
         browseDirectory: browseDirectory,
+        DirectoryBrowser: DirectoryBrowser,
         normalizeCheck: normalizeCheck,
         anomalyLabelOf: anomalyLabelOf,
         anomalyBrief: anomalyBrief,
