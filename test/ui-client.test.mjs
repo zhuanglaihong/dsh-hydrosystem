@@ -1524,11 +1524,11 @@ test('TC-17-44 目录浏览器能新建文件夹，且真的接上了宿主的 c
   // 接线：apply() 里必须把 uiWorkspace.createDirectory 交给浏览器。
   assert.match(SOURCE, /setDirectoryCreator\(function \(parent, name\)/);
   assert.match(SOURCE, /service\.createDirectory\(parent, name\)/);
-  assert.match(SOURCE, /className: 'hyd-newrow'/);
+  assert.match(SOURCE, /className: 'hyd-pick-create'/, '新建是一个居中小框');
   assert.match(SOURCE, /confirmCreate\(\)/);
   assert.match(SOURCE, /disabled: String\(newName \|\| ''\)\.trim\(\) === ''/, '名字为空时「新建」必须禁用');
-  assert.match(SOURCE, /\.hyd-newrow\{display:flex/, '新行要有自己的样式');
-  assert.match(SOURCE, /load\(result\.path\)/, '建成后直接进入新目录');
+  assert.match(SOURCE, /\.hyd-pick-create-box\{/, '新建小框要有自己的样式');
+  assert.match(SOURCE, /openInto\(stack\.length - 1, \{ path: result\.path \}\)/, '建成后直接进入新目录');
 
   // 渲染：页脚必须有「新建文件夹」入口。
   const tree = app.DirectoryBrowser({
@@ -1540,7 +1540,7 @@ test('TC-17-44 目录浏览器能新建文件夹，且真的接上了宿主的 c
   const texts = textOf(tree);
   assert.match(texts, /新建文件夹/);
   assert.match(texts, /选择这个文件夹/);
-  assert.match(texts, /主目录/, '面包屑首项是主目录');
+  assert.match(texts, /取消/);
 });
 
 test('TC-17-41 目录浏览器不把 null 当路径交给宿主（否则一打开就是「无法列目录」）', async () => {
@@ -1570,6 +1570,11 @@ test('TC-17-41 目录浏览器不把 null 当路径交给宿主（否则一打�
 
 test('TC-17-42 目录浏览器从输入框起手，列不出就退回主目录', () => {
   assert.match(SOURCE, /props\.startPath\.charAt\(0\) === '\//, '输入框里是绝对路径时从那里开始');
-  assert.match(SOURCE, /load\(null, true\)/, '起手路径列不出来时退回主目录重试一次');
+  assert.match(SOURCE, /!isRetry && typeof path === 'string' && path !== ''/, '起手路径列不出来时要重试一次');
+  assert.match(
+    SOURCE,
+    /load\(lastBrowsedPath && lastBrowsedPath !== path \? lastBrowsedPath : null, true\)/,
+    '重试时退回上次目录或主目录',
+  );
   assert.match(SOURCE, /startPath: dir,/, '把输入框当前值交给浏览器');
 });

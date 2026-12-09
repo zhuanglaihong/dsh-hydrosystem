@@ -212,6 +212,8 @@
       browseNewFolderName: '文件夹名称',
       browseCreate: '新建',
       browseCreateFailed: '建不出来：这一层可能没有写权限，或名字里不能有斜杠。',
+      browseShowHidden: '显示隐藏文件夹',
+      browseHideHidden: '隐藏隐藏文件夹',
     },
     en: {
       appName: 'Hydrology Workbench',
@@ -410,6 +412,8 @@
       browseNewFolderName: 'Folder name',
       browseCreate: 'Create',
       browseCreateFailed: 'Could not create it — the folder may be read-only, or the name may contain a slash.',
+      browseShowHidden: 'Show hidden folders',
+      browseHideHidden: 'Hide hidden folders',
     },
   };
 
@@ -1752,21 +1756,34 @@ function publicAliasOf(value) {
       '.hyd-helpdlg-item .chip{font-size:11px;font-weight:600;padding:3px 8px;border-radius:7px;background:var(--hyd-brand-soft);color:var(--hyd-brand);text-align:center;}' +
       '.hyd-helpdlg-item p{margin:0;font-size:12px;line-height:1.65;color:var(--hyd-ink2);}' +
       '.hyd-helpdlg-foot{display:flex;justify-content:flex-end;margin-top:16px;}' +
-      '.hyd-browse{width:min(560px,100%);max-height:min(72vh,620px);display:flex;flex-direction:column;}' +
-      '.hyd-crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:0 0 10px;font-size:12px;}' +
-      '.hyd-crumb{border:none;background:transparent;color:var(--hyd-mutt);font:inherit;padding:2px 4px;border-radius:6px;cursor:pointer;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
-      '.hyd-crumb:hover{background:var(--hyd-sunken);color:var(--hyd-ink);}' +
-      '.hyd-browse-list{flex:1;min-height:140px;max-height:min(52vh,420px);overflow:auto;border:1px solid var(--hyd-line);border-radius:12px;background:var(--hyd-sunken);padding:4px;display:flex;flex-direction:column;gap:2px;}' +
-      '.hyd-browserow{display:flex;align-items:center;gap:10px;width:100%;border:none;background:transparent;font:inherit;font-size:13px;color:var(--hyd-ink);text-align:left;padding:8px 10px;border-radius:9px;cursor:pointer;}' +
-      '.hyd-browserow:hover{background:var(--hyd-card);}' +
-      '.hyd-browserow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
-      '.hyd-browserow .chev{color:var(--hyd-mutt);font-size:15px;line-height:1;}' +
-      '.hyd-browsefoot{display:flex;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--hyd-line);}' +
-      '.hyd-browsefoot code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--hyd-mutt);}' +
-      '.hyd-newrow{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;}' +
-      '.hyd-newrow .hyd-input{flex:1 1 140px;min-width:0;}' +
-      '.hyd-newrow .hyd-hint{flex:1 1 100%;margin:0;}' +
-      '.hyd-browsefoot .hyd-newbtn{margin-right:auto;}' +
+      '.hyd-pickdlg{position:relative;overflow:hidden;width:min(680px,100%);height:min(500px,calc(100dvh - 110px));display:flex;flex-direction:column;padding:0;gap:0;background:var(--hyd-panel);border:1px solid var(--hyd-line2);border-radius:13px;box-shadow:0 18px 48px rgba(15,20,28,.22);}' +
+      '.hyd-pick-h{display:flex;flex-direction:column;gap:8px;flex:none;padding:16px 14px 8px 24px;border-bottom:.5px solid var(--hyd-line);}' +
+      '.hyd-pick-title{margin:0;min-height:28px;font-size:16px;font-weight:510;line-height:24px;color:var(--hyd-ink);}' +
+      '.hyd-pick-crumbbar{display:flex;align-items:center;gap:4px;min-height:24px;padding:0 8px;margin-left:-9px;border:1px solid transparent;border-radius:8px;}' +
+      '.hyd-pick-trail{display:flex;align-items:center;gap:4px;min-width:0;overflow-x:auto;scrollbar-width:none;}' +
+      '.hyd-pick-crumb{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:none;background:transparent;padding:0;font:inherit;font-size:13px;font-weight:500;line-height:20px;color:var(--hyd-mutt);cursor:pointer;}' +
+      '.hyd-pick-crumb:hover{color:var(--hyd-ink);}' +
+      '.hyd-pick-sep{flex:none;color:var(--hyd-mutt);font-size:11px;line-height:1;}' +
+      '.hyd-pick-body{display:flex;flex:1;min-height:0;padding:16px 16px 16px 24px;}' +
+      '.hyd-pick-miller{display:flex;align-items:stretch;gap:12px;flex:1;min-height:0;overflow-x:auto;scrollbar-width:none;}' +
+      '.hyd-pick-col{display:flex;flex-direction:column;gap:2px;flex:1 1 0;min-width:190px;padding-right:8px;overflow-y:auto;}' +
+      '.hyd-pick-row{display:flex;align-items:center;gap:4px;width:100%;height:28px;padding:4px;border:none;background:transparent;border-radius:8px;text-align:left;font:inherit;cursor:pointer;}' +
+      '.hyd-pick-row:hover{background:var(--hyd-sunken);}' +
+      '.hyd-pick-row.on{background:var(--hyd-sunken);}' +
+      '.hyd-pick-icon{flex:none;font-size:12px;line-height:1;color:var(--hyd-mutt);}' +
+      '.hyd-pick-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;line-height:20px;color:var(--hyd-ink);}' +
+      '.hyd-pick-chev{flex:none;font-size:11px;line-height:1;color:var(--hyd-mutt);}' +
+      '.hyd-pick-empty{margin:0;padding:6px 4px;font-size:12px;line-height:1.6;color:var(--hyd-mutt);}' +
+      '.hyd-pick-foot{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;padding:16px 24px;border-top:.5px solid var(--hyd-line);}' +
+      '.hyd-pick-ghost{border:none;background:transparent;padding:0;font:inherit;font-size:13px;font-weight:500;line-height:20px;color:var(--hyd-ink2);cursor:pointer;white-space:nowrap;}' +
+      '.hyd-pick-ghost:hover{color:var(--hyd-ink);}' +
+      '.hyd-pick-ghost:disabled{color:var(--hyd-mutt);cursor:default;}' +
+      '.hyd-pick-gap{flex:1 1 0;}' +
+      '.hyd-pick-action{min-width:72px;}' +
+      '.hyd-pick-create{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.16);border-radius:inherit;}' +
+      '.hyd-pick-create-box{width:min(340px,90%);display:flex;flex-direction:column;gap:12px;padding:20px;border:1px solid var(--hyd-line);border-radius:14px;background:var(--hyd-card);box-shadow:0 12px 32px rgba(15,23,42,.18);}' +
+      '.hyd-pick-create-h{margin:0;font-size:16px;font-weight:510;line-height:24px;color:var(--hyd-ink);}' +
+      '.hyd-pick-create-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px;}' +
       '.hyd-name{display:inline-flex;align-items:center;gap:6px;cursor:text;}' +
       '.hyd-name .pen{opacity:0;font-size:10px;color:var(--hyd-mutt);}' +
       '.hyd-name:hover .pen{opacity:1;}' +
@@ -2171,20 +2188,45 @@ function publicAliasOf(value) {
       }
 
       /**
-       * 应用内目录浏览器。为什么要它：宿主原生选择框是 host 侧能力，纯浏览器访问
-       * （或没授权）时 promise 直接 reject——界面上就等于「点了没反应」。这里用
-       * `uiWorkspace.listDirectory` 自己列目录，任何宿主都能用。
+       * 应用内目录浏览器。
+       *
+       * 为什么要有它：宿主在 browse 模式下只提供「列目录 / 建目录」，没有系统原生选择框
+       * （`pickDirectory()` 必然抛错），所以插件只能自己画一个——外观对齐宿主自带的
+       * 「选择工作区」对话框：上方标题 + 路径面包屑，中间 Miller 分栏（点一层开一列），
+       * 下方操作条。
        */
       function DirectoryBrowser(props) {
         var t = props.t;
         var onPick = props.onPick;
         var onClose = props.onClose;
-        var [listing, setListing] = React.useState(null);
-        var [busy, setBusy] = React.useState(true);
+        // Miller 分栏：每列是一个目录的子文件夹，最后一列是「当前目录」。
+        // initialStack 只给静态预览与测试用：真实路径一律走 load()。
+        var [stack, setStack] = React.useState(
+          Array.isArray(props.initialStack) ? props.initialStack.map(function (item) { return shapeOf(item); }) : [],
+        );
+        // 预览/测试直接喂了 initialStack 时不该停在「正在列目录」。
+        var previewStack = Array.isArray(props.initialStack) && props.initialStack.length > 0;
+        var [busy, setBusy] = React.useState(!previewStack);
         var [failed, setFailed] = React.useState(false);
+        var [showHidden, setShowHidden] = React.useState(false);
         var [creating, setCreating] = React.useState(false);
         var [newName, setNewName] = React.useState('');
         var [createError, setCreateError] = React.useState(false);
+
+        /** 把宿主的 DirectoryListing 浇成这里要用的形状（缺字段一律兜底，坏数据不炸界面）。 */
+        function shapeOf(listing) {
+          return {
+            path: String((listing && listing.path) || ''),
+            home: typeof (listing && listing.home) === 'string' ? listing.home : '',
+            crumbs: Array.isArray(listing && listing.crumbs) ? listing.crumbs : [],
+            entries: Array.isArray(listing && listing.entries) ? listing.entries : [],
+          };
+        }
+        var shape = shapeOf;
+
+        function visible(entries) {
+          return showHidden ? entries : entries.filter(function (entry) { return !entry.hidden; });
+        }
 
         function load(path, isRetry) {
           setBusy(true);
@@ -2192,31 +2234,51 @@ function publicAliasOf(value) {
           browseDirectory(path).then(function (next) {
             var found = next && next.listing ? next.listing : null;
             if (found === null) {
-              // 输入框里填的路径可能还不存在：退回主目录再试一次，别让用户卡住。
+              // 输入框里填的路径可能还不存在：退回上次目录/主目录再试一次，别让用户卡住。
               if (!isRetry && typeof path === 'string' && path !== '') {
-                load(null, true);
+                load(lastBrowsedPath && lastBrowsedPath !== path ? lastBrowsedPath : null, true);
                 return;
               }
               setFailed(true);
-              setListing(null);
-              // 原因只写控制台：界面不出现英文报错与宿主内部名词。
-              if (typeof console === 'object' && console && typeof console.warn === 'function') {
-                console.warn('[hydrosystem] 列目录失败：', (next && next.reason) || 'unknown');
-              }
-            } else {
-              setListing(found);
-              lastBrowsedPath = found.path;
+              setBusy(false);
+              return;
             }
+            setStack([shape(found)]);
+            lastBrowsedPath = String(found.path || '');
             setBusy(false);
           });
         }
 
+        /** 在第 index 列之后展开 entry（比它深的列一律丢弃）。 */
+        function openInto(index, entry) {
+          if (!entry || typeof entry.path !== 'string' || entry.path === '') return;
+          browseDirectory(entry.path).then(function (next) {
+            var found = next && next.listing ? next.listing : null;
+            if (found === null) {
+              // 宿主原话只进控制台，界面上不抛英文异常。
+              if (typeof console === 'object' && console && typeof console.warn === 'function') {
+                console.warn('[hydrosystem] 列目录失败：', (next && next.reason) || 'unknown');
+              }
+              return;
+            }
+            var nextStack = stack.slice(0, index + 1);
+            nextStack.push(shape(found));
+            setStack(nextStack);
+            lastBrowsedPath = String(found.path || '');
+          });
+        }
+
+        function backTo(index) {
+          if (index < 0 || index >= stack.length - 1) return;
+          setStack(stack.slice(0, index + 1));
+        }
+
         function confirmCreate() {
           var name = String(newName || '').trim();
-          if (name === '' || !listing) return;
-          createFolder(listing.path, name).then(function (result) {
+          var top = stack.length ? stack[stack.length - 1] : null;
+          if (name === '' || !top) return;
+          createFolder(top.path, name).then(function (result) {
             if (!result.ok) {
-              // 原因只进控制台；界面给一句人话。
               if (typeof console === 'object' && console && typeof console.warn === 'function') {
                 console.warn('[hydrosystem] 新建文件夹失败：', result.reason || 'unknown');
               }
@@ -2226,12 +2288,15 @@ function publicAliasOf(value) {
             setCreateError(false);
             setCreating(false);
             setNewName('');
-            // 直接进到新建的目录里——用户建文件夹基本就是为了往里面放数据。
-            load(result.path);
+            openInto(stack.length - 1, { path: result.path });
           });
         }
 
         React.useEffect(function () {
+          if (Array.isArray(props.initialStack) && props.initialStack.length > 0) {
+            setBusy(false);
+            return;
+          }
           // 起手顺序：输入框里的绝对路径 → 上次浏览到的目录 → 主目录。
           var start =
             typeof props.startPath === 'string' && props.startPath.charAt(0) === '/'
@@ -2240,89 +2305,146 @@ function publicAliasOf(value) {
           load(start);
         }, []);
 
-        var crumbs = listing ? listing.crumbs || [] : [];
-        var entries = listing ? listing.entries || [] : [];
-        var body;
-        if (busy) {
-          body = h('div', { className: 'hyd-hint' }, t('browseLoading'));
-        } else if (failed) {
-          // 宿主原话只进控制台给开发者看；界面上不出现英文报错与内部名词。
-          body = h('div', { className: 'hyd-hint' }, t('browseUnavailable'));
-        } else if (entries.length === 0) {
-          body = h('div', { className: 'hyd-hint' }, t('browseEmpty'));
-        } else {
-          body = h(
+        var top = stack.length ? stack[stack.length - 1] : null;
+        var trail = top && top.crumbs.length
+          ? top.crumbs
+          : top && top.path
+            ? [{ name: t('browseHome'), path: top.home || top.path }]
+            : [];
+
+        var columns = stack.map(function (column, index) {
+          var rows = visible(column.entries);
+          var nextPath = index + 1 < stack.length ? stack[index + 1].path : '';
+          return h(
             'div',
-            { className: 'hyd-browse-list' },
-            entries.map(function (entry) {
-              return h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'hyd-browserow',
-                  key: entry.path || entry.name,
-                  onClick: function () {
-                    load(entry.path);
-                  },
-                },
-                h('span', { className: 'nm' }, entry.name),
-                h('span', { className: 'chev' }, '›'),
-              );
-            }),
+            { className: 'hyd-pick-col', key: 'col-' + String(index) },
+            rows.length === 0
+              ? h('p', { className: 'hyd-pick-empty' }, t('browseEmpty'))
+              : rows.map(function (entry) {
+                  var open = nextPath !== '' && entry.path === nextPath;
+                  return h(
+                    'button',
+                    {
+                      type: 'button',
+                      key: 'row-' + String(index) + '-' + String(entry.path),
+                      className: open ? 'hyd-pick-row on' : 'hyd-pick-row',
+                      onClick: function () {
+                        openInto(index, entry);
+                      },
+                    },
+                    h('span', { className: 'hyd-pick-icon' }, open ? '▾' : '▸'),
+                    h('span', { className: 'hyd-pick-name' }, String(entry.name || '')),
+                  );
+                }),
           );
-        }
+        });
 
         return h(
           'div',
-          { className: 'hyd-modal hyd-modal-sub', onClick: onClose },
+          { className: 'hyd-modal' },
+          h(
+          'div',
+          { className: 'hyd-pickdlg' },
           h(
             'div',
-            {
-              className: 'hyd-helpdlg hyd-browse',
-              onClick: function (event) {
-                if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
-              },
-            },
+            { className: 'hyd-pick-h' },
+            h('h3', { className: 'hyd-pick-title' }, t('browseTitle')),
             h(
               'div',
-              { className: 'hyd-helpdlg-h' },
-              h('h3', null, t('browseTitle')),
-              h('button', { type: 'button', className: 'hyd-x', onClick: onClose }, '×'),
-            ),
-            h(
-              'div',
-              { className: 'hyd-crumbs' },
+              { className: 'hyd-pick-crumbbar' },
               h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'hyd-crumb',
-                  onClick: function () {
-                    if (listing) load(listing.home);
-                  },
-                },
-                t('browseHome'),
-              ),
-              crumbs.map(function (crumb) {
-                return h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'hyd-crumb',
-                    key: crumb.path || crumb.name,
-                    onClick: function () {
-                      load(crumb.path);
+                'div',
+                { className: 'hyd-pick-trail' },
+                trail.map(function (crumb, index) {
+                  return h(
+                    'span',
+                    {
+                      className: 'hyd-pick-seat',
+                      key: 'crumb-' + String(index),
+                      style: { display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0 },
                     },
-                  },
-                  crumb.name,
-                );
-              }),
+                    index > 0 ? h('span', { className: 'hyd-pick-sep' }, '/') : null,
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'hyd-pick-crumb',
+                        title: String(crumb.path || ''),
+                        onClick: function () {
+                          backTo(index);
+                        },
+                      },
+                      String(crumb.name || '') || t('browseHome'),
+                    ),
+                  );
+                }),
+              ),
             ),
-            body,
-            creating
-              ? h(
+          ),
+          h(
+            'div',
+            { className: 'hyd-pick-body' },
+            busy
+              ? h('p', { className: 'hyd-pick-empty' }, t('browseLoading'))
+              : failed
+                ? h('p', { className: 'hyd-pick-empty' }, t('browseUnavailable'))
+                : h('div', { className: 'hyd-pick-miller' }, columns),
+          ),
+          h(
+            'div',
+            { className: 'hyd-pick-foot' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'hyd-pick-ghost',
+                disabled: !top || creating,
+                onClick: function () {
+                  setNewName('');
+                  setCreateError(false);
+                  setCreating(true);
+                },
+              },
+              t('browseNewFolder'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'hyd-pick-ghost',
+                onClick: function () {
+                  setShowHidden(!showHidden);
+                },
+              },
+              showHidden ? t('browseHideHidden') : t('browseShowHidden'),
+            ),
+            h('div', { className: 'hyd-pick-gap' }),
+            h(
+              'button',
+              { type: 'button', className: 'hyd-btn ghost hyd-pick-action', onClick: onClose },
+              t('btnCancel'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'hyd-btn primary hyd-pick-action',
+                disabled: !top || busy || failed,
+                onClick: function () {
+                  if (top) onPick(top.path);
+                },
+              },
+              t('browsePickThis'),
+            ),
+          ),
+          creating
+            ? h(
+                'div',
+                { className: 'hyd-pick-create' },
+                h(
                   'div',
-                  { className: 'hyd-newrow' },
+                  { className: 'hyd-pick-create-box' },
+                  h('h4', { className: 'hyd-pick-create-h' }, t('browseNewFolder')),
                   h('input', {
                     className: 'hyd-input',
                     value: newName,
@@ -2337,45 +2459,25 @@ function publicAliasOf(value) {
                       if (event && event.key === 'Escape') setCreating(false);
                     },
                   }),
+                  createError ? h('p', { className: 'hyd-hint' }, t('browseCreateFailed')) : null,
                   h(
-                    'button',
-                    { type: 'button', className: 'hyd-btn primary', onClick: confirmCreate, disabled: String(newName || '').trim() === '' },
-                    t('browseCreate'),
+                    'div',
+                    { className: 'hyd-pick-create-actions' },
+                    h('button', { type: 'button', className: 'hyd-btn ghost', onClick: function () { setCreating(false); } }, t('btnCancel')),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'hyd-btn primary',
+                        disabled: String(newName || '').trim() === '',
+                        onClick: confirmCreate,
+                      },
+                      t('browseCreate'),
+                    ),
                   ),
-                  h('button', { type: 'button', className: 'hyd-btn ghost', onClick: function () { setCreating(false); } }, t('btnCancel')),
-                  createError ? h('div', { className: 'hyd-hint' }, t('browseCreateFailed')) : null,
-                )
-              : null,
-            h(
-              'div',
-              { className: 'hyd-browsefoot' },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'hyd-btn ghost',
-                  disabled: !listing || creating,
-                  onClick: function () {
-                    setNewName('');
-                    setCreateError(false);
-                    setCreating(true);
-                  },
-                },
-                t('browseNewFolder'),
-              ),
-              h('code', null, listing ? listing.path : ''),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'hyd-btn primary',
-                  onClick: function () {
-                    if (listing) onPick(listing.path);
-                  },
-                },
-                t('browsePickThis'),
-              ),
-            ),
+                ),
+              )
+            : null,
           ),
         );
       }

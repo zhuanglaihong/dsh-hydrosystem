@@ -23,7 +23,7 @@ const DIALOG = PENDING ? (PENDING === 'add' ? 'add' : 'download') : ARG === 'add
 //   formula       模型页（公式视图）——用于核对公式排版
 //   artifacts     产物页（含图片预览）
 //   wizard        率定向导
-const TABS = new Set(['models', 'formula', 'flow', 'artifacts', 'wizard']);
+const TABS = new Set(['models', 'formula', 'flow', 'artifacts', 'wizard', 'browse']);
 const TAB = TABS.has(ARG) ? ARG : null;
 // 真实侧边栏不是 900px；要量窄屏表现就改这个（默认按侧栏常见宽度 520）。
 const WIDTH = Number(process.env.PREVIEW_WIDTH || 520);
@@ -199,6 +199,45 @@ const tabNode = TAB === 'models' || TAB === 'formula' || TAB === 'flow'
       onStart: () => Promise.resolve(),
       onCancel() {},
     })
+  : TAB === 'browse'
+    ? module.__test.DirectoryBrowser({
+        t: module.__test.translator(LANG),
+        startPath: '',
+        // 静态预览没有 effect：直接喂一份宿主 DirectoryListing 形状的样例。
+        initialStack: [
+          {
+            path: '/Users/you/Projects/data',
+            home: '/Users/you',
+            crumbs: [
+              { name: 'you', path: '/Users/you' },
+              { name: 'Projects', path: '/Users/you/Projects' },
+              { name: 'data', path: '/Users/you/Projects/data' },
+            ],
+            entries: [
+              { name: 'CAMELS_US', path: '/Users/you/Projects/data/CAMELS_US', hidden: false },
+              { name: 'CAMELS_BR', path: '/Users/you/Projects/data/CAMELS_BR', hidden: false },
+              { name: 'Caravan', path: '/Users/you/Projects/data/Caravan', hidden: false },
+              { name: 'LamaH_CE', path: '/Users/you/Projects/data/LamaH_CE', hidden: false },
+              { name: 'my-basin', path: '/Users/you/Projects/data/my-basin', hidden: false },
+              { name: 'rainfall_2020', path: '/Users/you/Projects/data/rainfall_2020', hidden: false },
+              { name: '.cache', path: '/Users/you/Projects/data/.cache', hidden: true },
+            ],
+          },
+          {
+            path: '/Users/you/Projects/data/CAMELS_US',
+            home: '/Users/you',
+            crumbs: [{ name: 'you', path: '/Users/you' }],
+            entries: [
+              { name: 'usgs_streamflow', path: '/Users/you/Projects/data/CAMELS_US/usgs_streamflow', hidden: false },
+              { name: 'daymet', path: '/Users/you/Projects/data/CAMELS_US/daymet', hidden: false },
+              { name: 'nldas', path: '/Users/you/Projects/data/CAMELS_US/nldas', hidden: false },
+              { name: 'camels_attributes_v2.0', path: '/Users/you/Projects/data/CAMELS_US/camels_attributes_v2.0', hidden: false },
+            ],
+          },
+        ],
+        onPick() {},
+        onClose() {},
+      })
   : TAB === 'artifacts'
     ? module.__test.ArtifactsTab({ t: module.__test.translator(LANG), snapshot: PREVIEW_SNAPSHOT, detail: PREVIEW_ARTIFACT_DETAIL, fileBase: '.', onEvaluate: function () {}, evaluating: false })
     : null;
@@ -260,6 +299,9 @@ const html = `<!doctype html>
 }
 html,body{margin:0;padding:0;background:#eef0f3;font-family:-apple-system,"PingFang SC",system-ui,sans-serif;}
 #frame{width:${WIDTH}px;height:820px;margin:0;background:#fff;overflow:hidden;display:flex;}
+    /* .hyd-root 里全是 flex/absolute 子元素，作为 flex item 会被压成 0 宽；
+       绝对定位的弹层需要一个确定的包含块，否则量出来的宽度全是假的。 */
+    #frame .hyd-root{flex:1 1 auto;min-width:0;}
 #frame > *{flex:1;min-width:0;}
 #stage{position:relative;flex:1;min-width:0;display:flex;}
 </style>
