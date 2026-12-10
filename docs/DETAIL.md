@@ -4,6 +4,8 @@
 
 Use local hydrology data to explore catchments, check data quality, calibrate models, and evaluate them on a separate period. Open **Hydrology Workbench** in DSH or ask the agent to use the hydrology tools in a chat.
 
+The walkthrough includes a sample CSV and a prompt you can copy to make your first hydrograph. [User guide (Chinese)](USER-GUIDE.md)
+
 | Workbench page | What you can do |
 | --- | --- |
 | **Data** | Register local dataset folders, download supported public datasets, and see folder sizes. Zoom, drag and select catchment boundaries or gauge points from local data. You can also load WGS84 GeoJSON. |

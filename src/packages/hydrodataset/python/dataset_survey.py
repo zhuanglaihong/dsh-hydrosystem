@@ -74,7 +74,7 @@ def _attributes(row, local_area=False):
 def _geodata_files(root):
     for directory, dirs, files in os.walk(root):
         dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name.lower() not in {
-            '__macosx', 'timeseries', 'time_series', 'usgs_streamflow', 'shapefiles', 'basin_mean_forcing',
+            '__macosx', 'timeseries', 'time_series', 'usgs_streamflow', 'basin_mean_forcing',
         } and not name.lower().startswith(('basin_timeseries', 'model_output')))
         if len(Path(directory).relative_to(root).parts) >= 4:
             dirs.clear()
@@ -86,7 +86,7 @@ def _geodata_files(root):
 
 def _source_geometry(path):
     import shapefile
-    from pyproj import CRS, Transformer
+    from pyproj import CRS, Transformer, network
     from shapely.geometry import shape
     from shapely.ops import transform
 
@@ -104,6 +104,7 @@ def _source_geometry(path):
     projection = path.with_suffix('.prj')
     if not _file(projection):
         return
+    network.set_network_enabled(False)
     transformer = Transformer.from_crs(CRS.from_wkt(projection.read_text(encoding='utf-8-sig')),
                                       'EPSG:4326', always_xy=True)
     with shapefile.Reader(str(path)) as reader:
@@ -319,48 +320,83 @@ def _read_camels_series(basin, inventory):
     ], []
 
 
-def _measure(series, freq, period):
+def _measure(series, freq, period, optional=()):
     import numpy as np
     import pandas as pd
 
+    if period:
+        start, end = map(pd.Timestamp, period)
+        if freq in ('h', '3h'):
+            end += pd.Timedelta(hours=23)
     cleaned = []
     duplicate = invalid_time = out_of_order = 0
     for data in series:
         invalid_time += int(data.index.isna().sum())
         data = data.loc[~data.index.isna()]
-        duplicate += int(data.index.duplicated().sum())
-        out_of_order += int((data.index[1:] < data.index[:-1]).sum())
+        timestamps = data
+        if period:
+            timestamps = data.loc[(data.index >= start) & (data.index <= end)]
+        duplicate += int(timestamps.index.duplicated().sum())
+        out_of_order += int((timestamps.index[1:] < timestamps.index[:-1]).sum())
         data = data.loc[~data.index.duplicated(keep='first')].sort_index()
         values, _ = ops.mask_sentinels(pd.to_numeric(data, errors='coerce').to_numpy())
         cleaned.append(pd.Series(values, index=data.index))
     if not all(len(data) for data in cleaned):
         return {'status': 'blocked', 'reason': 'empty'}
-    if period:
-        start, end = map(pd.Timestamp, period)
-        if freq in ('h', '3h'):
-            end += pd.Timedelta(hours=23)
-    else:
+    if not period:
         start = max(data.index.min() for data in cleaned)
         end = min(data.index.max() for data in cleaned)
     if start > end:
         return {'status': 'blocked', 'reason': 'empty'}
-    # Retain the actual tick alignment for multi-day and monthly readers when no grid was requested.
-    index = pd.date_range(start, end, freq=freq)
+    grid_start = start
+    if period and freq == '8D':
+        interval = pd.Timedelta(days=8)
+        anchor = min(data.index.min() for data in cleaned)
+        grid_start = start + (anchor - start) % interval
+    index = pd.date_range(grid_start, end, freq=freq)
     if not len(index) or len(index) > 2_000_000:
         return {'status': 'blocked', 'reason': 'time-grid'}
     arrays = np.stack([data.reindex(index).to_numpy() for data in cleaned])
     off_grid = sum(len(data.loc[start:end].index.difference(index)) for data in cleaned)
     finite = np.isfinite(arrays)
+    bounds = [(data.index.min(), data.index.max()) for data in cleaned]
+    outside = [int(((index < first) | (index > last)).sum()) for first, last in bounds]
+    coverage = {name: [first.date().isoformat(), last.date().isoformat()]
+                for name, (first, last), count in zip(VARS, bounds, outside) if count}
     negative = finite & (arrays < 0)
     valid = finite & ~negative
-    paired = int(valid.all(axis=0).sum())
+    # 结构性缺测的可选变量（如 CAMELS-CH 观测版不提供 PET 时序，只有静态属性 pet_mean）：
+    # 整列没有任何有效值时不判死整个流域，只按其余变量评估可用性，并降级为 review 说明限制。
+    optional_missing = [name for vi, name in enumerate(VARS)
+                        if name in optional and not finite[vi].any()]
+    required = [vi for vi, name in enumerate(VARS) if name not in optional_missing]
+    paired = int(valid[required].all(axis=0).sum()) if required else int(valid.all(axis=0).sum())
     days = (end - start).days + 1
+    short_daily_window = freq == 'D' and days < 365
     status = 'blocked' if paired == 0 else 'review' if (
-        not valid.all() or duplicate or invalid_time or out_of_order or off_grid or (freq == 'D' and days < 365)
+        not valid.all() or duplicate or invalid_time or out_of_order or off_grid or short_daily_window
+        or optional_missing
     ) else 'ready'
+    # 缺测/负值的具体日期：每个变量最多取前 5 个样例，便于界面直接指出「哪天」出了问题，
+    # 又不会让大流域（上万天）的报告膨胀。计数仍由 missing/negative 给出全量。
+    missing_sample = {}
+    negative_sample = {}
+    for vi, name in enumerate(VARS):
+        miss_dates = index[~finite[vi]]
+        neg_dates = index[negative[vi]]
+        if len(miss_dates):
+            missing_sample[name] = [d.date().isoformat() for d in miss_dates[:5]]
+        if len(neg_dates):
+            negative_sample[name] = [d.date().isoformat() for d in neg_dates[:5]]
     return {'status': status, 'window': [start.date().isoformat(), end.date().isoformat()], 'steps': len(index),
             'usableSteps': paired, 'missing': dict(zip(VARS, map(int, (~finite).sum(axis=1)))),
+            'outsideCoverage': dict(zip(VARS, outside)), 'coverageByVariable': coverage,
+            'shortDailyWindow': short_daily_window,
+            **({'reason': 'no-usable-steps'} if paired == 0 else {}),
+            **({'optionalMissing': optional_missing} if optional_missing else {}),
             'negative': dict(zip(VARS, map(int, negative.sum(axis=1)))),
+            **({'missingSample': missing_sample} if missing_sample else {}),
+            **({'negativeSample': negative_sample} if negative_sample else {}),
             'duplicate': duplicate, 'invalidTime': invalid_time, 'outOfOrder': out_of_order, 'offGrid': off_grid}
 
 
@@ -379,6 +415,43 @@ def usability(params):
         ids = sorted(set(_camels_ids(base)) | (set(inventory['streamflow']) -
                                              {'06775500', '06846500', '09535100'}))
         loaders.append(('1D', ids, lambda basin: _read_camels_series(basin, inventory)))
+    elif reader == 'camels_ch':
+        release = params.get('camelsCh')
+        if not release:
+            raise ops.HydroError('INVALID_INPUT', '请先检查 CAMELS-CH 已解压的观测文件。')
+        directory = Path(release['base']) / 'timeseries' / 'observation_based'
+        sim_directory = Path(release['base']) / 'timeseries' / 'simulation_based'
+        # CAMELS-CH 观测版 CSV 没有 PET 列（PET 只是静态属性 pet_mean，不是时序）。
+        # 若发行版含 simulation_based 的 pet_sim 时序则读真值；否则置全 NaN，并由
+        # _measure 的 optional 机制把「结构性缺 PET」降级为 review，而不是判死整个流域。
+        obs_cols = {'precipitation': 'precipitation(mm/d)', 'streamflow': 'discharge_vol(m3/s)'}
+
+        def load(basin):
+            import numpy as np
+            if not basin.isascii() or not basin.isdecimal():
+                raise ValueError('Invalid CAMELS-CH basin identifier')
+            file = directory / ('CAMELS_CH_obs_based_' + basin + '.csv')
+            header = pd.read_csv(file, nrows=0).columns
+            missing = [key for key, name in obs_cols.items() if name not in header]
+            if missing:
+                return None, missing
+            frame = pd.read_csv(file, usecols=['date', *obs_cols.values()])
+            frame.index = pd.DatetimeIndex(pd.to_datetime(frame['date'], errors='coerce'))
+            precip = frame['precipitation(mm/d)']
+            streamflow = frame['discharge_vol(m3/s)']
+            pet = pd.Series(np.nan, index=precip.index)
+            try:
+                sim_file = sim_directory / ('CAMELS_CH_sim_based_' + basin + '.csv')
+                sim = pd.read_csv(sim_file, usecols=['date', 'pet_sim(mm/d)'])
+                sim.index = pd.DatetimeIndex(pd.to_datetime(sim['date'], errors='coerce'))
+                pet = sim['pet_sim(mm/d)'].reindex(precip.index)
+            except Exception:
+                # 没有 simulation_based、列名不符或读取失败：回退全 NaN，按可选变量处理。
+                pass
+            # Order must match VARS: precipitation, potential_evapotranspiration, streamflow
+            return [precip, pet, streamflow], []
+
+        loaders.append(('1D', release['ids'], load, ('potential_evapotranspiration',)))
     elif reader in CSV_READERS:
         ids, units = _local_catalog(root, params)
         for unit in units:
@@ -422,9 +495,11 @@ def usability(params):
 
     by_basin = {}
     intervals = {'1D': 'D', '1h': 'h', '3h': '3h', '8D': '8D', '1M': 'MS'}
-    for unit, ids, load in loaders:
+    for loader in loaders:
+        unit, ids, load = loader[0], loader[1], loader[2]
+        optional = loader[3] if len(loader) > 3 else ()
         for basin in ids:
-            by_basin.setdefault(basin, []).append((unit, intervals.get(unit), load))
+            by_basin.setdefault(basin, []).append((unit, intervals.get(unit), load, optional))
     total = len(by_basin)
     last_report = float('-inf')
     counts = dict.fromkeys(('ready', 'review', 'blocked'), 0)
@@ -434,7 +509,7 @@ def usability(params):
             _progress(checked, total)
             last_report = clock
         statuses = []
-        for unit, freq, load in checks:
+        for unit, freq, load, optional in checks:
             try:
                 series, missing = load(basin)
                 if missing:
@@ -442,7 +517,7 @@ def usability(params):
                 elif freq is None:
                     row = {'status': 'blocked', 'reason': 'time-grid'}
                 else:
-                    row = _measure(series, freq, period)
+                    row = _measure(series, freq, period, optional)
             except Exception as error:
                 row = {'status': 'blocked', 'reason': 'read', 'message': str(error)[:240]}
             statuses.append(row['status'])

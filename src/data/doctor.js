@@ -16,7 +16,7 @@ import { join } from 'node:path'
 
 import { LOCATION_PATH_KEYS, locationsSource, validateLocations } from './locations.js'
 import { inspectSettings } from './settings-bridge.js'
-import { datasetsRegistryDir, findOrphanDatasetDirs, listDatasetRecords } from './registry.js'
+import { datasetsRegistryDir, listDatasetRecords, scanManagedDatasetDirs } from './registry.js'
 
 /**
  * 递归求目录字节数（R13：目录不存在 → `null`，不是 0）。
@@ -72,15 +72,15 @@ export async function directoryBytes(io, dir, depth = 0, strict = false) {
  */
 async function listRegistered(io, registryDir) {
   try {
-    if (!(await io.fs.exists(datasetsRegistryDir(registryDir)))) return { ids: [], readable: true, skippedCorrupt: 0 }
+    if (!(await io.fs.exists(datasetsRegistryDir(registryDir)))) return { items: [], readable: true, skippedCorrupt: 0 }
     const listed = await listDatasetRecords(io, registryDir)
     return {
-      ids: listed.items.map((item) => String(item.id)).sort(),
+      items: listed.items,
       readable: true,
       skippedCorrupt: listed.skippedCorrupt,
     }
   } catch {
-    return { ids: [], readable: false, skippedCorrupt: 0 }
+    return { items: [], readable: false, skippedCorrupt: 0 }
   }
 }
 
@@ -158,11 +158,23 @@ export async function collectDataLayer({
   const registered = await listRegistered(io, config.registryDir)
   if (!registered.readable) hints.push(`无法读取登记表目录 ${join(config.registryDir, 'datasets')}。`)
 
-  const orphanDirs = await findOrphanDatasetDirs(io, { datasetsDir: config.datasetsDir, registryDir: config.registryDir })
+  const { orphanDirs, downloadOnlyDirs, removalResiduals } = await scanManagedDatasetDirs(io, config.datasetsDir, registered.items)
   if (orphanDirs.length > 0) {
     hints.push(
       `数据集目录里有 ${orphanDirs.length} 个目录没有登记表（${orphanDirs.slice(0, 5).join(', ')}` +
         `${orphanDirs.length > 5 ? ' …' : ''}）；如果这些是你的数据，可用 hydro_dataset register_local 重新登记。`,
+    )
+  }
+
+  if (downloadOnlyDirs.length > 0) {
+    hints.push(`以下目录尚未完成下载或解压：${downloadOnlyDirs.join(', ')}。`)
+  }
+
+  if (removalResiduals.length > 0) {
+    hints.push(
+      `删除数据集时有 ${removalResiduals.length} 个目录未能清理（${removalResiduals.slice(0, 5).join(', ')}` +
+        `${removalResiduals.length > 5 ? ' …' : ''}）。登记已移除，但这些 .hydro-removal-* 目录里还留着原文件，` +
+        '确认不需要后可在文件管理器中手动删除。',
     )
   }
 
@@ -202,8 +214,10 @@ export async function collectDataLayer({
     },
     imports,
     datasetDirBytes,
-    registeredDatasets: registered.ids.length,
+    registeredDatasets: registered.items.length,
     orphanDirs,
+    downloadOnlyDirs,
+    removalResiduals,
     hints,
   }
 }

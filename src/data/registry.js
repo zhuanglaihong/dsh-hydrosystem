@@ -16,7 +16,10 @@
  * @module dsh-hydrosystem/data/registry
  */
 
-import { join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
+import { inspectCamelsCh } from './camels-ch.js'
+import { downloadability } from './public-sources.js'
+import { datasetTimeMetadata } from './layouts.js'
 
 /** 登记表 schema 版本（与 `locations.json` 一样，只在结构不兼容时 +1）。 */
 export const REGISTRY_SCHEMA_VERSION = 1
@@ -97,10 +100,11 @@ function normalizeRecord(input) {
     if (field in input) record[field] = input[field]
   }
   record.schemaVersion = REGISTRY_SCHEMA_VERSION
-  record.timeUnits ??= null
+  const time = datasetTimeMetadata(record)
+  record.timeUnits = time.timeUnits
   record.variables ??= null
   record.basinCount ??= null
-  record.timeRange ??= null
+  record.timeRange = time.timeRange
   record.license ??= null
   record.resolvedFrom ??= null
   record.resolvedHow ??= null
@@ -230,38 +234,66 @@ export async function listDatasetRecords(io, registryDir) {
 }
 
 /**
- * `datasetsDir` 下存在但未登记的目录（specs/10 R12 的 orphanDirs）。
- *
- * 这是"卸载重装后找回数据"的唯一线索：登记表在静态仓库不会丢，但如果用户当初把
- * 整个 registry/ 删了，数据目录还在，就得靠这个提示重新 `register_local`。
- *
+ * 扫描默认数据根的第一层。登记可能指向目录内部，也可能使用不同的 ID。
  * @param {any} io
- * @param {{datasetsDir: string, registryDir: string}} paths
- * @returns {Promise<string[]>} 排好序的目录名
+ * @param {string} datasetsDir
+ * @param {Array<Record<string, unknown>>} records
  */
-export async function findOrphanDatasetDirs(io, paths) {
-  const { datasetsDir, registryDir } = paths
+export async function scanManagedDatasetDirs(io, datasetsDir, records) {
+  const orphanDirs = []
+  const downloadOnlyDirs = []
+  // 删除源文件时先把目录挪进 .hydro-removal-* 暂存；若最后一步清理失败，数据会留在那里。
+  // 这些是点目录，普通扫描会跳过——单独收上来，让数据页能看见残留并提示用户手动清理。
+  const removalResiduals = []
   /** @type {string[]} */
-  let names = []
+  let names
   try {
-    if ((await io.fs.exists(datasetsDir)) !== true) return []
+    if ((await io.fs.exists(datasetsDir)) !== true) return { orphanDirs, downloadOnlyDirs, removalResiduals }
     names = await io.fs.readdir(datasetsDir)
   } catch {
-    return []
+    return { orphanDirs, downloadOnlyDirs, removalResiduals }
   }
-  /** @type {string[]} */
-  const orphans = []
-  for (const name of names) {
-    const abs = join(datasetsDir, name)
-    let isDir = false
-    try {
-      const info = await io.fs.stat(abs)
-      isDir = info !== null && typeof info === 'object' && info.isDirectory === true
-    } catch {
-      isDir = false
+  const registered = new Set()
+  for (const { id, path, resolvedFrom } of records) {
+    // 兼容缺少路径的旧登记记录。
+    if (typeof path !== 'string') registered.add(id)
+    for (const location of [path, resolvedFrom]) {
+      if (typeof location !== 'string' || !isAbsolute(location)) continue
+      const rel = relative(datasetsDir, location)
+      const first = rel.split(sep)[0]
+      if (first && first !== '..' && !isAbsolute(rel)) registered.add(first)
     }
-    if (!isDir) continue
-    if ((await io.fs.exists(datasetRecordPath(registryDir, name))) !== true) orphans.push(name)
   }
-  return orphans.sort()
+  for (const name of [...names].sort()) {
+    if (name.startsWith('.hydro-removal-')) {
+      const abs = join(datasetsDir, name)
+      try {
+        if ((await io.fs.stat(abs))?.isDirectory === true) removalResiduals.push(name)
+      } catch { /* 读不到就跳过 */ }
+      continue
+    }
+    if (name.startsWith('.') || registered.has(name)) continue
+    const abs = join(datasetsDir, name)
+    try {
+      if ((await io.fs.stat(abs))?.isDirectory !== true) continue
+    } catch {
+      continue
+    }
+    try {
+      const contents = (await io.fs.readdir(abs)).filter((entry) => !entry.startsWith('.'))
+      const cache = contents.includes('_download') && (await io.fs.stat(join(abs, '_download')))?.isDirectory === true
+      const partialCamelsCh = cache && name === 'camels_ch' && (await inspectCamelsCh(io, abs)).requiredMissing.length > 0
+      const transferFiles = cache && downloadability(name).downloadable &&
+        (await io.fs.readdir(join(abs, '_download'))).some((item) =>
+          item === '.unpacked' || /\.(zip|tar|gz|tgz|bz2|part)$/i.test(item))
+      if (cache && (contents.length === 1 || partialCamelsCh || transferFiles)) {
+        downloadOnlyDirs.push(name)
+        continue
+      }
+    } catch {
+      // 无法确认只有下载缓存时，仍允许用户检查并手动登记。
+    }
+    orphanDirs.push(name)
+  }
+  return { orphanDirs, downloadOnlyDirs, removalResiduals }
 }

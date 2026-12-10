@@ -10,9 +10,9 @@
  */
 
 import { spawn } from 'node:child_process'
-import { copyFile, lstat, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, writeFile, mkdir } from 'node:fs/promises'
+import { copyFile, lstat, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 /**
  * 单次子进程输出的内存上限（字节）。
@@ -102,6 +102,7 @@ export function createNodeIo(options = {}) {
       mkdir: (path) => mkdir(path, { recursive: true }),
       /** @param {string} path */
       rm: (path) => rm(path, { recursive: true, force: true }),
+      rmdir,
       rename,
       /**
        * 解析符号链接到真实路径。
@@ -113,10 +114,10 @@ export function createNodeIo(options = {}) {
       realpath: (target) => realpath(target),
       lstat,
       /**
-       * 在系统临时目录下创建唯一目录。
+       * 相对前缀在系统临时目录下使用。绝对前缀用于需要同卷移动的暂存目录。
        * @param {string} prefix
        */
-      mkdtemp: (prefix) => mkdtemp(join(tmpdir(), prefix)),
+      mkdtemp: (prefix) => mkdtemp(isAbsolute(prefix) ? prefix : join(tmpdir(), prefix)),
       /**
        * @param {string} path
        * @returns {Promise<{mtimeMs: number, isDirectory: boolean, isFile: boolean, size: number}>}

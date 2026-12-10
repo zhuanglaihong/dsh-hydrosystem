@@ -191,9 +191,12 @@ const LIST_BRANCH = {
           kind: { type: 'string', required: true, description: `数据集类别：${DATASET_KINDS.join(' / ')}。` },
           reader: { type: 'string', required: true, description: 'reader 别名。' },
           timeUnits: { ...nullableStringArray(), required: true, description: '时间步长列表；不需要步长的 reader 为 null。' },
-          ready: { type: 'boolean', required: true, description: '登记时记录的轻量就绪结论。' },
+          ready: { type: 'boolean', required: true, description: '本地文件当前是否通过就绪预检。' },
           path: { type: 'string', required: true, description: '数据目录绝对路径。' },
           layoutVerified: { type: 'boolean', required: true, description: '数据根是否经核对过的目录骨架验证过；false 表示登记成功但不保证能直接读取。' },
+          basinCount: nullableInteger(),
+          timeRange: { ...nullableTimeRange(), description: '近似时间范围；未知为 null。与 status 同源。' },
+          readinessUnverified: { type: 'boolean', description: '缺少可核对的规则，读取状态待确认。' },
           hints: { type: 'array', items: { type: 'string' }, required: true, description: '该条目的提示（一般为空）。' },
         },
       },
@@ -267,7 +270,8 @@ const REMOVE_BRANCH = {
   properties: {
     action: { type: 'string', const: 'remove', required: true },
     removed: { type: 'string', required: true, description: '被移除的登记 id。' },
-    dataUntouched: { type: 'boolean', required: true, description: '恒为 true：本工具只删登记表，不动数据目录。' },
+    dataUntouched: { type: 'boolean', required: true, description: '仅移除登记时为 true。' },
+    cleanupWarning: { type: 'string', description: '部分文件无法清理时，说明剩余目录。' },
     hints: HINTS_PROPERTY,
   },
 }
@@ -364,7 +368,7 @@ export function createDatasetToolDefinition(deps) {
       '  公开数据集（camels_us、caravan、lamuh_ce 等 27 个别名）可只给 id。',
       '- create_template：生成自制数据骨架（attributes/attributes.csv + timeseries/<unit>/）。',
       '- list / status：查看已登记数据集与就绪情况；status 会给出 basinCount 与近似时间范围。',
-      '- remove：只删登记表，数据目录原样保留。',
+      '- remove：默认只移除登记。仅当用户明确要求删除插件数据根内的源文件时，才使用 deleteManagedFiles:true 和 confirm:true。外部数据目录禁止删除。',
       '- download：下载提供下载来源的公开数据集。不带 confirm:true 时不会下载，',
       '  只返回 requiresUserConsent 与预计体积——必须先把体积告诉用户并得到同意。',
       '- size：测量登记目录大小，单位字节。',
@@ -433,7 +437,7 @@ export function createDatasetToolDefinition(deps) {
       timeRange: {
         type: 'array',
         items: { type: 'string' },
-        description: 'check_usability 的可选日期范围 [YYYY-MM-DD, YYYY-MM-DD]。省略时逐流域检查三项序列的共同覆盖段。',
+        description: 'check_usability 的可选日期范围 [YYYY-MM-DD, YYYY-MM-DD]。默认使用已知的数据集时间覆盖，覆盖未知时逐流域检查三项序列的共同覆盖段。',
       },
       resume: {
         type: 'boolean',
@@ -442,7 +446,16 @@ export function createDatasetToolDefinition(deps) {
       },
       confirm: {
         type: 'boolean',
-        description: 'download 用：必须显式 true 才会真正下载；缺省/false 只返回确认提示与预计体积。',
+        description: '确认下载或删除插件管理的源文件，须先得到用户明确同意。',
+      },
+      deleteManagedFiles: {
+        type: 'boolean',
+        description: 'remove 用。默认为 false。显式 true 可一并删除插件范围内的数据目录，必须带 confirm:true。',
+      },
+      expectedPath: {
+        type: 'string',
+        description: 'remove 用（可选）：你预期该数据集当前登记的目录绝对路径。给了它时，若实际登记路径与之不符'
+          + '（登记在你查看后被改过）会拒绝删除并提示刷新，避免误删到别的目录。面板删除会自动带上它。',
       },
       kind: {
         type: 'string',

@@ -20,7 +20,7 @@
  * @module dsh-hydrosystem/packages/hydrodataset/tools/dataset.logic
  */
 
-import { isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 
 import { ERROR_CODES, HydroToolError, isHydroToolError } from '../../../bridge/errors.js'
 import { datasetSurveyTool, SURVEY_ACTIONS } from '../../../data/dataset-survey.js'
@@ -36,6 +36,9 @@ import {
   kindForReader,
 } from '../../../data/readers.js'
 import { probeDatasetRoot } from '../../../data/layout-probe.js'
+import { inspectCamelsCh } from '../../../data/camels-ch.js'
+import { datasetTimeMetadata, suffixesFor } from '../../../data/layouts.js'
+import { lockDataset, managedDatasetSource, removeManagedDataset } from '../../../data/dataset-removal.js'
 import {
   PUBLIC_SIZE_APPROX,
   PUBLIC_SIZE_BYTES,
@@ -94,7 +97,7 @@ export const DATASET_CONCURRENCY = Object.freeze({
  * 构造这些 reader 会触网（`Caravan.__init__` 发现数据不在盘上就自己开始下载），
  * 所以枚举流域数那种「顺手扫一眼」必须跳过——登记不该变成偷偷下 11.7 GiB。
  */
-const NETWORK_TOUCHING_READERS = Object.freeze(['caravan'])
+const NETWORK_TOUCHING_READERS = Object.freeze(['caravan', 'camels_ch'])
 
 /**
  * 「大文件」红线：超过这个体积必须在回复里**显式告诉用户**体积与预计耗时。
@@ -212,11 +215,20 @@ export async function handleDatasetAction(args, deps) {
 
   if (action === 'list') return listAction(params, deps)
   if (action === 'status') return statusAction(params, deps)
-  if (action === 'remove') return removeAction(params, deps)
   if (action === 'create_template') return createTemplateAction(params, deps)
-  if (action === 'download') return downloadAction(params, deps)
-  if (SURVEY_ACTIONS.includes(action)) return datasetSurveyTool(action, params, deps)
-  return registerLocalAction(params, deps)
+  if (action === 'download' && params.confirm !== true) return downloadAction(params, deps)
+  if (SURVEY_ACTIONS.includes(action) && action !== 'check_usability') return datasetSurveyTool(action, params, deps)
+  const target = action === 'download' || action === 'check_usability' ? params.dataset ?? params.id : params.id
+  const id = assertDatasetId(action === 'download' && typeof target === 'string' ? target.trim() : target)
+  const unlock = lockDataset(deps.config, id)
+  try {
+    if (action === 'download') return await downloadAction(params, deps)
+    if (action === 'remove') return await removeAction(params, deps)
+    if (action === 'check_usability') return await datasetSurveyTool(action, params, deps)
+    return await registerLocalAction(params, deps)
+  } finally {
+    unlock()
+  }
 }
 
 /**
@@ -228,6 +240,7 @@ export async function handleDatasetAction(args, deps) {
  * @property {(script: string, payload: unknown, options?: Record<string, unknown>) => Promise<{data: any}>} [invoke]
  *   调用 Python 脚本（仅 `download` 用）；缺省时 `download` 报 ENV_NOT_READY。
  * @property {any} [artifacts]
+ * @property {{signal?: AbortSignal, onStderr?: (chunk: string) => void}} [downloadOptions]
  */
 
 /* ------------------------------------------------------------------ *
@@ -241,7 +254,7 @@ export async function handleDatasetAction(args, deps) {
  * @param {DatasetDeps} deps
  * @returns {Promise<Record<string, unknown>>}
  */
-async function registerLocalAction(params, deps) {
+async function registerLocalAction(params, deps, downloadRoot = null) {
   const id = assertDatasetId(params.id)
   const publicAlias = isPublicReader(id)
 
@@ -279,12 +292,15 @@ async function registerLocalAction(params, deps) {
 
   // 用户给的路径未必是 reader 要的数据根（specs/11 R21）：
   // 官方发布包通常要点进上一级才是 uri，靠 agent 猜是浪费——这里确定性探测一次。
-  const probe = await probeDatasetRoot({
+  let probe = await probeDatasetRoot({
     io: deps.io,
     startPath: givenPath,
     reader,
     publicAlias: publicAlias === true,
   })
+  if (downloadRoot && !withinDatasetDir(downloadRoot, probe.uri)) {
+    probe = { uri: givenPath, how: 'as-given', verified: false, matched: null, hints: [] }
+  }
   const path = probe.uri
   const resolvedFrom = path === givenPath ? null : givenPath
   const layoutVerified = probe.verified === true
@@ -308,7 +324,7 @@ async function registerLocalAction(params, deps) {
   /** @type {string[]} */
   const hints = []
   hints.push(...probe.hints)
-  if (publicAlias === true && layoutVerified === false) {
+  if (publicAlias === true && layoutVerified === false && reader !== 'camels_ch') {
     hints.push(
       `没有核对 ${reader} 的目录骨架：登记成功不代表能立刻读取。若随后读取报错，`
         + '多半是 path 指错了层级（数据集目录 vs 它的上一级）。',
@@ -321,6 +337,11 @@ async function registerLocalAction(params, deps) {
   }
 
   const ready = await checkReadiness(deps.io, { path, reader, publicAlias, timeUnits })
+  if (reader === 'camels_ch' && !ready.ready) {
+    throw new HydroToolError(ERROR_CODES.INVALID_INPUT, 'CAMELS-CH 的属性文件或流域观测时序还未解压齐全，暂不能登记。', {
+      details: { reason: 'incomplete-release', missing: ready.missing, hint: ready.hints[0] },
+    })
+  }
   hints.push(...ready.hints)
 
   // 登记时顺便扫一眼元信息（只读每个步长的第一个 CSV 首末行，代价很小）：
@@ -332,7 +353,16 @@ async function registerLocalAction(params, deps) {
   /** @type {Record<string, string>|null} */
   let scannedVariables = null
   /** @type {number|null} */
-  let scannedBasinCount = null
+  let scannedBasinCount = ready.basinCount ?? null
+  if (publicAlias && ready.ready) {
+    const existing = previous.ok && previous.record.path === path && previous.record.reader === reader
+      ? previous.record : null
+    const time = datasetTimeMetadata({
+      reader, layoutVerified, timeRange: existing?.timeRange, timeUnits: existing?.timeUnits,
+    })
+    scannedTimeRange = time.timeRange
+    timeUnits = reader === 'camels_ch' ? ['1D'] : time.timeUnits
+  }
   if (ready.ready === true && publicAlias !== true) {
     const attributes = join(path, 'attributes', 'attributes.csv')
     try {
@@ -511,7 +541,7 @@ function resolveRegisterPath(params, deps, { id, publicAlias }) {
  *
  * @param {any} io - io 契约。
  * @param {{path: string, reader: string, publicAlias: boolean, timeUnits: string[]|null}} input
- * @returns {Promise<{ready: boolean, missing: string[], hints: string[]}>}
+ * @returns {Promise<{ready: boolean, missing: string[], hints: string[], basinCount?: number, unverified?: boolean}>}
  */
 async function checkReadiness(io, { path, reader, publicAlias, timeUnits }) {
   /** @type {string[]} */
@@ -534,20 +564,27 @@ async function checkReadiness(io, { path, reader, publicAlias, timeUnits }) {
     return { ready: false, missing, hints }
   }
   if (publicAlias === true) {
-    // 公开数据集的内部结构由上游包决定，插件不假装能核对（layoutVerified=false 时另给 hint）。
-    // 但「空目录」必须挡住：真机实测把 camels_us 指到一个空目录，此前会报 ready:true，
-    // 用户以为登记成功，下一步读取才收到上游的原始 FileNotFoundError。
+    if (reader === 'camels_ch') {
+      const release = await inspectCamelsCh(io, path)
+      if (release.requiredMissing.length) {
+        hints.push('CAMELS-CH 还缺解压后的属性文件或观测时序。请继续下载，或登记包含完整 CAMELS_CH 发布目录的位置。')
+      }
+      return { ready: release.requiredMissing.length === 0, missing: release.requiredMissing, hints,
+        basinCount: release.integrity.present }
+    }
     const entries = await readDirectoryEntries(io, path)
-    if (entries !== null && entries.length === 0) {
-      missing.push('数据目录是空的')
-      hints.push(
-        `${path} 里什么都没有。公开数据集需要先下载并解压到该目录`
-          + '（Caravan 约 11.7 GiB、CAMELS-US 10–20 GB）；'
-          + '如果你已经把数据放在别处，用 register_local 指向真正的数据根。',
-      )
+    if (!entries?.some((name) => !name.startsWith('.') && !/^_download$|\.(zip|tar|gz|tgz|bz2|tmp|part)$/i.test(name))) {
+      missing.push(entries?.length === 0 ? '数据目录是空的' : '解压后的数据文件')
+      hints.push('没有找到已解压的数据。请先下载并解压，再登记实际的数据根。')
       return { ready: false, missing, hints }
     }
-    return { ready: true, missing, hints }
+    const candidates = suffixesFor(reader)
+    for (const parts of candidates) {
+      if (await io.fs.exists(join(path, ...parts))) return { ready: true, missing, hints }
+    }
+    if (candidates.length) missing.push(...candidates.map((parts) => parts.join('/')))
+    else hints.push('此公开数据集缺少可核对的目录规则，读取状态待确认。')
+    return { ready: false, missing, hints, unverified: candidates.length === 0 }
   }
   if (!selfMadeLayoutReaders().includes(reader)) {
     hints.push(
@@ -961,15 +998,21 @@ async function listAction(params, deps) {
       publicAlias,
       timeUnits: Array.isArray(item.timeUnits) ? item.timeUnits.map(String) : null,
     })
-    const hints = readiness.ready === true ? [] : readiness.missing.map((name) => `缺少 ${name}`)
+    const hints = readiness.ready === true ? [] : [...readiness.hints, ...readiness.missing.map((name) => `缺少 ${name}`)]
+    const time = datasetTimeMetadata({ ...item, layoutVerified: readiness.ready && publicAlias })
     items.push({
       id: String(item.id),
       kind: String(item.kind ?? ''),
       reader,
-      timeUnits: Array.isArray(item.timeUnits) ? item.timeUnits.map(String) : null,
+      timeUnits: time.timeUnits ?? (reader === 'camels_ch' && readiness.ready ? ['1D'] : null),
       ready: readiness.ready,
       path,
-      layoutVerified: item.layoutVerified === true,
+      layoutVerified: publicAlias ? readiness.ready : item.layoutVerified === true,
+      // 与 status 同源：预检没数流域时回退登记值；时间范围用同一份 datasetTimeMetadata。
+      ...((readiness.basinCount ?? (typeof item.basinCount === 'number' ? item.basinCount : null)) == null
+        ? {} : { basinCount: readiness.basinCount ?? item.basinCount }),
+      ...(time.timeRange == null ? {} : { timeRange: time.timeRange }),
+      ...(readiness.unverified ? { readinessUnverified: true } : {}),
       hints,
     })
   }
@@ -1027,11 +1070,13 @@ async function statusAction(params, deps) {
   const missing = [...readiness.missing]
   /** @type {string[]} */
   const hints = [...readiness.hints]
+  const time = datasetTimeMetadata({ ...record, layoutVerified: readiness.ready && publicAlias })
 
   /** @type {number|null} */
-  let basinCount = null
+  // 公开数据集的就绪预检不重新数流域（避免每次 status 都枚举），回退到登记时存下的流域数。
+  let basinCount = readiness.basinCount ?? (typeof record.basinCount === 'number' ? record.basinCount : null)
   /** @type {[string, string]|null} */
-  let timeRange = null
+  let timeRange = publicAlias ? time.timeRange : null
   /** @type {Record<string, string>|null} */
   let variables = null
 
@@ -1068,7 +1113,7 @@ async function statusAction(params, deps) {
       kind: String(record.kind ?? ''),
       reader,
       path,
-      timeUnits: Array.isArray(record.timeUnits) ? record.timeUnits.map(String) : null,
+      timeUnits: time.timeUnits ?? (reader === 'camels_ch' && ready ? ['1D'] : null),
       variables,
       basinCount,
       timeRange,
@@ -1077,7 +1122,7 @@ async function statusAction(params, deps) {
       license: typeof record.license === 'string' ? record.license : null,
       resolvedFrom: typeof record.resolvedFrom === 'string' ? record.resolvedFrom : null,
       resolvedHow: typeof record.resolvedHow === 'string' ? record.resolvedHow : 'as-given',
-      layoutVerified: record.layoutVerified === true,
+      layoutVerified: publicAlias ? ready : record.layoutVerified === true,
       preparedAt: typeof record.preparedAt === 'string' ? record.preparedAt : null,
       // 选择题的选项来源：这个数据集能用的 action 一次列全，别让模型靠报错反推。
       supportedActions: actionsForReader(reader),
@@ -1175,7 +1220,7 @@ async function scanTimeseries(io, { path, timeUnits }) {
 }
 
 /**
- * 移除登记（**不动数据**，specs/11 R5）。
+ * 默认只移除登记。删除源目录需要显式确认和后端路径校验。
  *
  * @param {Record<string, any>} params
  * @param {DatasetDeps} deps
@@ -1183,6 +1228,21 @@ async function scanTimeseries(io, { path, timeUnits }) {
  */
 async function removeAction(params, deps) {
   const id = assertDatasetId(params.id)
+  if (params.deleteManagedFiles === true || params.expectedPath != null) {
+    const found = await readDatasetRecord(deps.io, deps.config.registryDir, id)
+    if (!found.ok || (params.expectedPath != null && found.record.path !== params.expectedPath)) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '数据集登记已变更，请刷新后再删除。')
+    }
+    if (params.deleteManagedFiles === true) {
+      if (params.confirm !== true) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '删除源文件需要用户明确确认。')
+      const cleanupWarning = await removeManagedDataset(deps, found.record)
+      return {
+        action: 'remove', removed: id, dataUntouched: false,
+        hints: [cleanupWarning ?? `已删除插件内的数据目录 ${found.record.path}，并移除登记。`],
+        ...(cleanupWarning ? { cleanupWarning } : {}),
+      }
+    }
+  }
   const removed = await removeDatasetRecord(deps.io, deps.config.registryDir, id)
   if (removed !== true) {
     throw new HydroToolError(
@@ -1282,6 +1342,8 @@ async function downloadAction(params, deps) {
   }
 
   const startedAt = Date.now()
+  const { signal, onStderr } = deps.downloadOptions ?? {}
+  signal?.throwIfAborted()
   // 自己下载：上游把整个 zip 读进内存（11.7 GiB 会 OOM），且大小不符就删文件重下。
   // `public_download.py` 按各平台公开 API 解析清单 + Range 续传 + 解压 + 剥顶层目录。
   const result = await deps.invoke('python/public_download.py', {
@@ -1289,14 +1351,19 @@ async function downloadAction(params, deps) {
     source,
     targetPath,
     resume: params.resume !== false,
-  }, { timeoutMs: deps.config.downloadTimeoutMs ?? deps.config.installTimeoutMs ?? 900_000 })
+    keepArchives: true,
+  }, { timeoutMs: deps.config.downloadTimeoutMs ?? deps.config.installTimeoutMs ?? 900_000, signal, onStderr })
   const data = isPlainObject(result?.data) ? result.data : {}
   const durationMs = Date.now() - startedAt
+  signal?.throwIfAborted()
 
-  // 下载完立刻按真实目录登记一次：用户不用再手填路径，也不会出现「下完了但台账里没有」。
-  // 先确保目录在（Python 正常会建；空包/中断时若不建，登记会报「路径不存在」这种误导性错误）。
+  onStderr?.('HYDRO_DATA_DOWNLOAD {"phase":"registering"}\n')
   await deps.io.fs.mkdir(targetPath, { recursive: true })
-  const registration = await registerLocalAction({ action: 'register_local', id, path: targetPath }, deps)
+  const previous = await readDatasetRecord(deps.io, deps.config.registryDir, id)
+  const preserveRegistration = previous.ok && !withinDatasetDir(targetPath, previous.record.path)
+  const registration = preserveRegistration ? null
+    : await registerLocalAction({ action: 'register_local', id, path: targetPath }, deps, targetPath)
+  const cleanupWarning = await discardCompletedCache(deps, id, targetPath, data.cacheNames)
 
   return {
     action: 'download',
@@ -1313,14 +1380,45 @@ async function downloadAction(params, deps) {
       archives: typeof data.archives === 'number' ? data.archives : 0,
       extractedFiles: typeof data.extractedFiles === 'number' ? data.extractedFiles : 0,
     },
-    registered: registration.registered,
+    registered: registration?.registered ?? null,
     requiresUserConsent: false,
     estimatedBytes,
     largeDownload,
     hints: [
-      '下载完成，已按真实目录自动登记。',
-      ...(registryHints(registration)),
+      preserveRegistration ? `文件已下载到 ${targetPath}。现有登记仍指向 ${previous.record.path}。`
+        : isPlainObject(registration?.registered) && registration.registered.ready === true
+        ? '下载完成，已登记并通过文件预检。'
+        : '下载流程结束，已记录目录，但还没有通过文件预检。请查看下方说明。',
+      ...registryHints(registration),
+      ...(cleanupWarning ? [cleanupWarning] : []),
     ],
+  }
+}
+
+function withinDatasetDir(parent, path) {
+  if (typeof path !== 'string' || !isAbsolute(path)) return false
+  const rel = relative(parent, path)
+  return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
+}
+
+async function discardCompletedCache(deps, id, targetPath, names) {
+  if (!Array.isArray(names) || !names.length) return null
+  const { io, config } = deps
+  const cache = join(targetPath, '_download')
+  try {
+    const records = await listDatasetRecords(io, config.registryDir)
+    const listed = records.items.filter((item) => item.id !== id || item.path !== targetPath)
+    if (records.skippedCorrupt || !(await managedDatasetSource(deps, { id: '', path: cache }, listed))) {
+      return '发布文件仍保留在下载缓存。'
+    }
+    for (const name of names) {
+      if (typeof name !== 'string' || name !== basename(name) || name === '.' || name === '..') continue
+      const path = join(cache, name)
+      if ((await io.fs.lstat(path)).isFile()) await io.fs.rm(path)
+    }
+    return null
+  } catch {
+    return '部分发布文件仍保留在下载缓存。'
   }
 }
 

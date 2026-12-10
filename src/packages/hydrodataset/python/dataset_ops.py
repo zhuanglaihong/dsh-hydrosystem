@@ -233,6 +233,13 @@ _AUTO_DOWNLOAD_READERS = ('caravan',)
 
 def _assert_no_surprise_download(reader, uri):
     """拒绝"构造函数顺手下 GB 级数据"这种副作用。"""
+    if reader == 'camels_ch' and isinstance(uri, str) and not uri.startswith('s3://'):
+        root = Path(uri) / 'CAMELS_CH' / 'camels_ch' / 'camels_ch'
+        glacier = root / 'static_attributes' / 'CAMELS_CH_glacier_attributes.csv'
+        series = root / 'timeseries' / 'observation_based'
+        if not glacier.is_file() or not any(series.glob('CAMELS_CH_obs_based_*.csv')):
+            raise HydroError('INVALID_INPUT', 'CAMELS-CH 缺少已解压的属性文件或观测时序。',
+                             {'hint': '请继续下载或核查完整性，再读取流域。'})
     if reader not in _AUTO_DOWNLOAD_READERS:
         return
     if isinstance(uri, str) and os.path.isdir(uri):
@@ -1875,7 +1882,7 @@ def dataset_survey(op, params):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.ops = SimpleNamespace(
-        mask_sentinels=mask_sentinels, _diag=_diag, _construct_reader=_construct_reader,
+        HydroError=HydroError, mask_sentinels=mask_sentinels, _diag=_diag, _construct_reader=_construct_reader,
         _all_object_ids=_all_object_ids, _dataset_coverage=_dataset_coverage,
         _series_read_one=_series_read_one, _time_dim=_time_dim, _as_unit_map=_as_unit_map,
     )

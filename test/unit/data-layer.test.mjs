@@ -247,9 +247,17 @@ describe('dataLayer 体检（R12 / R13）', () => {
   test('TC-10-14 orphanDirs 只列"有目录但无登记表"的数据集', async () => {
     fresh()
     const io = createFakeIo({
-      dirs: [path.join(DATASETS_DIR, 'camels-us'), path.join(DATASETS_DIR, 'my-catchment'), REGISTRY_DIR],
+      dirs: [
+        path.join(DATASETS_DIR, 'camels-us', 'release'),
+        path.join(DATASETS_DIR, 'my-catchment'),
+        path.join(DATASETS_DIR, 'camels_ch', '_download'),
+        REGISTRY_DIR,
+      ],
       json: {
-        [path.join(REGISTRY_DIR, 'datasets', 'camels-us.json')]: { schemaVersion: 1, id: 'camels-us', reader: 'camels_us', kind: 'public' },
+        [path.join(REGISTRY_DIR, 'datasets', 'archive-alias.json')]: {
+          schemaVersion: 1, id: 'archive-alias', reader: 'camels_us', kind: 'public',
+          path: path.join(DATASETS_DIR, 'camels-us', 'release'),
+        },
       },
       env: ENV,
     })
@@ -262,6 +270,7 @@ describe('dataLayer 体检（R12 / R13）', () => {
     })
     assert.equal(layer.locations.valid, true, 'fixture 前提：路径表必须有效，否则后续断言无从谈起')
     assert.deepEqual(layer.orphanDirs, ['my-catchment'], '已登记的不算孤儿')
+    assert.deepEqual(layer.downloadOnlyDirs, ['camels_ch'], '下载缓存不能当成待登记的数据')
     assert.equal(layer.registeredDatasets, 1)
   })
 

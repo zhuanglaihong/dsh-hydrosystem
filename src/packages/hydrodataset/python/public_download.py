@@ -44,6 +44,7 @@
 import json
 import os
 import shutil
+import tempfile
 import sys
 import tarfile
 import time
@@ -57,7 +58,7 @@ ENVELOPE_SCHEMA_VERSION = 1
 USER_AGENT = 'dsh-hydrosystem/1.0 (public dataset download)'
 CHUNK = 1024 * 1024
 API_TIMEOUT_SECONDS = 60
-ARCHIVE_SUFFIXES = ('.zip', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.gz')
+ARCHIVE_SUFFIXES = ('.zip', '.tar', '.tar.gz', '.tgz', '.tar.bz2')
 
 
 class DownloadError(Exception):
@@ -72,6 +73,11 @@ class DownloadError(Exception):
 
 def _log(message):
     sys.stderr.write('[public_download] %s\n' % message)
+    sys.stderr.flush()
+
+
+def _progress(phase, **fields):
+    sys.stderr.write('HYDRO_DATA_DOWNLOAD ' + json.dumps(dict(phase=phase, **fields)) + '\n')
     sys.stderr.flush()
 
 
@@ -250,10 +256,17 @@ def _content_length(response):
 def download_one(item, destination, resume=True):
     """下载单个文件到 destination。返回实际写入的字节数。"""
     os.makedirs(os.path.dirname(destination), exist_ok=True)
+    partial = destination + '.part'
+    if resume and not os.path.exists(destination) and os.path.isfile(partial) and not os.path.islink(partial):
+        os.replace(partial, destination)
+    if os.path.isfile(destination) and os.stat(destination).st_nlink > 1:
+        raise DownloadError('INVALID_INPUT', '缓存文件有其他硬链接：%s' % destination)
     existing = os.path.getsize(destination) if os.path.exists(destination) else 0
     expected = item.get('size')
-    if expected is not None and existing == expected:
+    notify = item.get('notify', lambda received: None)
+    if resume and expected is not None and existing == expected:
         _log('skip %s（已完整，%d 字节）' % (item['name'], existing))
+        notify(existing)
         return existing
 
     headers = {}
@@ -261,11 +274,11 @@ def download_one(item, destination, resume=True):
     if resume and existing > 0:
         headers['range'] = 'bytes=%d-' % existing
         mode = 'ab'
-    written = existing
+    written = existing if mode == 'ab' else 0
     try:
         response = _request(item['url'], headers)
     except urllib.error.HTTPError as error:
-        if error.code == 416 and existing > 0:
+        if error.code == 416 and mode == 'ab':
             # 本地已经比远端还长：当作损坏，重下。
             _log('本地分段无效（416），重新下载 %s' % item['name'])
             return download_one(item, destination, resume=False)
@@ -282,33 +295,40 @@ def download_one(item, destination, resume=True):
         )
 
     with response:
-        if resume and existing > 0 and response.status != 206:
+        if mode == 'ab' and response.status != 206:
             # 服务器不支持 Range：从头写，避免拼出坏文件。
             _log('服务器不支持 Range，从头下载 %s' % item['name'])
             mode = 'wb'
             written = 0
+        elif mode == 'ab' and not (response.headers.get('content-range') or '').startswith('bytes %d-' % existing):
+            raise DownloadError('UPSTREAM_ERROR', '服务器返回的断点位置与本地文件不一致。', {'retryable': True})
         total = _content_length(response)
+        initial_bytes = written
         started = time.time()
         last_report = 0.0
-        with open(destination, mode) as handle:
+        with open(destination, mode, buffering=0) as handle:
             while True:
                 chunk = response.read(CHUNK)
                 if not chunk:
                     break
-                handle.write(chunk)
+                if handle.write(chunk) != len(chunk):
+                    raise OSError('未能写入整个下载分片')
                 written += len(chunk)
                 now = time.time()
-                if now - last_report >= 5:
+                if now - last_report >= 1:
                     last_report = now
+                    notify(written)
                     speed = written / max(now - started, 1e-6) / (1024 * 1024)
                     suffix = ' / %d' % total if total else ''
                     _log('%s %d%s 字节（%.1f MB/s）' % (item['name'], written, suffix, speed))
-    if expected is not None and written < expected:
+    if (expected is not None and written != expected) or (total is not None and written - initial_bytes != total):
         raise DownloadError(
             'UPSTREAM_ERROR',
-            '%s 没下完：%d / %d 字节（可带 resume:true 续传）' % (item['name'], written, expected),
+            '%s 收到的字节数不符：%d / %d（可续传）' %
+            (item['name'], written, expected if expected is not None else initial_bytes + total),
             {'retryable': True},
         )
+    notify(written)
     return written
 
 
@@ -317,11 +337,21 @@ def download_one(item, destination, resume=True):
 # --------------------------------------------------------------------------- #
 
 
-def _safe_members(names):
+def _safe_path(root, name):
+    normalized = name.replace('\\', '/')
+    parts = [part for part in normalized.split('/') if part and part != '.']
+    if not parts or normalized.startswith('/') or '..' in parts or any(':' in part for part in parts):
+        raise DownloadError('UPSTREAM_ERROR', '下载或解压路径不合法：%s' % name)
+    path = os.path.join(os.path.realpath(root), *parts)
+    if os.path.normcase(os.path.realpath(path)) != os.path.normcase(path):
+        raise DownloadError('INVALID_INPUT', '目标路径包含符号链接：%s' % path)
+    return path
+
+
+def _safe_members(root, names):
     for name in names:
-        normalized = name.replace('\\', '/')
-        if normalized.startswith('/') or '..' in normalized.split('/'):
-            raise DownloadError('UPSTREAM_ERROR', '压缩包里有越界路径：%s' % name)
+        if name not in ('.', './'):
+            _safe_path(root, name)
 
 
 def _common_prefix(names):
@@ -344,14 +374,14 @@ def _common_prefix(names):
     return ''
 
 
-def extract_archive(archive_path, target_dir):
+def extract_archive(archive_path, target_dir, strip_prefix=True):
     """解压到 target_dir，自动剥掉单层顶层目录。返回解压出的文件数。"""
     lower = archive_path.lower()
     if lower.endswith('.zip'):
         with zipfile.ZipFile(archive_path) as archive:
             names = archive.namelist()
-            _safe_members(names)
-            prefix = _common_prefix(names)
+            _safe_members(target_dir, names)
+            prefix = _common_prefix(names) if strip_prefix else ''
             count = 0
             for name in names:
                 if name.endswith('/'):
@@ -359,10 +389,16 @@ def extract_archive(archive_path, target_dir):
                 relative = name[len(prefix) + 1:] if prefix else name
                 if not relative:
                     continue
-                destination = os.path.join(target_dir, relative)
+                destination = _safe_path(target_dir, relative)
                 os.makedirs(os.path.dirname(destination), exist_ok=True)
-                with archive.open(name) as source, open(destination, 'wb') as sink:
-                    shutil.copyfileobj(source, sink, CHUNK)
+                temporary = tempfile.NamedTemporaryFile(dir=os.path.dirname(destination), suffix='.tmp', delete=False)
+                try:
+                    with temporary, archive.open(name) as source:
+                        shutil.copyfileobj(source, temporary, CHUNK)
+                    os.replace(temporary.name, destination)
+                finally:
+                    if os.path.exists(temporary.name):
+                        os.unlink(temporary.name)
                 count += 1
             return count
     if lower.endswith(('.tar', '.tar.gz', '.tgz', '.tar.bz2')):
@@ -370,14 +406,14 @@ def extract_archive(archive_path, target_dir):
         with tarfile.open(archive_path, mode) as archive:
             members = [member for member in archive.getmembers() if member.isfile()]
             names = [member.name for member in members]
-            _safe_members(names)
-            prefix = _common_prefix(names)
+            _safe_members(target_dir, names)
+            prefix = _common_prefix(names) if strip_prefix else ''
             count = 0
             for member in members:
                 relative = member.name[len(prefix) + 1:] if prefix else member.name
                 if not relative:
                     continue
-                destination = os.path.join(target_dir, relative)
+                destination = _safe_path(target_dir, relative)
                 os.makedirs(os.path.dirname(destination), exist_ok=True)
                 source = archive.extractfile(member)
                 if source is None:
@@ -392,6 +428,30 @@ def extract_archive(archive_path, target_dir):
 
 def is_archive(name):
     return name.lower().endswith(ARCHIVE_SUFFIXES)
+
+
+def _archive_target(dataset, archive, stage):
+    name = os.path.basename(archive).lower()
+    if dataset == 'camels_ch' and name == 'camels_ch.zip':
+        return _safe_path(stage, 'CAMELS_CH/camels_ch/camels_ch'), True
+    if dataset == 'camels_us' and name.endswith('.zip'):
+        if name.startswith(('basin_set_full_res', 'basin_timeseries_v1p2_')):
+            return _safe_path(stage, 'CAMELS_US/' + os.path.basename(archive)[:-4]), False
+        if name.startswith('camels_attributes'):
+            return _safe_path(stage, 'CAMELS_US'), True
+    return stage, True
+
+
+def _publish_extracted(stage, target):
+    for directory, _, files in os.walk(stage):
+        for file in files:
+            source = os.path.join(directory, file)
+            relative = os.path.relpath(source, stage)
+            if relative.replace('\\', '/').split('/')[0] == '_download':
+                raise DownloadError('UPSTREAM_ERROR', '发布包与下载缓存目录冲突。')
+            destination = _safe_path(target, relative)
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            os.replace(source, destination)
 
 
 # --------------------------------------------------------------------------- #
@@ -410,28 +470,70 @@ def run_public_download(params):
     resume = params.get('resume') is not False
     keep_archives = params.get('keepArchives') is True
 
+    _progress('resolving')
     _log('解析 %s 的文件清单（%s）…' % (dataset, source.get('kind')))
     items = resolve_files(source)
-    planned = sum(item['size'] for item in items if item.get('size')) or None
+    planned = sum(item['size'] for item in items) if all(item.get('size') is not None for item in items) else None
     _log('%d 个文件，%s' % (len(items), ('约 %d 字节' % planned) if planned else '体积未知'))
 
+    target_path = _safe_path(os.path.dirname(target_path), os.path.basename(target_path))
     os.makedirs(target_path, exist_ok=True)
-    download_dir = os.path.join(target_path, '_download')
+    download_dir = _safe_path(target_path, '_download')
     os.makedirs(download_dir, exist_ok=True)
 
     total_bytes = 0
     extracted_files = 0
     archives = []
-    for item in items:
-        destination = os.path.join(download_dir, os.path.basename(item['name']))
-        total_bytes += download_one(item, destination, resume=resume)
+    plain_files = []
+    seen = set()
+    for index, item in enumerate(items):
+        name = os.path.basename(item['name'].replace('\\', '/'))
+        destination = _safe_path(download_dir, name)
+        if name in ('.unpacked',):
+            raise DownloadError('UPSTREAM_ERROR', '发布文件名与解压缓存冲突。')
+        filename_key = os.path.normcase(name)
+        if filename_key in seen:
+            raise DownloadError('UPSTREAM_ERROR', '发布清单包含重复文件名：%s' % name)
+        seen.add(filename_key)
+
+        def notify(received):
+            _progress('downloading', file=name, received=total_bytes + received, total=planned,
+                      filesDone=index, filesTotal=len(items))
+
+        notify(os.path.getsize(destination) if resume and os.path.isfile(destination) else 0)
+        total_bytes += download_one(dict(item, notify=notify), destination, resume=resume)
         if is_archive(item['name']):
             archives.append(destination)
+        else:
+            plain_files.append(destination)
 
-    for archive in archives:
+    stage = _safe_path(download_dir, '.unpacked')
+    if os.path.isdir(stage):
+        shutil.rmtree(stage)
+    os.makedirs(stage)
+    dataset_file_count = len(plain_files) + len(archives)
+    for index, archive in enumerate(archives):
+        _progress('extracting', file=os.path.basename(archive), received=total_bytes, total=total_bytes,
+                  filesDone=index, filesTotal=dataset_file_count)
         _log('解压 %s …' % os.path.basename(archive))
-        extracted_files += extract_archive(archive, target_path)
-        if keep_archives is not True:
+        destination, strip = _archive_target(dataset, archive, stage)
+        extracted_files += extract_archive(archive, destination, strip_prefix=strip)
+    for index, file in enumerate(plain_files, start=len(archives)):
+        name = os.path.basename(file)
+        root_dir = {'camels_us': 'CAMELS_US', 'hysets': 'HYSETS'}.get(dataset)
+        relative = root_dir + '/' + name if root_dir else name
+        _progress('extracting', file=name, received=total_bytes, total=total_bytes,
+                  filesDone=index, filesTotal=dataset_file_count)
+        destination = _safe_path(stage, relative)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        shutil.copyfile(file, destination)
+
+    _progress('publishing', received=total_bytes, total=total_bytes,
+              filesDone=dataset_file_count, filesTotal=dataset_file_count)
+    _publish_extracted(stage, target_path)
+    shutil.rmtree(stage)
+    if not keep_archives:
+        for archive in archives:
             os.remove(archive)
 
     removed = keep_archives is not True and len(archives) > 0
@@ -444,6 +546,7 @@ def run_public_download(params):
         'bytes': total_bytes,
         'files': len(items),
         'archives': len(archives),
+        'cacheNames': [os.path.basename(file) for file in archives + plain_files],
         'extractedFiles': extracted_files,
         'removedArchives': removed,
         'downloadDir': None if not os.path.isdir(download_dir) else download_dir,

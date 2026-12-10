@@ -58,7 +58,11 @@
       registered: '已登记',
       diskUsage: '占用',
       orphanNote: '个目录没登记',
-      orphanHint: '数据根下面还有目录没有登记。登记之后才能读，不然它们只是硬盘上的文件。',
+      orphanHint: '选择目录登记，插件会尝试识别数据类型，原文件保留在原处。',
+      orphanRegister: '登记此目录',
+      dataDownloads: '下载或解压未完成',
+      dataDownloadsHint: '可继续公开数据集下载，或解压完成后登记实际数据目录。',
+      dataResumeDownload: '继续下载',
       kindPublic: '公开数据集',
       kindSelfmade: '自制数据集',
       kindOther: '其余数据',
@@ -68,7 +72,54 @@
       colRange: '时间覆盖',
       colStatus: '状态',
       statusReady: '就绪',
-      statusIncomplete: '缺文件',
+      statusIncomplete: '未就绪',
+      statusDataUnverified: '待验证',
+      dataRemove: '删除数据集',
+      dataRemoveRegistry: '仅移除登记',
+      dataRemoveSource: '删除源文件并移除登记',
+      dataRemoveManagedHint: '仅移除登记会保留原始文件。删除源文件会永久删除下方目录及其全部内容。',
+      dataRemoveExternalHint: '此目录不在插件可删除的范围内。仅可移除登记，原始文件会保留。',
+      dataRemoveDone: '已移除登记。',
+      dataRemoveSourceDone: '已删除源文件并移除登记。',
+      dataRemovalResiduals: '删除后未能清理的残留目录',
+      dataRemovalResidualsHint: '这些 .hydro-removal-* 目录里的登记已移除，但原文件还在。确认不需要后，可在文件管理器中手动删除。',
+      dataRemoveVerifying: "正在向宿主确认目录归属…",
+      dataRemoveVerifyFailed: "暂时无法确认能否删除源文件。可刷新数据页后重试。",
+      dataRemoveConfirmSource: "确认永久删除",
+      dataActionsOutdated: 'DSH 后台还未加载新版数据接口。请完全退出 DSH 再打开。只刷新工作台会更新界面。',
+      dataOpenFolder: '在文件管理器中打开',
+      downloadsTasks: "下载任务",
+      downloadsCollapse: "收起下载任务",
+      downloadsExpand: "展开下载任务",
+      downloadDismiss: "关闭任务卡片",
+      downloadExpectedSize: "预计下载体积",
+      downloadConfirmation: "在后台下载并在完成后登记。中途可暂停，重新打开工作台后也可继续。",
+      downloadPause: "暂停",
+      downloadCancel: "取消下载",
+      downloadKeep: "取消并保留断点",
+      downloadPurge: "删除下载缓存",
+      downloadCancelHint: "保留断点可以继续下载。删除缓存会丢弃未完成的下载和暂存解压文件。",
+      downloadPurgeHint: "下方缓存目录中的文件将被永久删除，后续下载需要重新开始。",
+      downloadPurgeScope: "已保存的数据集文件和登记会保留。",
+      downloadConfirmPurge: "确认取消并删除缓存",
+      downloadAnalyse: "交给 Agent 分析并重试",
+      downloadAnalysePrompt: "请分析这个公开数据集的下载错误。可修复时用 hydro_dataset 断点续传。保留已有登记和外部文件，删除缓存或变更数据目录前先询问我。",
+      downloadStatus_running: "进行中",
+      downloadStatus_pausing: "正在暂停",
+      downloadStatus_paused: "已暂停",
+      downloadStatus_cancelling: "正在取消",
+      downloadStatus_cancelled: "已取消",
+      downloadStatus_cleaning: "正在停止并清理缓存",
+      downloadStatus_failed: "下载失败",
+      downloadStatus_completed: "已完成",
+      downloadStatus_legacy: "发现未完成的下载",
+      downloadPhase_resolving: "正在获取文件清单",
+      downloadPhase_downloading: "正在下载文件",
+      downloadPhase_extracting: "正在解压",
+      downloadPhase_publishing: "正在保存文件",
+      downloadPhase_registering: "正在登记数据集",
+      downloadCleaned: "下载缓存已清理。",
+      dataAuditPage: "流域结果页",
       dataSize: "大小",
       dataIntegrity: "完整性核查",
       dataUsability: "流域可用性",
@@ -78,16 +129,40 @@
       dataUsabilityText: "逐个流域检查降水、潜在蒸散、径流的缺测、负值及时间轴。",
       dataIntegrityUnknown: "缺少可核对的发行清单，完整性未验证。",
       dataUsabilityUnknown: "当前读取器缺少流域清单或时间范围，无法给出可用性结论。可以尝试指定日期范围。",
+      dataUsabilityBlocked: "解压后的观测文件不齐，暂时无法核查流域。请先检查完整性并补齐文件。",
+      dataIntegrityUnverified: "完整性未验证",
+      dataAuditFailed: "核查失败",
+      dataAuditStop: "停止核查",
+      dataAuditOffline: "暂时无法获取核查状态",
+      dataAuditPollTimeout: "读取核查状态超时，会自动重试。核查仍在后台进行。",
       dataUsabilityOverlap: "逐流域检查三项序列共同覆盖的时段。",
       dataAuditReading: "正在准备核查…",
       dataAuditProgress: "已核查 {done}/{total} 个流域",
       dataAuditInventory: "流域清单 {present}/{expected}",
       dataAuditMissing: "查看 {n} 项缺失",
       dataAuditSearch: "搜索流域编号",
-      dataAuditOptionalRange: "指定核查时段（可选）",
+      dataAuditOptionalRange: "调整核查日期",
+      dataAuditDefaultRange: "默认使用数据集时间覆盖",
+      dataAuditNoCoverage: "当前未记录数据集时间覆盖，默认检查各流域三项序列的共同覆盖段。",
+      dataAuditReportRange: "本次核查时段",
+      dataAuditUseCoverage: "恢复默认日期",
       dataAuditDateError: "请选择有效的开始和结束日期。",
-      dataAuditNegative: "负值",
-      dataAuditTimeProblems: "异常时间戳（重复、乱序、无法解析或偏离步长）",
+      dataAuditReviewHint: "需复核表示仍有可用时间步，但存在缺测、负值、时间轴异常或日序列不足 365 天。不可用表示无法读取、无法对齐或没有可用的时间步。",
+      dataAuditUsableSteps: "三项变量均有效 {usable}/{total} 步",
+      dataAuditMissingValue: "{name}缺测 {n} 步",
+      dataAuditOutside: "其中 {n} 步超出该变量的记录时段",
+      dataAuditVariableCoverage: "记录时段 {period}",
+      dataAuditNegativeValue: "{name}有 {n} 个负值",
+      dataAuditSampleDates: "例如 {dates}",
+      dataAuditOptionalMissing: "{name}在该数据集的时序中不提供（属结构性缺失，非数据错误），可用性按其余变量评估。",
+      dataAuditDuplicate: "重复时间戳 {n} 处",
+      dataAuditInvalidTime: "无法解析的时间戳 {n} 处（无法判断所属日期）",
+      dataAuditOutOfOrder: "时间戳倒序 {n} 处",
+      dataAuditOffGrid: "偏离预期时间步长 {n} 处",
+      dataAuditShort: "核查窗口不足 365 天，达不到日尺度率定的最低训练期长度。",
+      dataAuditPrecipitation: "降水",
+      dataAuditPet: "潜在蒸散",
+      dataAuditFlow: "径流",
       dataBasin_ready: "通过",
       dataBasin_review: "需复核",
       dataBasin_blocked: "不可用",
@@ -95,6 +170,7 @@
       dataReason_variables: "缺少所需变量",
       dataReason_empty: "没有可对齐的有效序列",
       'dataReason_time-grid': "无法建立可核查的时间轴",
+      'dataReason_no-usable-steps': "选定时段内，没有任何一个时间步同时具备三项有效数据。",
       dataComplete: "所检查的文件齐全",
       dataIncomplete: "存在缺项",
       dataCheckedAt: "核查于",
@@ -104,10 +180,12 @@
       dataMapLoading: "正在读取边界和坐标…",
       dataMapUnavailable: "未找到可确认的流域边界或经纬度。",
       dataMapAgent: "交给 Agent 查找并绘图",
+      dataMapFallbackHint: "可导入本地 GeoJSON。请 Agent 查找地图资料时，可能访问公开数据源。",
       dataMapPrompt: "请读取以下已登记数据集的本地文件，优先核对官方流域边界及其坐标参考系，其次查找测站经纬度。只使用可验证的实际位置；如果找不到，请告诉我。找到后生成 WGS84 GeoJSON FeatureCollection，每个流域用 basin_id 标识，可选属性 name 和 area_km2。输出 GeoJSON 文件供我选择导入地图。请勿修改原始数据。",
       dataMapFile: "选择 GeoJSON 地图",
       dataMapFileError: "无法读取地图文件。",
       dataMapSources: "空间数据来源",
+      dataMapLocal: "读取本地流域边界或站点经纬度，无需联网或调用 Agent。",
       dataMapSelect: "点选边界或点位查看流域信息，也可搜索编号定位。",
       dataMapBoundary: "流域边界",
       dataMapPoint: "点位",
@@ -178,7 +256,7 @@
       btnDownload: '下载',
       btnCancel: '取消',
       btnClose: '知道了',
-      downloadHint: '下载会写进数据根下面的 dataset 目录。超过 1 GB 会先问你确认。',
+      downloadHint: '确认页面会显示预计体积和实际下载目录。',
       sizeProbe: '下载时探测',
       sizeFrom: '来源',
       sizeProbeHint: '上游没有固定发行地址（现场取或手工下载），体积只能等下载时探测。',
@@ -264,7 +342,7 @@
       browseCreateIn: '在「{name}」里新建',
       browseHideHidden: '隐藏隐藏文件夹',
       regRunning: '正在登记…',
-      regRunningHint: '正在写入登记表，并顺手抽几个流域自查（几秒到十几秒）。',
+      regRunningHint: '正在识别数据目录并写入登记表。',
       regOk: '登记完成',
       regWarn: '登记完成，但有几处要留意',
       regFailed: '没能登记',
@@ -278,10 +356,10 @@
       regFieldRange: '时间覆盖',
       regFieldUnits: '时间步长',
       regReadyYes: '就绪，能直接读',
-      regReadyNo: '还缺文件',
+      regReadyNo: '已登记，尚未就绪',
       regMissing: '缺少',
       regCheckSummary: '自查：{ok}/{n} 个流域正常 · {anomalies} 处异常 · 最高缺测 {pct}%',
-      regCheckSkipped: '登记已生效，可在数据集详情中启动完整性或流域可用性核查。',
+      regCheckSkipped: '已执行本地文件预检。可在数据集详情查看完整性和流域可用性。',
       regDone: '完成',
       regAgentPrompt: '帮我登记这个数据集目录：{dir}（我填的 id 是 {id}）。\n面板直接登记失败了：{reason}\n请先看目录结构判断该用哪个 reader、path 该指到哪一层，再登记；登记完顺手核查一下能不能读。',
       regReasonUnknown: '（没有拿到具体原因）',
@@ -329,7 +407,11 @@
       registered: 'Registered',
       diskUsage: 'On disk',
       orphanNote: 'unregistered dirs',
-      orphanHint: 'There are directories under the data root that were never registered. Until then they are just files on disk.',
+      orphanHint: 'Select a directory to register it. The plugin detects the dataset type and keeps the files in place.',
+      orphanRegister: 'Register directory',
+      dataDownloads: 'Download or extraction pending',
+      dataDownloadsHint: 'Continue the public dataset download, or finish extracting the files and register the dataset directory.',
+      dataResumeDownload: 'Resume download',
       kindPublic: 'Public',
       kindSelfmade: 'Self-made',
       kindOther: 'Other data',
@@ -339,7 +421,54 @@
       colRange: 'Coverage',
       colStatus: 'Status',
       statusReady: 'Ready',
-      statusIncomplete: 'Incomplete',
+      statusIncomplete: 'Not ready',
+      statusDataUnverified: 'Unverified',
+      dataRemove: 'Remove dataset',
+      dataRemoveRegistry: 'Remove registration only',
+      dataRemoveSource: 'Delete source files and remove registration',
+      dataRemoveManagedHint: 'Removing the registration keeps the original files. Deleting the source permanently deletes the directory below and everything in it.',
+      dataRemoveExternalHint: 'The plugin can only remove the registration for this directory. The original files will be kept.',
+      dataRemoveDone: 'Registration removed.',
+      dataRemoveSourceDone: 'Source files deleted and registration removed.',
+      dataRemovalResiduals: 'Leftover directories that could not be cleaned up',
+      dataRemovalResidualsHint: 'Registrations for these .hydro-removal-* directories were removed, but the original files remain. Delete them manually in your file manager once you no longer need them.',
+      dataRemoveVerifying: "Checking directory ownership…",
+      dataRemoveVerifyFailed: "Could not verify whether the source can be deleted. Refresh the Data page to try again.",
+      dataRemoveConfirmSource: "Confirm permanent deletion",
+      dataActionsOutdated: 'The DSH host has not loaded the updated dataset actions. Quit DSH completely and reopen it. Refreshing the workbench updates the interface only.',
+      dataOpenFolder: 'Open in file manager',
+      downloadsTasks: "Downloads",
+      downloadsCollapse: "Collapse downloads",
+      downloadsExpand: "Expand downloads",
+      downloadDismiss: "Dismiss task card",
+      downloadExpectedSize: "Estimated download size",
+      downloadConfirmation: "Downloads run in the background and register the dataset when complete. You can pause here and resume after reopening the workbench.",
+      downloadPause: "Pause",
+      downloadCancel: "Cancel download",
+      downloadKeep: "Cancel and keep progress",
+      downloadPurge: "Delete download cache",
+      downloadCancelHint: "Keep downloaded files to resume later. Deleting the cache discards incomplete transfers and staged extraction files.",
+      downloadPurgeHint: "Files in this cache directory will be permanently deleted. The next download will start over.",
+      downloadPurgeScope: "Saved dataset files and registrations will be kept.",
+      downloadConfirmPurge: "Confirm cancellation and delete cache",
+      downloadAnalyse: "Ask Agent to diagnose and retry",
+      downloadAnalysePrompt: "Diagnose this public dataset download error. If it can be fixed, use hydro_dataset to resume the download. Keep existing registrations and external files. Ask before deleting caches or changing dataset directories.",
+      downloadStatus_running: "In progress",
+      downloadStatus_pausing: "Pausing",
+      downloadStatus_paused: "Paused",
+      downloadStatus_cancelling: "Cancelling",
+      downloadStatus_cancelled: "Cancelled",
+      downloadStatus_cleaning: "Stopping and clearing cache",
+      downloadStatus_failed: "Download failed",
+      downloadStatus_completed: "Completed",
+      downloadStatus_legacy: "Incomplete download found",
+      downloadPhase_resolving: "Fetching the file list",
+      downloadPhase_downloading: "Downloading files",
+      downloadPhase_extracting: "Extracting",
+      downloadPhase_publishing: "Saving files",
+      downloadPhase_registering: "Registering the dataset",
+      downloadCleaned: "Download cache cleared.",
+      dataAuditPage: "Basin results page",
       dataSize: "Size",
       dataIntegrity: "Completeness",
       dataUsability: "Basin usability",
@@ -349,16 +478,40 @@
       dataUsabilityText: "Check precipitation, potential evaporation and streamflow for gaps, negatives and time issues in every basin.",
       dataIntegrityUnknown: "Release completeness is unverified because a reference inventory is unavailable.",
       dataUsabilityUnknown: "The reader lacks a basin inventory or date range. Try specifying a date range.",
+      dataUsabilityBlocked: "Extracted observation files are missing. Check completeness and restore the files before checking basins.",
+      dataIntegrityUnverified: "Completeness unverified",
+      dataAuditFailed: "Check failed",
+      dataAuditStop: "Stop check",
+      dataAuditOffline: "Could not load check status",
+      dataAuditPollTimeout: "Loading the check status timed out; retrying automatically. The check is still running in the background.",
       dataUsabilityOverlap: "Each basin is checked over the common coverage of the three variables.",
       dataAuditReading: "Preparing check…",
       dataAuditProgress: "{done}/{total} basins checked",
       dataAuditInventory: "Basin inventory {present}/{expected}",
       dataAuditMissing: "View {n} missing entries",
       dataAuditSearch: "Search basins",
-      dataAuditOptionalRange: "Set a date range (optional)",
+      dataAuditOptionalRange: "Adjust the check dates",
+      dataAuditDefaultRange: "Dataset coverage by default",
+      dataAuditNoCoverage: "Dataset coverage is unknown. By default, each basin is checked over the shared coverage of the three variables.",
+      dataAuditReportRange: "Checked period",
+      dataAuditUseCoverage: "Restore default dates",
       dataAuditDateError: "Choose valid start and end dates.",
-      dataAuditNegative: "Negative",
-      dataAuditTimeProblems: "Duplicate, unordered, invalid or off-grid timestamps",
+      dataAuditReviewHint: "Review means that some steps are usable but there are gaps, negative values, time issues or fewer than 365 daily steps. Unavailable means that reading or alignment failed, or no steps were usable.",
+      dataAuditUsableSteps: "{usable}/{total} steps valid for all three variables",
+      dataAuditMissingValue: "{name}: {n} missing steps",
+      dataAuditOutside: "{n} of these are outside the variable's coverage",
+      dataAuditVariableCoverage: "Recorded period {period}",
+      dataAuditNegativeValue: "{name}: {n} negative values",
+      dataAuditSampleDates: "e.g. {dates}",
+      dataAuditOptionalMissing: "{name} is not provided as a time series in this dataset (a structural gap, not a data error); usability is assessed from the remaining variables.",
+      dataAuditDuplicate: "{n} duplicate timestamps",
+      dataAuditInvalidTime: "{n} unparseable timestamps (date unknown)",
+      dataAuditOutOfOrder: "{n} out-of-order timestamps",
+      dataAuditOffGrid: "{n} timestamps off the expected time grid",
+      dataAuditShort: "The check covers fewer than 365 days, the minimum training period for daily calibration.",
+      dataAuditPrecipitation: "Precipitation",
+      dataAuditPet: "Potential evapotranspiration",
+      dataAuditFlow: "Streamflow",
       dataBasin_ready: "Passed",
       dataBasin_review: "Review",
       dataBasin_blocked: "Unavailable",
@@ -366,6 +519,7 @@
       dataReason_variables: "Missing required variables",
       dataReason_empty: "No overlapping usable records",
       'dataReason_time-grid': "Time grid unavailable",
+      'dataReason_no-usable-steps': "No step in the selected period has valid values for all three variables.",
       dataComplete: "Required files present",
       dataIncomplete: "Missing entries",
       dataCheckedAt: "Checked",
@@ -375,10 +529,12 @@
       dataMapLoading: "Reading basin boundaries and coordinates…",
       dataMapUnavailable: "Verified basin boundaries or coordinates were not found.",
       dataMapAgent: "Ask Agent to find and map basins",
+      dataMapFallbackHint: "You can import local GeoJSON. Asking the agent to find a map may access public data sources.",
       dataMapPrompt: "Inspect the registered dataset below for authentic basin boundaries, their CRS, or station coordinates. Use verified locations only, and report when none exist. Save a WGS84 GeoJSON FeatureCollection using basin_id and optional name and area_km2 properties so I can load it into the map. Leave source data untouched.",
       dataMapFile: "Choose a GeoJSON map",
       dataMapFileError: "Could not read the map file.",
       dataMapSources: "Geometry source",
+      dataMapLocal: "Drawn from local basin boundaries or station coordinates, without internet access or an agent.",
       dataMapSelect: "Select a boundary or point for basin details, or search to locate a basin.",
       dataMapBoundary: "Basin boundary",
       dataMapPoint: "Point",
@@ -449,7 +605,7 @@
       btnDownload: 'Download',
       btnCancel: 'Cancel',
       btnClose: 'Got it',
-      downloadHint: 'Files go under the dataset directory of the data root. Anything over 1 GB is confirmed with you first.',
+      downloadHint: 'The confirmation shows the estimated size and actual download directory.',
       sizeProbe: 'probed at download',
       sizeFrom: 'Source',
       sizeProbeHint: 'Upstream publishes no fixed release URL (fetched live or downloaded by hand), so the size is only known at download time.',
@@ -535,7 +691,7 @@
       browseCreateIn: 'New folder in “{name}”',
       browseHideHidden: 'Hide hidden folders',
       regRunning: 'Registering…',
-      regRunningHint: 'Writing the registry entry and spot-checking a few basins (a few seconds).',
+      regRunningHint: 'Identifying the dataset directory and writing its registry entry.',
       regOk: 'Registered',
       regWarn: 'Registered, with a few things to note',
       regFailed: 'Could not register it',
@@ -549,10 +705,10 @@
       regFieldRange: 'Coverage',
       regFieldUnits: 'Time step',
       regReadyYes: 'Ready to read',
-      regReadyNo: 'Missing files',
+      regReadyNo: 'Registered, not ready',
       regMissing: 'Missing',
       regCheckSummary: 'Self-check: {ok}/{n} basins fine · {anomalies} anomalies · worst missing {pct}%',
-      regCheckSkipped: 'Registration is complete. Run completeness or usability checks from the dataset details.',
+      regCheckSkipped: 'Local file precheck finished. See the dataset details for completeness and usability checks.',
       regDone: 'Done',
       regAgentPrompt: 'Please register this dataset directory: {dir} (id I filled in: {id}).\nRegistering directly from the panel failed: {reason}\nLook at the directory structure first to decide the reader and which level path should point at, then register and check it reads.',
       regReasonUnknown: '(no specific reason came back)',
@@ -1524,6 +1680,11 @@ function publicAliasOf(value) {
     return '';
 }
 
+  function childPath(parent, name) {
+    var separator = !parent.startsWith('/') && parent.includes('\\') ? '\\' : '/';
+    return parent.replace(/[\\/]+$/, '') + separator + name;
+  }
+
   function registerSnippet(input) {
     var kind = input && input.kind ? input.kind : 'auto';
     var dataType = input && input.dataType ? input.dataType : 'auto';
@@ -1971,7 +2132,10 @@ function publicAliasOf(value) {
       '.hyd-databar .k{color:var(--hyd-cap);}' +
       '.hyd-databar b{color:var(--hyd-fg);font-weight:600;font-variant-numeric:tabular-nums;}' +
       '.hyd-databar .sep{color:var(--hyd-line2);}' +
-      '.hyd-orphan{margin-top:-10px;font-size:11.5px;color:var(--hyd-warn);}' +
+      '.hyd-data-discovery{display:grid;gap:7px;padding:10px 13px;border:1px solid var(--hyd-line);border-radius:9px;}' +
+      '.hyd-data-discovery p,.hyd-data-discovery ul{margin:0;}.hyd-data-discovery ul{list-style:none;padding:0;}' +
+      '.hyd-data-discovery li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;overflow-wrap:anywhere;}' +
+      '.hyd-data-discovery li+li{border-top:1px solid var(--hyd-line);}' +
       // 左右两栏按黄金分割 1.618 : 1 —— 列表这一侧是「长」的一段，详情是「短」的一段。
       // 1.618 : 1 —— 两列都允许收缩（minmax(0,…)），否则窄侧会被最小宽度顶住、比例走样。
       '.hyd-pane{display:grid;grid-template-columns:minmax(0,1.618fr) minmax(260px,1fr);gap:16px;align-items:start;}' +
@@ -2040,7 +2204,7 @@ function publicAliasOf(value) {
       '@media (max-width:760px){.hyd-model-pane.is-onboarding{grid-template-columns:minmax(0,1fr);}.hyd-model-pane.is-onboarding .hyd-model-list{display:none;}}' +
       '.hyd-data-pane{grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);gap:18px;}' +
       '.hyd-data-list{container-type:inline-size;min-width:0;display:grid;gap:12px;}' +
-      '.hyd-data-table{overflow-x:auto;}.hyd-data-table .hyd-table th{font-size:11px;font-weight:600;letter-spacing:.02em;}' +
+      '.hyd-tbl.hyd-data-table{overflow-x:auto;}.hyd-data-table .hyd-table th{font-size:11px;font-weight:600;letter-spacing:.02em;}' +
       '.hyd-data-table .hyd-table td{font-size:12px;padding-block:10px;color:var(--hyd-fg2);}' +
       '.hyd-data-table .hyd-name{font-weight:600;color:var(--hyd-fg);}.hyd-data-table .num{white-space:nowrap;font-variant-numeric:tabular-nums;}' +
       '.hyd-data-detail{padding:16px;display:grid;gap:14px;min-width:0;}' +
@@ -2055,21 +2219,41 @@ function publicAliasOf(value) {
       '.hyd-audit-section header,.hyd-audit-counts,.hyd-audit-filters,.hyd-audit-pages{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}' +
       '.hyd-audit-section header{justify-content:space-between;}.hyd-audit-section h3{font-size:13px;margin:0;color:var(--hyd-fg);}' +
       '.hyd-audit-section p{margin:0;}.hyd-audit-filters input{flex:1;min-width:100px;}.hyd-audit-gaps{margin:6px 0;max-height:175px;overflow:auto;padding-left:18px;}' +
-      '.hyd-audit-rows details{border-bottom:1px solid var(--hyd-line);font-size:11.5px;}.hyd-audit-rows summary{display:flex;align-items:center;gap:8px;padding:6px 0;cursor:pointer;}' +
-      '.hyd-audit-rows summary:before{content:"›";color:var(--hyd-mut);}.hyd-audit-rows details[open]>summary:before{transform:rotate(90deg);}' +
-      '.hyd-audit-rows summary span:last-child{margin-left:auto;}.hyd-audit-basin-detail{padding:0 0 8px 14px;overflow-wrap:anywhere;}' +
+      '.hyd-audit-notice{display:grid;gap:5px;border:1px solid var(--hyd-warn);border-radius:8px;padding:9px;color:var(--hyd-fg);overflow-wrap:anywhere;}' +
+      '.hyd-audit-notice>strong{color:var(--hyd-warn);}.hyd-btn.hyd-danger{color:#fff;background:#b42318;border-color:#b42318;}' +
+      '.hyd-btn.hyd-danger:hover{background:#912018;border-color:#912018;}.hyd-audit-notice .hyd-audit-gaps{margin:0;}' +
+      '.hyd-btn.hyd-danger-outline{color:var(--hyd-bad);border-color:var(--hyd-bad);background:transparent;}' +
+      '.hyd-btn.hyd-danger-outline:hover{background:color-mix(in srgb,var(--hyd-bad) 9%,transparent);}' +
+      '.hyd-data-detail-actions{display:flex;align-items:center;gap:7px;justify-content:flex-end;flex-wrap:wrap;}' +
+      '.hyd-data-remove-path{overflow-wrap:anywhere;}.hyd-data-remove .foot{flex-wrap:wrap;}' +
+      '.hyd-downloads{display:grid;gap:10px;border:1px solid var(--hyd-line);border-radius:11px;padding:12px;}' +
+      '.hyd-downloads h3,.hyd-downloads p{margin:0;}.hyd-downloads h3{font-size:13px;}' +
+      '.hyd-download-heading,.hyd-download-status{display:flex;align-items:center;gap:8px;}' +
+      '.hyd-download-heading{justify-content:space-between;}.hyd-download-status{margin-left:auto;}' +
+      '.hyd-btn.hyd-download-icon{width:26px;height:26px;padding:0;justify-content:center;font-size:16px;line-height:1;}' +
+      '.hyd-download-job{display:grid;gap:7px;min-width:0;padding-top:9px;border-top:1px solid var(--hyd-line);}' +
+      '.hyd-download-head,.hyd-download-meta,.hyd-download-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}' +
+      '.hyd-download-head{justify-content:space-between;}.hyd-download-meta{justify-content:space-between;overflow-wrap:anywhere;}' +
+      '.hyd-download-job progress{width:100%;height:8px;accent-color:var(--hyd-water);}' +
+      '.hyd-audit-counts button{cursor:pointer;font-family:inherit;}.hyd-audit-counts button[aria-pressed=true]{font-weight:650;box-shadow:0 0 0 1px currentColor;}' +
+      '.hyd-audit-rows{--hyd-audit-row-height:64px;max-block-size:calc(5 * var(--hyd-audit-row-height));overflow-y:auto;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--hyd-line2) transparent;padding-inline-end:6px;}' +
+      '.hyd-audit-basin{box-sizing:border-box;min-block-size:var(--hyd-audit-row-height);align-content:center;display:grid;gap:4px;padding:8px 0;border-bottom:1px solid var(--hyd-line);font-size:11.5px;}' +
+      '.hyd-audit-basin-head,.hyd-audit-basin-detail{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;}' +
+      '.hyd-audit-basin-head .hyd-tag{margin-left:auto;}.hyd-audit-basin-detail{color:var(--hyd-mut);}' +
+      '.hyd-audit-issues{display:grid;gap:3px;margin:0;padding-left:16px;overflow-wrap:anywhere;color:var(--hyd-fg2);}' +
       '.hyd-audit-progress{display:grid;grid-template-columns:14px 1fr;align-items:center;gap:6px;font-size:12px;}' +
       '.hyd-audit-progress progress{grid-column:1/-1;width:100%;height:7px;accent-color:var(--hyd-water);}' +
       '.hyd-audit-spinner{width:10px;height:10px;border:2px solid var(--hyd-line2);border-right-color:var(--hyd-water);border-radius:50%;animation:hyd-audit-spin .8s linear infinite;}' +
       '@keyframes hyd-audit-spin{to{transform:rotate(360deg);}}@media(prefers-reduced-motion:reduce){.hyd-audit-spinner{animation:none;}}' +
       '.hyd-audit-dates summary,.hyd-audit-report>details summary{font-size:11.5px;cursor:pointer;color:var(--hyd-fg2);}' +
-      '.hyd-audit-dates .hyd-rate-pair{padding-top:6px;}' +
-      '.hyd-data-map{border:1px solid var(--hyd-line);border-radius:11px;background:var(--hyd-card);}' +
-      '.hyd-data-map>summary{padding:10px 12px;cursor:pointer;color:var(--hyd-fg);font-size:13px;}' +
-      '.hyd-data-map>summary span{margin-left:8px;color:var(--hyd-mut);font-size:11.5px;}' +
-      '.hyd-data-map-body,.hyd-map-layout{min-width:0;display:grid;gap:8px;}.hyd-data-map-body{border-top:1px solid var(--hyd-line);padding:10px 12px;}' +
+      '.hyd-audit-dates .hyd-rate-pair{padding-top:6px;}.hyd-audit-dates button{margin-top:6px;}' +
+      '.hyd-data-table .hyd-table tbody tr.hyd-data-map-row{cursor:default;}.hyd-data-map-row td{white-space:normal;}' +
+      '.hyd-map-toggle{white-space:nowrap;}.hyd-map-toggle[aria-expanded=true]{color:var(--hyd-brand);}' +
+      '.hyd-data-map-body,.hyd-map-layout{min-width:0;display:grid;gap:8px;}.hyd-data-map-body{padding:2px 4px;}' +
+      '.hyd-data-map-body p{margin:0;}' +
       '.hyd-map-toolbar,.hyd-map-controls,.hyd-map-fallback,.hyd-map-selection{display:flex;gap:6px;align-items:center;flex-wrap:wrap;}' +
       '.hyd-map-toolbar{justify-content:space-between;}.hyd-map-fallback input{max-width:100%;}' +
+      '.hyd-map-fallback-hint{flex-basis:100%;}' +
       '.hyd-map-selection{background:var(--hyd-sunken);border-radius:7px;padding:7px;font-size:11.5px;}' +
       '.hyd-map-svg{width:100%;max-height:430px;display:block;background:var(--hyd-sunken);border:1px solid var(--hyd-line);border-radius:8px;cursor:grab;touch-action:none;}' +
       '.hyd-map-svg:active{cursor:grabbing;}.hyd-map-gridlines{pointer-events:none;}.hyd-map-gridlines line{stroke:var(--hyd-line2);vector-effect:non-scaling-stroke;}' +
@@ -2940,16 +3124,14 @@ function publicAliasOf(value) {
       function DataDialog(props) {
         var t = props.t;
         var mode = props.mode;
-        // 同样只为静态预览：真实宿主不传这些初值。
         var [dir, setDir] = React.useState(props.dir || '');
-        var [id, setId] = React.useState(props.id || '');
+        var [id, setId] = React.useState(props.id || idFromPath(props.dir || ''));
         var [idTouched, setIdTouched] = React.useState(false);
         var [kind, setKind] = React.useState(props.kind || 'auto');
         var [dataType, setDataType] = React.useState('auto');
         // 步长由目录自己决定（可能同时有 3h 和 1D），默认不声明 = 工具按实际存在的步长识别。
         var [help, setHelp] = React.useState(null);
-        var [detected, setDetected] = React.useState('');
-        // `props.pending` 只给静态预览脚本用（真实宿主不传），这样确认框也能截图核对。
+        var [detected, setDetected] = React.useState(publicAliasOf(props.dir || ''));
         var [pending, setPending] = React.useState(props.pending || null);
         var [dropped, setDropped] = React.useState(null);
         var [picked, setPicked] = React.useState(props.picked || null);
@@ -2957,6 +3139,7 @@ function publicAliasOf(value) {
         var [browsing, setBrowsing] = React.useState(false);
         // 登记是确定性动作：面板直接调宿主，不新开会话。只在失败时才提「让 agent 来」。
         var [busy, setBusy] = React.useState(null);
+        var [downloadError, setDownloadError] = React.useState(null);
         var [outcome, setOutcome] = React.useState(props.outcome || null);
 
         function runRegister() {
@@ -2984,6 +3167,8 @@ function publicAliasOf(value) {
                 message: (error && typeof error.message === 'string' ? error.message : '') || 'HTTP ' + String(reply ? reply.status : '?'),
                 code: error && typeof error.code === 'string' ? error.code : '',
                 hint: details && typeof details.hint === 'string' ? details.hint : '',
+                missing: Array.isArray(details?.missing) ? details.missing : [],
+                reason: details?.reason,
               });
             },
             function (error) {
@@ -3128,17 +3313,17 @@ function publicAliasOf(value) {
 
         // 目录名 → 数据集 id（小写、非字母数字折成 -）。用户改过就不再自动覆盖。
 
-        function adoptPath(value) {
-          if (typeof value !== 'string' || value === '') return;
+        function updatePath(value) {
           setDir(value);
-          setDropped({ name: value.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || value, full: value });
           var alias = publicAliasOf(value);
           setDetected(alias);
-          if (alias) {
-            if (!idTouched) setId(alias);
-            return;
-          }
-          if (!idTouched) setId(idFromPath(value));
+          if (!idTouched) setId(alias || idFromPath(value));
+        }
+
+        function adoptPath(value) {
+          if (typeof value !== 'string' || value === '') return;
+          updatePath(value);
+          setDropped({ name: value.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || value, full: value });
         }
 
         function onDrop(event) {
@@ -3180,10 +3365,13 @@ function publicAliasOf(value) {
               h('h3', null, warnings.length > 0 ? t('regWarn') : t('regOk')),
               h(
                 'div',
-                { className: ready ? 'hyd-regstate ok' : 'hyd-regstate warn' },
+                { className: ready ? 'hyd-regstate ok' : 'hyd-regstate warn', role: ready ? 'status' : 'alert' },
                 ready ? t('regReadyYes') : t('regReadyNo'),
-                missing.length > 0 ? ' · ' + t('regMissing') + '：' + missing.join('、') : '',
               ),
+              missing.length > 0 ? h('div', { className: 'hyd-audit-notice' },
+                h('strong', null, t('dataIncomplete') + ' · ' + missing.length),
+                auditMissingList(missing, t),
+              ) : null,
               h(
                 'div',
                 { className: 'hyd-fields' },
@@ -3225,8 +3413,9 @@ function publicAliasOf(value) {
             h('h3', null, t('regFailed')),
             h('div', { className: 'hyd-regfail', role: 'alert' }, state.message || t('regReasonUnknown')),
             state.hint ? h('div', { className: 'hyd-hint' }, state.hint) : null,
+            state.missing?.length ? auditMissingList(state.missing, t) : null,
             state.code ? h('div', { className: 'hyd-note dim' }, state.code) : null,
-            h('div', { className: 'hyd-hint' }, t('regAskAgentHint')),
+            state.reason === 'incomplete-release' ? null : h('div', { className: 'hyd-hint' }, t('regAskAgentHint')),
             h(
               'div',
               { className: 'foot' },
@@ -3239,7 +3428,9 @@ function publicAliasOf(value) {
                 },
                 t('regRetry'),
               ),
-              h(
+              state.reason === 'incomplete-release'
+                ? h('button', { type: 'button', className: 'hyd-btn primary', onClick: props.onClose }, t('btnCancel'))
+                : h(
                 'button',
                 {
                   type: 'button',
@@ -3265,69 +3456,35 @@ function publicAliasOf(value) {
             body = h(Frag, null, h('h3', null, t('regFailed')), h('div', { className: 'hyd-hint' }, String(error)));
           }
         } else if (pending === 'download') {
-          // 用户看不懂工具名与参数，所以这里只说人话：一句可以直接发给 agent 的请求。
-          // 真正的动作名（register_local / download）由 agent 自己挑，界面不暴露。
           var pickedEntry = picked ? PUBLIC_BY_ID[picked] || null : null;
-          var pendingTargetDir =
-            pending === 'add'
-              ? dir || '—'
-              : DATA_HOME_LABEL + '/' + String(picked || '<数据集 id>');
-          var code;
-          if (pending === 'add') {
-            code = fillText(t('promptAddTemplate'), { kind: kindLabel(t, kind), dir: dir || '—' });
-          } else {
-            code =
-              t('promptDownloadPrefix') +
-              String(picked || '') +
-              fillText(t('promptSizeTemplate'), {
-                size: pickedEntry && pickedEntry.bytes ? sizeText(pickedEntry) : t('sizeUnknownProbe'),
-              }) +
-              t('promptDownloadTail');
-          }
+          var pendingTargetDir = childPath(props.datasetsDir || DATA_HOME_LABEL, picked || '—');
           body = h(
             Frag,
             null,
-            h('h3', null, pending === 'add' ? t('dialogAddTitle') : t('dialogDownloadTitle')),
-            h(
-              'div',
-              { className: 'hyd-hint' },
-              pending === 'add' ? t('pendingAddLead') : t('pendingDownloadLead'),
+            h('h3', null, t('dialogDownloadTitle') + ' · ' + picked),
+            h('p', { className: 'hyd-hint' }, t('downloadConfirmation')),
+            h('div', { className: 'hyd-target' },
+              h('span', null, t('downloadExpectedSize')),
+              h('b', null, pickedEntry?.bytes ? sizeText(pickedEntry) : t('sizeUnknownProbe')),
             ),
-            h(
-              'div',
-              { className: 'hyd-target' },
-              h('span', null, t('pendingTarget')),
-              h('code', null, pendingTargetDir),
+            h('div', { className: 'hyd-target' },
+              h('span', null, t('pendingTarget')), h('code', null, pendingTargetDir),
             ),
-            h(
-              'div',
-              { className: 'hyd-prompt' },
-              h('span', { className: 'k' }, t('pendingPrompt')),
-              h('div', { className: 'hyd-code' }, code),
-            ),
-            h(
-              'div',
-              { className: 'hyd-confirm' },
-              h('span', null, pending === 'add' ? t('confirmRegister') : t('confirmDownload')),
-              h(
-                'div',
-                { className: 'acts' },
-                h('button', { type: 'button', className: 'hyd-btn ghost', onClick: props.onClose }, t('btnCancel')),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'hyd-btn primary',
-                    onClick: function () {
-                      if (typeof props.onConfirm === 'function') {
-                        props.onConfirm(pending, { dir: dir, picked: picked, kind: kind, prompt: code });
-                      }
-                      props.onClose();
-                    },
-                  },
-                  t('btnConfirm'),
-                ),
-              ),
+            downloadError ? h('p', { className: 'hyd-rate-error', role: 'alert' }, downloadError) : null,
+            h('div', { className: 'foot' },
+              h('button', { type: 'button', className: 'hyd-btn ghost', disabled: busy !== null,
+                onClick: props.onClose }, t('btnCancel')),
+              h('button', { type: 'button', className: 'hyd-btn primary',
+                disabled: busy !== null || typeof props.onDownload !== 'function',
+                onClick: function () {
+                  setBusy('download');
+                  setDownloadError(null);
+                  props.onDownload(picked).then(props.onClose).catch(function (error) {
+                    setDownloadError(errorText(error));
+                    setBusy(null);
+                  });
+                },
+              }, t('btnDownload')),
             ),
           );
         } else if (mode === 'download') {
@@ -3445,7 +3602,8 @@ function publicAliasOf(value) {
                 value: dir,
                 placeholder: '/Users/you/data/my-basin',
                 onChange: function (event) {
-                  setDir(pick(event));
+                  setDropped(null);
+                  updatePath(pick(event));
                 },
               }),
               h('div', { className: 'hyd-hint' }, t('fieldDirHint')),
@@ -3609,40 +3767,133 @@ function publicAliasOf(value) {
       }
 
 
+      var auditVariables = {
+        precipitation: 'dataAuditPrecipitation',
+        potential_evapotranspiration: 'dataAuditPet',
+        streamflow: 'dataAuditFlow',
+      };
+
+      function basinAuditIssues(row, t) {
+        var issues = row.reason ? [t('dataReason_' + row.reason)] : [];
+        if (row.missingVariables?.length) {
+          issues.push(row.missingVariables.map(function (name) { return t(auditVariables[name] || name); }).join(' / '));
+        }
+        if (row.message) issues.push(row.message);
+        // 结构性缺测的可选变量（如 CAMELS-CH 观测版无 PET 时序）：单独说明，不按「缺测 N 步」误报。
+        var optionalMissing = row.optionalMissing || [];
+        if (optionalMissing.length) {
+          issues.push(fillText(t('dataAuditOptionalMissing'), {
+            name: optionalMissing.map(function (key) { return t(auditVariables[key] || key); }).join(' / '),
+          }));
+        }
+        Object.keys(auditVariables).forEach(function (key) {
+          if (optionalMissing.indexOf(key) >= 0) return;
+          var name = t(auditVariables[key]);
+          var missing = row.missing?.[key];
+          var outside = row.outsideCoverage?.[key];
+          var negative = row.negative?.[key];
+          if (missing > 0) {
+            var note = fillText(t('dataAuditMissingValue'), { name: name, n: String(missing) });
+            if (outside > 0) {
+              note += ' · ' + fillText(t('dataAuditOutside'), { n: String(outside) });
+              var dates = row.coverageByVariable?.[key];
+              if (dates) note += ' · ' + fillText(t('dataAuditVariableCoverage'), { period: periodText(dates) });
+            }
+            var missDates = row.missingSample?.[key];
+            if (missDates?.length) note += ' · ' + fillText(t('dataAuditSampleDates'), { dates: missDates.join(', ') });
+            issues.push(note);
+          }
+          if (negative > 0) {
+            var negNote = fillText(t('dataAuditNegativeValue'), { name: name, n: String(negative) });
+            var negDates = row.negativeSample?.[key];
+            if (negDates?.length) negNote += ' · ' + fillText(t('dataAuditSampleDates'), { dates: negDates.join(', ') });
+            issues.push(negNote);
+          }
+        });
+        [
+          ['duplicate', 'dataAuditDuplicate'], ['invalidTime', 'dataAuditInvalidTime'],
+          ['outOfOrder', 'dataAuditOutOfOrder'], ['offGrid', 'dataAuditOffGrid'],
+        ].forEach(function (entry) {
+          var count = row[entry[0]];
+          if (count > 0) issues.push(fillText(t(entry[1]), { n: String(count) }));
+        });
+        if (row.shortDailyWindow ?? (row.unit === '1D' && row.window && periodDays(row.window) < 365)) {
+          issues.push(t('dataAuditShort'));
+        }
+        return issues;
+      }
+
+      function auditMissingList(missing, t) {
+        function list(items) {
+          return h('ul', { className: 'hyd-audit-gaps' }, items.map(function (label, index) {
+            return h('li', { key: index }, label);
+          }));
+        }
+        return h(Frag, null, list(missing.slice(0, 4)),
+          missing.length > 4 ? h('details', null,
+            h('summary', null, fillText(t('dataAuditMissing'), { n: String(missing.length - 4) })),
+            list(missing.slice(4)),
+          ) : null);
+      }
+
       function DatasetAudit(props) {
         var t = props.t;
         var id = props.dataset.id;
+        // 旧宿主（dataActionsVersion<1）没有核查端点：禁用按钮、不轮询，由数据页横幅给出退出指引。
+        // 未显式传 false 时视为就绪（兼容直接渲染本组件的测试）。
+        var hostReady = props.actionsReady !== false;
         var [audits, setAudits] = React.useState({});
         var [pending, setPending] = React.useState(null);
         var [failure, setFailure] = React.useState(null);
         var [search, setSearch] = React.useState('');
         var [page, setPage] = React.useState(0);
         var [filter, setFilter] = React.useState('all');
-        var [start, setStart] = React.useState('');
-        var [end, setEnd] = React.useState('');
+        var [customRange, setCustomRange] = React.useState(null);
+        var [pollError, setPollError] = React.useState(null);
+        var [cancelling, setCancelling] = React.useState(false);
+        var coverage = props.dataset.timeRange;
+        var releaseBlocked = props.dataset.reader === 'camels_ch' && props.dataset.ready === false;
+        var [start, end] = customRange || coverage || ['', ''];
         var running = pending !== null || Object.values(audits).some(function (audit) {
           return audit && audit.status === 'running';
         });
         useEffectSafe(function () {
-          if (!hasFetch()) return;
+          if (!hasFetch() || !hostReady) return;
           var alive = true;
           var inFlight = false;
           function refresh() {
             if (inFlight) return;
             inFlight = true;
-            apiGet('/dataset-audit?dataset=' + encodeURIComponent(id)).then(function (body) {
-              if (alive) setAudits(body.audits || {});
+            apiGet('/dataset-audit?dataset=' + encodeURIComponent(id), AbortSignal.timeout?.(8000)).then(function (body) {
+              if (alive) {
+                setAudits(body.audits || {});
+                setPollError(null);
+              }
             }).catch(function (error) {
-              if (alive && !running) setFailure(errorText(error));
+              if (alive) {
+                // 轮询超时/中断是可自愈的（下一轮 1.2s 后重试），给中文安抚文案而不是英文原话。
+                var timedOut = error && (error.name === 'TimeoutError' || error.name === 'AbortError'
+                  || /timed out|timeout|aborted/i.test(String(error.message || '')));
+                setPollError(timedOut ? t('dataAuditPollTimeout') : errorText(error));
+              }
             }).finally(function () { inFlight = false; });
           }
           refresh();
           var timer = running ? setInterval(refresh, 1200) : null;
           return function () { alive = false; if (timer !== null) clearInterval(timer); };
-        }, [id, running]);
+        }, [id, running, hostReady]);
+        function cancel() {
+          setCancelling(true);
+          setFailure(null);
+          apiDataPost('/dataset-audit-cancel', { dataset: id }).then(function (body) {
+            setAudits(body.audits || {});
+            setPollError(null);
+          }).catch(function (error) { setFailure(errorText(error)); })
+            .finally(function () { setCancelling(false); });
+        }
         function run(kind) {
           var which = kind === 'check_integrity' ? 'integrity' : 'usability';
-          var timeRange = kind === 'check_usability' && (start || end) ? [start, end] : undefined;
+          var timeRange = kind === 'check_usability' && customRange ? customRange : undefined;
           if (timeRange && (!start || !end || start > end)) {
             setFailure(t('dataAuditDateError'));
             return;
@@ -3650,7 +3901,7 @@ function publicAliasOf(value) {
           setFailure(null);
           setPending(which);
           setPage(0);
-          apiPost('/dataset-audit-start', { dataset: id, kind: kind, timeRange: timeRange }).then(function (body) {
+          apiDataPost('/dataset-audit-start', { dataset: id, kind: kind, timeRange: timeRange }).then(function (body) {
             setAudits(function (previous) { return Object.assign({}, previous, { [which]: body.audit }); });
           }).catch(function (error) {
             setFailure(errorText(error));
@@ -3670,28 +3921,35 @@ function publicAliasOf(value) {
         }
         function report(kind, audit) {
           if (!audit) return null;
-          if (audit.status === 'failed') return h('p', { className: 'hyd-rate-error', role: 'alert' }, audit.message);
-          if (audit.status === 'running') return progress(audit);
+          if (audit.status === 'failed') return h('div', { className: 'hyd-audit-notice', role: 'alert' },
+            h('strong', null, t('dataAuditFailed')), h('p', null, audit.message));
+          if (audit.status === 'cancelled') return h('p', { className: 'hyd-note', role: 'status' }, audit.message);
+          if (audit.status === 'running') return h(Frag, null,
+            // 轮询暂时失败时仍显示进度条（最后一次成功读到的 done/total）：核查在后台继续，
+            // 隐藏进度条会让人误以为停了。读取失败由上方的 pollError 提示单独说明。
+            progress(audit),
+            h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: cancelling || !hostReady, onClick: cancel }, t('dataAuditStop')));
           var result = audit.result;
           if (!result) return null;
           var checkedAt = h('small', { className: 'hyd-note dim' }, audit.at ? t('dataCheckedAt') + ' ' + String(audit.at).slice(0, 16).replace('T', ' ') : '');
-          if (result.status === 'unverified') return h('div', { className: 'hyd-audit-report' },
-            h('p', { className: 'hyd-note' }, t(kind === 'integrity' ? 'dataIntegrityUnknown' : 'dataUsabilityUnknown')), checkedAt);
+          if (result.status === 'unverified') return h('div', { className: 'hyd-audit-notice', role: 'status' },
+            h('strong', null, t(kind === 'integrity' ? 'dataIntegrityUnverified' : 'dataUsability')),
+            h('p', null, t(kind === 'integrity' ? 'dataIntegrityUnknown' : 'dataUsabilityUnknown')), checkedAt);
+          if (result.status === 'blocked') return h('div', { className: 'hyd-audit-notice', role: 'alert' },
+            h('strong', null, t('dataUsabilityBlocked')),
+            result.missing?.length ? auditMissingList(result.missing, t) : null, checkedAt);
           if (kind === 'integrity') {
+            var incomplete = result.status === 'incomplete';
             return h('div', { className: 'hyd-audit-report' },
-              h('div', { className: 'hyd-audit-counts' },
-                h('span', { className: 'hyd-tag ' + (result.status === 'complete' ? 'ok' : 'warn') },
-                  t(result.status === 'complete' ? 'dataComplete' : 'dataIncomplete')),
+              h('div', { className: incomplete ? 'hyd-audit-notice' : 'hyd-audit-counts', role: incomplete ? 'alert' : 'status' },
+                h('strong', { className: incomplete ? '' : 'hyd-tag ok' },
+                  t(incomplete ? 'dataIncomplete' : 'dataComplete') + (incomplete && result.missingCount ? ' · ' + result.missingCount : '')),
                 result.expected != null ? h('span', null, fillText(t('dataAuditInventory'), {
                   present: String(result.present), expected: String(result.expected),
                 })) : null,
+                result.missing?.length ? auditMissingList(result.missing, t) : null,
               ),
-              result.missingCount ? h('details', null,
-                h('summary', null, fillText(t('dataAuditMissing'), { n: String(result.missingCount) })),
-                h('ul', { className: 'hyd-audit-gaps' }, result.missing.map(function (label, index) {
-                  return h('li', { key: index }, label);
-                })),
-              ) : null, checkedAt,
+              checkedAt,
             );
           }
           var rows = (result.results || []).filter(function (row) {
@@ -3704,11 +3962,16 @@ function publicAliasOf(value) {
             h('div', { className: 'hyd-note' }, fillText(t('dataAuditProgress'), { done: String(result.total), total: String(result.total) })),
             h('div', { className: 'hyd-audit-counts' },
               ['ready', 'review', 'blocked'].map(function (status) {
-                return h('span', { key: status, className: 'hyd-tag ' + (status === 'ready' ? 'ok' : 'warn') },
-                  (result.counts[status] || 0) + ' ' + t('dataBasin_' + status));
+                return h('button', { key: status, type: 'button', className: 'hyd-tag ' + (status === 'ready' ? 'ok' : 'warn'),
+                  'aria-pressed': filter === status,
+                  onClick: function () { setFilter(filter === status ? 'all' : status); setPage(0); },
+                }, (result.counts[status] || 0) + ' ' + t('dataBasin_' + status));
               }),
             ),
-            h('div', { className: 'hyd-note dim' }, result.timeRange ? periodText(result.timeRange) : t('dataUsabilityOverlap')),
+            h('div', { className: 'hyd-note dim' }, result.timeRange
+              ? t('dataAuditReportRange') + ' · ' + periodText(result.timeRange) : t('dataUsabilityOverlap')),
+            result.counts.review || result.counts.blocked
+              ? h('p', { className: 'hyd-note dim' }, t('dataAuditReviewHint')) : null,
             h('div', { className: 'hyd-audit-filters' },
               h('input', { className: 'hyd-input', type: 'search', value: search, placeholder: t('dataAuditSearch'),
                 'aria-label': t('dataAuditSearch'), onChange: function (event) { setSearch(event.target.value); setPage(0); } }),
@@ -3718,28 +3981,26 @@ function publicAliasOf(value) {
                 ['ready', 'review', 'blocked'].map(function (key) { return h('option', { key: key, value: key }, t('dataBasin_' + key)); }),
               ),
             ),
-            rows.length ? h('div', { className: 'hyd-audit-rows' }, rows.slice(visiblePage * pageSize, (visiblePage + 1) * pageSize).map(function (row) {
-              var issues = Object.keys(row.missing || {}).filter(function (name) {
-                return row.missing[name] > 0 || (row.negative && row.negative[name] > 0);
-              });
-              var ratio = row.steps > 0 ? row.usableSteps + ' / ' + row.steps : '';
-              var timeIssues = (row.duplicate || 0) + (row.invalidTime || 0) + (row.outOfOrder || 0) + (row.offGrid || 0);
-              return h('details', { key: row.id + row.unit },
-                h('summary', null,
+            rows.length ? h('div', { className: 'hyd-audit-rows', role: 'region', tabIndex: 0,
+              key: visiblePage + '|' + filter + '|' + search,
+              'aria-label': t('dataAuditPage') + ' ' + (visiblePage + 1),
+            }, rows.slice(visiblePage * pageSize, (visiblePage + 1) * pageSize).map(function (row) {
+              var issues = basinAuditIssues(row, t);
+              return h('div', { key: row.id + row.unit, className: 'hyd-audit-basin' },
+                h('div', { className: 'hyd-audit-basin-head' },
                   h('b', { className: 'hyd-mono' }, row.id),
                   h('span', null, row.unit),
-                  h('span', null, ratio),
                   h('span', { className: 'hyd-tag ' + (row.status === 'ready' ? 'ok' : 'warn') }, t('dataBasin_' + row.status)),
                 ),
                 h('div', { className: 'hyd-audit-basin-detail' },
-                  row.window ? h('div', null, periodText(row.window)) : null,
-                  row.reason ? h('div', null, t('dataReason_' + row.reason)) : null,
-                  row.missingVariables ? h('div', { className: 'hyd-mono' }, row.missingVariables.join(', ')) : null,
-                  row.message ? h('div', { className: 'hyd-note' }, row.message) : null,
-                  issues.map(function (name) { return h('div', { key: name }, name + ' · ' + t('colMissing') + ' ' + row.missing[name]
-                    + ' · ' + t('dataAuditNegative') + ' ' + row.negative[name]); }),
-                  timeIssues ? h('div', null, t('dataAuditTimeProblems') + ' ' + timeIssues) : null,
+                  row.window ? h('span', null, periodText(row.window)) : null,
+                  row.steps > 0 ? h('span', null, fillText(t('dataAuditUsableSteps'), {
+                    usable: String(row.usableSteps), total: String(row.steps),
+                  })) : null,
                 ),
+                issues.length ? h('ul', { className: 'hyd-audit-issues' }, issues.map(function (issue, index) {
+                  return h('li', { key: index }, issue);
+                })) : null,
               );
             })) : h('span', { className: 'hyd-note dim' }, t('emptyFiltered')),
             lastPage > 0 ? h('div', { className: 'hyd-audit-pages' },
@@ -3753,22 +4014,32 @@ function publicAliasOf(value) {
         }
         return h('div', { className: 'hyd-audit-stack' },
           failure ? h('p', { className: 'hyd-rate-error', role: 'alert' }, failure) : null,
+          pollError ? h('div', { className: 'hyd-audit-notice', role: 'alert' },
+            h('strong', null, t('dataAuditOffline')), h('p', null, pollError)) : null,
           ['integrity', 'usability'].map(function (which) {
             var integrity = which === 'integrity';
             var title = t(integrity ? 'dataIntegrity' : 'dataUsability');
             return h('section', { key: which, className: 'hyd-audit-section' },
               h('header', null, h('h3', null, title),
-                h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: running || !hasFetch(),
+                h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: running || !hasFetch() || !hostReady || (!integrity && releaseBlocked),
                   onClick: function () { run('check_' + which); } }, t(integrity ? 'dataRunIntegrity' : 'dataRunUsability'))),
               h('p', { className: 'hyd-note dim' }, t(integrity ? 'dataIntegrityText' : 'dataUsabilityText')),
-              integrity ? null : h('details', { className: 'hyd-audit-dates' },
-                h('summary', null, t('dataAuditOptionalRange')),
-                h('div', { className: 'hyd-rate-pair' },
-                  rateField(t('wizardDateStart'), h('input', { className: 'hyd-input', type: 'date', value: start,
-                    onChange: function (event) { setStart(event.target.value); } })),
-                  rateField(t('wizardDateEnd'), h('input', { className: 'hyd-input', type: 'date', value: end,
-                    onChange: function (event) { setEnd(event.target.value); } })),
-                )),
+              integrity ? null : releaseBlocked ? h('p', { className: 'hyd-audit-notice' }, t('dataUsabilityBlocked')) : h(Frag, null,
+                h('p', { className: 'hyd-note dim' }, coverage
+                  ? t('dataAuditDefaultRange') + ' · ' + periodText(coverage) : t('dataAuditNoCoverage')),
+                h('details', { className: 'hyd-audit-dates' },
+                  h('summary', null, t('dataAuditOptionalRange') + (customRange && start && end ? ' · ' + periodText(customRange) : '')),
+                  h('div', { className: 'hyd-rate-pair' },
+                    rateField(t('wizardDateStart'), h('input', { className: 'hyd-input', type: 'date', value: start,
+                      onChange: function (event) { setCustomRange([event.target.value, end]); } })),
+                    rateField(t('wizardDateEnd'), h('input', { className: 'hyd-input', type: 'date', value: end,
+                      onChange: function (event) { setCustomRange([start, event.target.value]); } })),
+                  ),
+                  customRange ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
+                    onClick: function () { setCustomRange(null); },
+                  }, t('dataAuditUseCoverage')) : null,
+                ),
+              ),
               pending === which ? progress(null) : report(which, audits[which]),
             );
           }),
@@ -3916,22 +4187,21 @@ function publicAliasOf(value) {
       function DatasetMap(props) {
         var t = props.t;
         var dataset = props.dataset;
-        var [open, setOpen] = React.useState(false);
-        var [online, setOnline] = React.useState(null);
+        var [local, setLocal] = React.useState(null);
         var [custom, setCustom] = React.useState(null);
         var [message, setMessage] = React.useState('');
         useEffectSafe(function () {
-          if (!open || !hasFetch()) return;
+          if (!hasFetch()) return;
           var alive = true;
           apiGet('/dataset-map?dataset=' + encodeURIComponent(dataset.id)).then(function (body) {
             if (!alive) return;
             var map = body.map;
-            setOnline({ sources: map.sources, features: (map.features || []).map(function (feature) {
+            setLocal({ sources: map.sources, features: (map.features || []).map(function (feature) {
               return { ...feature, rings: (feature.polygons || []).flat() };
             }) });
-          }).catch(function (error) { if (alive) setOnline({ features: [], error: errorText(error) }); });
+          }).catch(function (error) { if (alive) setLocal({ features: [], error: errorText(error) }); });
           return function () { alive = false; };
-        }, [open, dataset.id]);
+        }, [dataset.id]);
         async function loadFile(event) {
           var file = event.target.files && event.target.files[0];
           if (!file) return;
@@ -3945,47 +4215,312 @@ function publicAliasOf(value) {
             setMessage(t('dataMapFileError') + ' ' + errorText(error));
           }
         }
-        var map = custom || online;
-        return h('details', { className: 'hyd-data-map', onToggle: function (event) { setOpen(event.currentTarget.open); } },
-          h('summary', null, h('b', null, t('dataMap')), h('span', null, props.name)),
-          open ? h('div', { className: 'hyd-data-map-body' },
+        var map = custom || local;
+        return h('div', { className: 'hyd-data-map-body' },
+            custom ? null : h('p', { className: 'hyd-note dim' }, t('dataMapLocal')),
             map && map.features && map.features.length
               ? h(Frag, null, h(BasinMapDrawing, { key: custom ? 'custom' : dataset.id, features: map.features, t: t }),
                   h('small', { className: 'hyd-note dim' }, t('dataMapSources') + ' · ' + (map.sources || []).join(' · ')))
               : h('p', { className: 'hyd-note dim' },
                   map?.error || t(!map && hasFetch() ? 'dataMapLoading' : 'dataMapUnavailable')),
             (map && (!map.features.length || custom)) || !hasFetch() ? h('div', { className: 'hyd-map-fallback' },
-              props.handoff ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
+              !custom && props.handoff ? h(Frag, null,
+                h('p', { className: 'hyd-note dim hyd-map-fallback-hint' }, t('dataMapFallbackHint')),
+                h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
                 onClick: function () {
                   props.handoff.start(t('dataMapPrompt') + '\n' + JSON.stringify({ dataset: dataset.id, path: dataset.path }), t('dataMap'));
-                } }, t('dataMapAgent')) : null,
+                } }, t('dataMapAgent'))) : null,
               rateField(t('dataMapFile'), h('input', { type: 'file', accept: '.geojson,.json', onChange: loadFile })),
               custom ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
                 onClick: function () { setCustom(null); } }, t('dataMapReset')) : null,
             ) : null,
             message ? h('p', { className: 'hyd-rate-error', role: 'alert' }, message) : null,
-          ) : null,
         );
       }
 
       // 数据页：上面一条「数据根」信息条，下面左表右详情。
       // 左表回答「我有哪些数据」，右详情回答「这一份到底得了什么病、能读到什么」。
+      function DatasetRemoveDialog(props) {
+        var t = props.t;
+        var dataset = props.dataset;
+        var [busy, setBusy] = React.useState(false);
+        var [error, setError] = React.useState(null);
+        var [options, setOptions] = React.useState(null);
+        var [confirmSource, setConfirmSource] = React.useState(false);
+        var path = options?.path || dataset.path;
+        var canDeleteSource = options?.canDeleteSource === true;
+        useEffectSafe(function () {
+          var active = true;
+          apiGet('/dataset-removal-options?dataset=' + encodeURIComponent(dataset.id), AbortSignal.timeout?.(8000)).then(function (body) {
+            if (active) setOptions(body.options || { unavailable: true });
+          }).catch(function () {
+            if (active) setOptions({ unavailable: true });
+          });
+          return function () { active = false; };
+        }, [dataset.id]);
+        function remove(deleteManagedFiles) {
+          setBusy(true);
+          setError(null);
+          apiDataPost('/dataset-remove', {
+            dataset: dataset.id, path: path, deleteManagedFiles: deleteManagedFiles,
+            confirm: deleteManagedFiles,
+          }).then(function (body) {
+            props.onRemoved(body.removal);
+          }).catch(function (failure) {
+            setError(errorText(failure));
+            setBusy(false);
+          });
+        }
+        return h('div', { className: 'hyd-modal' },
+          h('div', { className: 'hyd-dialog hyd-data-remove', role: 'dialog', 'aria-modal': true, 'aria-label': t('dataRemove') },
+            h('h3', null, t('dataRemove') + ' · ' + props.name),
+            h('p', { className: confirmSource ? 'hyd-audit-notice' : 'hyd-note' }, t(!options ? 'dataRemoveVerifying'
+              : options.unavailable ? 'dataRemoveVerifyFailed' : canDeleteSource ? 'dataRemoveManagedHint' : 'dataRemoveExternalHint')),
+            h('div', { className: 'hyd-mono hyd-data-remove-path' }, path),
+            error ? h('p', { role: 'alert', className: 'hyd-rate-error' }, error) : null,
+            h('div', { className: 'foot' },
+              h('button', { type: 'button', className: 'hyd-btn ghost', disabled: busy,
+                onClick: confirmSource ? function () { setConfirmSource(false); } : props.onClose }, t('btnCancel')),
+              !confirmSource ? h('button', { type: 'button', className: 'hyd-btn hyd-danger-outline',
+                disabled: busy || !options || options.unavailable,
+                onClick: function () { remove(false); } }, t('dataRemoveRegistry')) : null,
+              canDeleteSource ? h('button', { type: 'button', className: 'hyd-btn hyd-danger', disabled: busy,
+                onClick: function () { if (confirmSource) remove(true); else setConfirmSource(true); },
+              }, t(confirmSource ? 'dataRemoveConfirmSource' : 'dataRemoveSource')) : null,
+            ),
+          ),
+        );
+      }
+
+      function useDatasetDownloads(enabled, onComplete) {
+        var [jobs, setJobs] = React.useState([]);
+        var [failure, setFailure] = React.useState(null);
+        var updates = React.useRef ? React.useRef({ version: 0, completed: null }) : { current: { version: 0, completed: null } };
+        useEffectSafe(function () {
+          if (!enabled) return;
+          var alive = true;
+          var inFlight = false;
+          function refresh() {
+            if (inFlight) return;
+            inFlight = true;
+            var version = updates.current.version;
+            apiGet('/dataset-downloads', AbortSignal.timeout?.(8000)).then(function (body) {
+              if (!alive || version !== updates.current.version) return;
+              var next = Array.isArray(body.downloads) ? body.downloads : [];
+              var completed = new Set(next.filter(function (item) { return item.status === 'completed'; })
+                .map(function (item) { return item.id + '|' + item.updatedAt; }));
+              var previous = updates.current.completed;
+              updates.current.completed = completed;
+              setJobs(next);
+              setFailure(null);
+              if (previous && [...completed].some(function (key) { return !previous.has(key); })) onComplete?.();
+            }).catch(function (error) {
+              if (alive && version === updates.current.version) setFailure(errorText(error));
+            }).finally(function () { inFlight = false; });
+          }
+          refresh();
+          var timer = setInterval(refresh, 1500);
+          return function () { alive = false; clearInterval(timer); };
+        }, [enabled]);
+        function command(dataset, action, extra) {
+          if (!enabled) return Promise.reject(new Error(translator(readLocale())('dataActionsOutdated')));
+          return apiDataPost('/dataset-download', { dataset: dataset, action: action, ...extra }).then(function (body) {
+            var job = body.download;
+            if (!job || job.id !== dataset) throw new Error('Invalid download response');
+            updates.current.version += 1;
+            setFailure(null);
+            setJobs(function (current) { return [job].concat(current.filter(function (item) { return item.id !== dataset; })); });
+            return job;
+          });
+        }
+        return { jobs: jobs, failure: failure, command: command };
+      }
+
+      var DOWNLOAD_VIEW_KEY = 'hydrosystem.download-view';
+
+      function readDownloadView() {
+        try {
+          var saved = JSON.parse(window.localStorage?.getItem(DOWNLOAD_VIEW_KEY) || 'null');
+          return { collapsed: saved?.collapsed === true, dismissed: saved?.dismissed || {} };
+        } catch (error) {
+          return { collapsed: false, dismissed: {} };
+        }
+      }
+
+      function DatasetDownloadTasks(props) {
+        var t = props.t;
+        var [target, setTarget] = React.useState(null);
+        var [confirmPurge, setConfirmPurge] = React.useState(false);
+        var [pending, setPending] = React.useState(null);
+        var [error, setError] = React.useState(null);
+        var [view, setView] = React.useState(readDownloadView);
+        function canDismiss(job) {
+          return ['completed', 'cancelled', 'failed'].includes(job.status);
+        }
+        function terminalKey(job) {
+          return JSON.stringify([job.path, job.status, job.updatedAt]);
+        }
+        var visibleJobs = props.jobs.filter(function (job) {
+          return !canDismiss(job) || view.dismissed[job.id] !== terminalKey(job);
+        });
+        if (!visibleJobs.length) return null;
+        function saveView(next) {
+          setView(next);
+          try {
+            window.localStorage?.setItem(DOWNLOAD_VIEW_KEY, JSON.stringify(next));
+          } catch (error) {
+            // Still honor the action in the open panel when storage is unavailable.
+          }
+        }
+        function dismiss(job) {
+          saveView({ ...view, dismissed: { ...view.dismissed, [job.id]: terminalKey(job) } });
+        }
+        function run(job, action, extra) {
+          setError(null);
+          setPending(job.id);
+          props.command(job.id, action, extra).then(function () { setTarget(null); })
+            .catch(function (err) { setError(errorText(err)); })
+            .finally(function () { setPending(null); });
+        }
+        function askCancel(job) {
+          setTarget(job);
+          setConfirmPurge(job.status === 'cancelled');
+          setError(null);
+        }
+        return h(Frag, null,
+          h('section', { className: 'hyd-downloads', 'aria-label': t('downloadsTasks') },
+            h('header', { className: 'hyd-download-heading' },
+              h('h3', null, t('downloadsTasks') + ' · ' + visibleJobs.length),
+              h('button', { type: 'button', className: 'hyd-btn ghost hyd-download-icon',
+                'aria-expanded': !view.collapsed, title: t(view.collapsed ? 'downloadsExpand' : 'downloadsCollapse'),
+                'aria-label': t(view.collapsed ? 'downloadsExpand' : 'downloadsCollapse'),
+                onClick: function () { saveView({ ...view, collapsed: !view.collapsed }); },
+              }, view.collapsed ? '+' : '−'),
+            ),
+            !view.collapsed && !target && (error || props.failure)
+              ? h('p', { className: 'hyd-audit-notice', role: 'alert' }, error || props.failure) : null,
+            view.collapsed ? null : visibleJobs.map(function (job) {
+              var transferring = job.status === 'running';
+              var finishing = job.phase === 'publishing' || job.phase === 'registering';
+              var stopping = ['pausing', 'cancelling', 'cleaning'].includes(job.status);
+              var canResume = ['paused', 'failed', 'cancelled', 'legacy'].includes(job.status);
+              var canCancel = transferring && !finishing || canResume && !job.cleaned;
+              var determinate = Number.isFinite(job.total) && job.total > 0;
+              var extracting = job.phase === 'extracting' && job.filesTotal > 0;
+              var progressMax = extracting ? job.filesTotal : determinate ? job.total : null;
+              var progressValue = extracting ? job.filesDone : job.received;
+              return h('div', { className: 'hyd-download-job', key: job.id },
+                h('div', { className: 'hyd-download-head' },
+                  h('b', { className: 'hyd-mono' }, job.id),
+                  h('div', { className: 'hyd-download-status' },
+                    h('span', { className: 'hyd-tag ' + (job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'warn' : '') },
+                      t('downloadStatus_' + job.status)),
+                    canDismiss(job) ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-download-icon',
+                      disabled: pending === job.id, title: t('downloadDismiss'),
+                      'aria-label': t('downloadDismiss') + ' · ' + job.id,
+                      onClick: function () { dismiss(job); },
+                    }, '×') : null,
+                  ),
+                ),
+                transferring || stopping || (job.received > 0 && job.status !== 'completed')
+                  ? h(Frag, null,
+                    h('div', { className: 'hyd-download-meta hyd-note dim' },
+                      h('span', null, transferring ? t('downloadPhase_' + job.phase) : (job.file || ''),
+                        transferring && job.file ? ' · ' + job.file : ''),
+                      h('span', null, [
+                        job.received || determinate ? formatBytesText(job.received) +
+                          (determinate ? ' / ' + formatBytesText(job.total) : '') : '',
+                        job.filesTotal > 0 ? job.filesDone + ' / ' + job.filesTotal : '',
+                      ].filter(Boolean).join(' · ')),
+                    ),
+                    h('progress', progressMax ? {
+                      max: progressMax, value: Math.min(progressValue, progressMax), 'aria-label': t('downloadsTasks') + ' ' + job.id,
+                    } : { 'aria-label': t('downloadsTasks') + ' ' + job.id }),
+                  ) : null,
+                job.error ? h('p', { className: 'hyd-audit-notice', role: 'alert' }, job.error) : null,
+                job.message || job.cleaned ? h('p', { className: 'hyd-note dim' },
+                  job.cleaned ? t('downloadCleaned') : job.message) : null,
+                h('div', { className: 'hyd-download-actions' },
+                  transferring && !finishing ? h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: pending === job.id,
+                    onClick: function () { run(job, 'pause'); },
+                  }, t('downloadPause')) : null,
+                  canResume ? h('button', { type: 'button', className: 'hyd-btn hyd-mini', disabled: pending === job.id,
+                    onClick: function () {
+                      if (job.status === 'legacy' || job.cleaned) props.onPick(job.id);
+                      else run(job, 'resume', { confirm: true });
+                    },
+                  }, t('dataResumeDownload')) : null,
+                  canCancel ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini', disabled: pending === job.id,
+                    onClick: function () { askCancel(job); },
+                  }, t(job.status === 'cancelled' ? 'downloadPurge' : 'downloadCancel')) : null,
+                  job.status === 'failed' && props.handoff ? h('button', { type: 'button', className: 'hyd-btn ghost hyd-mini',
+                    onClick: function () {
+                      props.handoff.start(t('downloadAnalysePrompt') + '\n' +
+                        JSON.stringify({ dataset: job.id, path: job.path, error: job.error }), job.id);
+                    },
+                  }, t('downloadAnalyse')) : null,
+                ),
+              );
+            }),
+          ),
+          target ? h('div', { className: 'hyd-modal' }, h('div', {
+            className: 'hyd-dialog hyd-data-remove', role: 'dialog', 'aria-modal': true, 'aria-label': t('downloadCancel'),
+          },
+          h('h3', null, t(confirmPurge ? 'downloadPurge' : 'downloadCancel') + ' · ' + target.id),
+          h('p', { className: confirmPurge ? 'hyd-audit-notice' : 'hyd-note' },
+            t(confirmPurge ? 'downloadPurgeHint' : 'downloadCancelHint')),
+          confirmPurge ? h(Frag, null,
+            h('div', { className: 'hyd-mono hyd-data-remove-path' }, childPath(target.path, '_download')),
+            h('p', { className: 'hyd-note' }, t('downloadPurgeScope')),
+          ) : null,
+          error ? h('p', { className: 'hyd-rate-error', role: 'alert' }, error) : null,
+          h('div', { className: 'foot' },
+            h('button', { type: 'button', className: 'hyd-btn ghost', disabled: pending === target.id,
+              onClick: function () { setTarget(null); }, }, t('btnCancel')),
+            !confirmPurge ? h('button', { type: 'button', className: 'hyd-btn', disabled: pending === target.id,
+              onClick: function () { run(target, 'cancel'); }, }, t('downloadKeep')) : null,
+            h('button', { type: 'button', className: 'hyd-btn hyd-danger', disabled: pending === target.id,
+              onClick: function () {
+                if (confirmPurge) run(target, 'cancel', { cleanup: true, confirmDelete: true });
+                else setConfirmPurge(true);
+              },
+            }, t(confirmPurge ? 'downloadConfirmPurge' : 'downloadPurge')),
+          ))) : null,
+        );
+      }
+
       function DataTab(props) {
         var t = props.t;
         // 真实登记表由 App 传下来；只有静态预览（没有 fetch）才用演示数据。
         var source = Array.isArray(props.datasets) ? props.datasets : DEMO_DATASETS;
         var snapshot = props.snapshot || null;
-        var download = props.download || null;
+        var actionsReady = hasFetch() && snapshot?.dataActionsVersion >= 1;
+        var downloads = useDatasetDownloads(actionsReady, function () { void props.live?.refresh?.(); });
         var [filter, setFilter] = React.useState('all');
         var [selected, setSelected] = React.useState(source.length > 0 ? source[0].id : '');
+        var [expandedMap, setExpandedMap] = React.useState(null);
         var [dialog, setDialog] = React.useState(null);
         // 显示名：只活在这台机器的 localStorage 里，不动磁盘上的目录名。
         var [names, setNames] = React.useState(readDisplayNames);
         var [editing, setEditing] = React.useState(null);
         var [draft, setDraft] = React.useState('');
+        var [removeTarget, setRemoveTarget] = React.useState(null);
+        var [removalFeedback, setRemovalFeedback] = React.useState(null);
+        var [revealError, setRevealError] = React.useState(null);
+
+        function revealDirectory(dataset) {
+          setRevealError(null);
+          apiDataPost('/dataset-reveal', dataset ? { dataset: dataset } : { root: true }).catch(function (error) {
+            setRevealError(errorText(error));
+          });
+        }
 
         function displayNameOf(item) {
           return (names && names[item.id]) || item.name || item.id;
+        }
+
+        function datasetStatus(item) {
+          return t(item.ready ? 'statusReady' : item.readinessUnverified ? 'statusDataUnverified' : 'statusIncomplete');
         }
 
         function commitRename() {
@@ -4015,19 +4550,24 @@ function publicAliasOf(value) {
         }
         if (!current && rows.length > 0) current = rows[0];
 
-        var orphanCount = snapshot && snapshot.dataLayer && snapshot.dataLayer.orphanDirs
-          ? snapshot.dataLayer.orphanDirs.length
-          : 0;
-        var orphans =
-          orphanCount > 0
-            ? h('span', { className: 'hyd-tag warn' }, String(orphanCount) + ' ' + t('orphanNote'))
-            : null;
+        var orphanDirs = snapshot?.dataLayer?.orphanDirs || [];
+        var downloadOnlyDirs = snapshot?.dataLayer?.downloadOnlyDirs || [];
+        var removalResiduals = snapshot?.dataLayer?.removalResiduals || [];
         var rootPath =
           snapshot && snapshot.paths && snapshot.paths.datasetsDir
             ? snapshot.paths.datasetsDir
             : DATA_HOME_LABEL;
         var rootBytes =
           snapshot && snapshot.dataLayer ? snapshot.dataLayer.datasetDirBytes : null;
+        function pickDownload(id) {
+          setDialog({ mode: 'download', pending: 'download', picked: id });
+        }
+        var knownDownloads = new Set(downloads.jobs.map(function (job) { return job.id; }));
+        var downloadRows = actionsReady ? downloads.jobs.concat(downloadOnlyDirs.filter(function (id) {
+          return DOWNLOADABLE[id] === true && !knownDownloads.has(id);
+        }).map(function (id) {
+          return { id: id, path: childPath(rootPath, id), status: 'legacy' };
+        })) : [];
 
         var table = h(
           'div',
@@ -4047,16 +4587,17 @@ function publicAliasOf(value) {
                 h('th', { className: 'hyd-data-range' }, t('colRange')),
                 h('th', { className: 'num' }, t('dataSize')),
                 h('th', null, t('colStatus')),
+              h('th', { scope: 'col' }, t('dataMap')),
               ),
             ),
             h(
               'tbody',
               null,
               rows.map(function (item) {
-                return h(
+                var mapOpen = expandedMap === item.id;
+                return h(Frag, { key: item.id }, h(
                   'tr',
                   {
-                    key: item.id,
                     className: current && item.id === current.id ? 'sel' : '',
                     tabIndex: 0,
                     onClick: function () { setSelected(item.id); },
@@ -4109,9 +4650,22 @@ function publicAliasOf(value) {
                   h(
                     'td',
                     null,
-                    h(StatusTag, { ready: item.ready, label: item.ready ? t('statusReady') : t('statusIncomplete') }),
+                    h(StatusTag, { ready: item.ready, label: datasetStatus(item) }),
                   ),
-                );
+                  h('td', null, h('button', {
+                    type: 'button', className: 'hyd-btn ghost hyd-mini hyd-map-toggle',
+                    'aria-expanded': mapOpen, 'aria-label': t('dataMap') + ' · ' + displayNameOf(item),
+                    onClick: function (event) {
+                      event.stopPropagation();
+                      setSelected(item.id);
+                      setExpandedMap(mapOpen ? null : item.id);
+                    },
+                  }, t('dataMap'))),
+                ), mapOpen ? h('tr', { className: 'hyd-data-map-row' },
+                  h('td', { colSpan: 7 }, h(DatasetMap, {
+                    dataset: item, t: t, handoff: props.handoff,
+                  })),
+                ) : null);
               }),
             ),
           ),
@@ -4121,7 +4675,12 @@ function publicAliasOf(value) {
           h('header', { className: 'hyd-data-detail-head' },
             h('div', null, h('h2', null, displayNameOf(current)),
               h('span', { className: 'hyd-note dim hyd-mono' }, current.reader)),
-            h(StatusTag, { ready: current.ready, label: current.ready ? t('statusReady') : t('statusIncomplete') }),
+            h('div', { className: 'hyd-data-detail-actions' },
+              h(StatusTag, { ready: current.ready, label: datasetStatus(current) }),
+              h('button', { type: 'button', className: 'hyd-btn hyd-danger-outline hyd-mini', disabled: !actionsReady,
+                onClick: function () { setRemoveTarget(current); setRemovalFeedback(null); },
+              }, t('dataRemove')),
+            ),
           ),
           h('div', { className: 'hyd-data-metrics' },
             [[t('colBasins'), current.basins ?? '—'], [t('dataSize'), formatBytesText(current.bytes)],
@@ -4131,11 +4690,18 @@ function publicAliasOf(value) {
           ),
           h('div', { className: 'hyd-data-meta' },
             h(Field, { label: t('fieldRange'), value: current.range }),
-            h(Field, { label: t('fieldPath'), value: current.path, mono: true }),
+            h(Field, { label: t('fieldPath'), value: current.path, mono: true, hint: t('dataOpenFolder'),
+              onClick: actionsReady && current.path ? function () { revealDirectory(current.id); } : null,
+            }),
           ),
-          current.missing && current.missing.length && !current.ready
-            ? h('ul', { className: 'hyd-misslist' }, current.missing.map(function (item) { return h('li', { key: item }, item); })) : null,
-          h(DatasetAudit, { key: current.id, dataset: current, t: t }),
+          !current.ready && current.missing?.length ? h('div', { className: 'hyd-audit-notice', role: 'status' },
+            h('strong', null, datasetStatus(current)), auditMissingList(current.missing, t),
+            actionsReady && DOWNLOADABLE[current.id] === true && current.path === childPath(rootPath, current.id) && !knownDownloads.has(current.id)
+              ? h('button', { type: 'button', className: 'hyd-btn hyd-mini',
+                onClick: function () { pickDownload(current.id); },
+              }, t('dataResumeDownload')) : null,
+          ) : null,
+          h(DatasetAudit, { key: current.id, dataset: current, t: t, actionsReady: actionsReady }),
         ) : null;
 
         return h(
@@ -4167,7 +4733,7 @@ function publicAliasOf(value) {
                   type: 'button',
                   className: 'hyd-btn',
                   onClick: function () {
-                    setDialog('add');
+                    setDialog({ mode: 'add' });
                   },
                 },
                 '+ ' + t('actionAdd'),
@@ -4177,8 +4743,9 @@ function publicAliasOf(value) {
                 {
                   type: 'button',
                   className: 'hyd-btn primary',
+                  disabled: !actionsReady,
                   onClick: function () {
-                    setDialog('download');
+                    setDialog({ mode: 'download' });
                   },
                 },
                 t('actionDownload'),
@@ -4192,14 +4759,39 @@ function publicAliasOf(value) {
               'div',
               { className: 'hyd-databar' },
               h('span', { className: 'k' }, t('dataRoot')),
-              h('span', { className: 'hyd-mono' }, rootPath),
+              actionsReady ? h('button', { type: 'button', className: 'hyd-linkbtn hyd-mono', title: t('dataOpenFolder'),
+                onClick: function () { revealDirectory(null); },
+              }, rootPath) : h('span', { className: 'hyd-mono' }, rootPath),
               h('span', { className: 'sep' }, '·'),
               h('span', null, t('registered') + ' ', h('b', null, String(source.length)), ' ' + t('kpiDatasets')),
               h('span', { className: 'sep' }, '·'),
               h('span', null, t('diskUsage') + ' ', h('b', null, typeof rootBytes === 'number' ? formatBytesText(rootBytes) : t('notMeasured'))),
-              orphans,
+              orphanDirs.length ? h('span', { className: 'hyd-tag warn' }, orphanDirs.length + ' ' + t('orphanNote')) : null,
             ),
-            orphans ? h('div', { className: 'hyd-orphan' }, t('orphanHint')) : null,
+            snapshot && !actionsReady && hasFetch() ? h('p', { className: 'hyd-audit-notice', role: 'alert' },
+              t('dataActionsOutdated')) : null,
+            revealError ? h('p', { className: 'hyd-audit-notice', role: 'alert' }, revealError) : null,
+            orphanDirs.length ? h('section', { className: 'hyd-data-discovery' },
+              h('p', { className: 'hyd-note dim' }, t('orphanHint')),
+              h('ul', null, orphanDirs.map(function (name) {
+                return h('li', { key: name },
+                  h('span', { className: 'hyd-mono' }, name),
+                  h('button', { type: 'button', className: 'hyd-btn hyd-mini', onClick: function () {
+                    setDialog({ mode: 'add', dir: childPath(rootPath, name) });
+                  } }, t('orphanRegister')));
+              }))) : null,
+            removalResiduals.length ? h('section', { className: 'hyd-data-discovery' },
+              h('p', { className: 'hyd-audit-notice', role: 'alert' }, t('dataRemovalResiduals')),
+              h('p', { className: 'hyd-note dim' }, t('dataRemovalResidualsHint')),
+              h('ul', null, removalResiduals.map(function (name) {
+                return h('li', { key: name }, h('span', { className: 'hyd-mono' }, name));
+              }))) : null,
+            h(DatasetDownloadTasks, { t: t, jobs: downloadRows, command: downloads.command, failure: downloads.failure,
+              onPick: pickDownload, handoff: props.handoff,
+            }),
+            removalFeedback ? h('p', { className: removalFeedback.warning ? 'hyd-audit-notice' : 'hyd-note',
+              role: removalFeedback.warning ? 'alert' : 'status',
+            }, removalFeedback.text) : null,
             props.handoff && props.handoff.state
               ? h(
                   'div',
@@ -4226,14 +4818,29 @@ function publicAliasOf(value) {
               : rows.length === 0
                 ? h('div', { className: 'hyd-empty' }, t('emptyFiltered'))
                 : h('div', { className: 'hyd-pane hyd-data-pane' },
-                  h('div', { className: 'hyd-data-list' }, table, current ? h(DatasetMap, {
-                    key: current.id, dataset: current, name: displayNameOf(current), t: t, handoff: props.handoff,
-                  }) : null), detail),
+                  h('div', { className: 'hyd-data-list' }, table), detail),
           ),
+          removeTarget ? h(DatasetRemoveDialog, {
+            dataset: removeTarget, t: t, name: displayNameOf(removeTarget),
+            onClose: function () { setRemoveTarget(null); },
+            onRemoved: function (result) {
+              setRemoveTarget(null);
+              setExpandedMap(null);
+              setRemovalFeedback({
+                warning: Boolean(result.cleanupWarning),
+                text: result.cleanupWarning || t(result.dataUntouched ? 'dataRemoveDone' : 'dataRemoveSourceDone'),
+              });
+              if (typeof props.live?.refresh === 'function') void props.live.refresh();
+            },
+          }) : null,
           dialog
             ? h(DataDialog, {
                 t: t,
-                mode: dialog,
+                mode: dialog.mode,
+                dir: dialog.dir,
+                pending: dialog.pending,
+                picked: dialog.picked,
+                datasetsDir: rootPath,
                 handoff: props.handoff || null,
                 onRegistered: function () {
                   // 登记成功后立刻刷新台账，用户不用自己去点「更新」。
@@ -4243,17 +4850,8 @@ function publicAliasOf(value) {
                 onClose: function () {
                   setDialog(null);
                 },
-                onConfirm: function (kind, picked) {
-                  // 确认框的「确定」= 开一个会话，把这段提示词发出去，由 agent 执行。
-                  // 面板不自己下载、不自己登记：那样用户看不见过程，也没法中途停。
-                  if (!picked || !props.handoff) return;
-                  if (kind === 'download' && picked.picked) {
-                    props.handoff.start(String(picked.prompt || ''), picked.picked);
-                    return;
-                  }
-                  if (kind === 'add' && picked.dir) {
-                    props.handoff.start(String(picked.prompt || ''), idFromPath(picked.dir));
-                  }
+                onDownload: function (id) {
+                  return downloads.command(id, 'start', { confirm: true });
                 },
               })
             : null,
@@ -6402,7 +7000,7 @@ function publicAliasOf(value) {
         var external = !!base.modelRef;
         var dhf = !external && base.id === 'dhf';
         var datasets = props.datasets || [];
-        var readyDatasets = datasets.filter(function (item) { return item.ready !== false; });
+        var readyDatasets = datasets.filter(function (item) { return item.ready !== false || item.readinessUnverified; });
         var [dataset, setDataset] = React.useState(readyDatasets[0] ? readyDatasets[0].id : '');
         var [basins, setBasins] = React.useState(props.basins || []);
         var [pickedBasins, setPickedBasins] = React.useState(props.initialBasins || []);
@@ -7112,8 +7710,8 @@ function classLabel(t, value) {
         return body;
       }
 
-      function apiGet(path) {
-        return fetch(API_BASE + path, { headers: { accept: 'application/json' } }).then(readBody);
+      function apiGet(path, signal) {
+        return fetch(API_BASE + path, { headers: { accept: 'application/json' }, signal: signal }).then(readBody);
       }
 
       // 登记这类动作失败时要给用户看 code/hint，而不是一句 message ——
@@ -7141,6 +7739,14 @@ function classLabel(t, value) {
         }).then(function (response) { return readBody(response, invalidReply); });
       }
 
+      function apiDataPost(path, payload) {
+        var t = translator(readLocale());
+        return apiPost(path, payload, function (status) {
+          return status === '405' || status === '404' ? t('dataActionsOutdated')
+            : fillText(t('apiInvalidReply'), { status: status });
+        });
+      }
+
 
       // 名字不能叫 sizeText：模块里已有一个同名函数（公开数据集条目 → 体积文案），
       // 函数声明会被提升，重名会让那个函数整体失效。
@@ -7160,12 +7766,10 @@ function classLabel(t, value) {
       function adaptDataset(item) {
         var lastCheck = (item && item.lastCheck) || null;
         var checkedRange = lastCheck && lastCheck.timeRange ? lastCheck.timeRange : null;
-        var range = '—';
-        if (item && item.timeRange && item.timeRange.length === 2) {
-          range = String(item.timeRange[0]) + ' ~ ' + String(item.timeRange[1]);
-        } else if (checkedRange && checkedRange.start && checkedRange.end) {
-          // 公开数据集登记时不扫数据，登记表里没有时间范围；核查会实测一次，这里直接用。
-          range = String(checkedRange.start) + ' ~ ' + String(checkedRange.end);
+        var timeRange = Array.isArray(item?.timeRange) ? item.timeRange : null;
+        if (timeRange?.length !== 2 || periodDays(timeRange) <= 0) {
+          var legacyRange = checkedRange && [checkedRange.start, checkedRange.end];
+          timeRange = legacyRange && periodDays(legacyRange) > 0 ? legacyRange : null;
         }
         var step = '—';
         if (item && item.timeUnits && item.timeUnits.length > 0) {
@@ -7181,10 +7785,13 @@ function classLabel(t, value) {
           dataType: null,
           bytes: item && item.directoryBytes,
           path: String((item && item.path) || ''),
+          canDeleteSource: item?.canDeleteSource === true,
           basins: item && typeof item.basinCount === 'number' ? item.basinCount : null,
-          range: range,
+          range: timeRange ? timeRange.join(' ~ ') : '—',
+          timeRange: timeRange,
           step: step,
           ready: Boolean(item && item.ready === true),
+          readinessUnverified: item?.readinessUnverified === true,
           missing: item && item.hints && item.hints.length ? item.hints : [],
           variables: [],
           basinsSample: [],
@@ -7953,8 +8560,13 @@ function classLabel(t, value) {
         createFolder: createFolder,
         browseDirectory: browseDirectory,
         DirectoryBrowser: DirectoryBrowser,
+        DataTab: DataTab,
         DataDialog: DataDialog,
+        DatasetRemoveDialog: DatasetRemoveDialog,
+        DatasetDownloadTasks: DatasetDownloadTasks,
+        DatasetAudit: DatasetAudit,
         normalizeCheck: normalizeCheck,
+        basinAuditIssues: basinAuditIssues,
         anomalyLabelOf: anomalyLabelOf,
         anomalyBrief: anomalyBrief,
         CheckResult: CheckResult,

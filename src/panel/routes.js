@@ -390,9 +390,20 @@ export function registerPanelRoutes({ ctx, service, io }) {
     service.datasetAudits.map(q.get('dataset') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/dataset-audit`, resource: readRoute('audits', (q) =>
     service.datasetAudits.status(q.get('dataset') ?? '')) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/dataset-downloads`, resource: readRoute('downloads', () =>
+    service.datasetDownloads.list()) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/dataset-removal-options`, resource: readRoute('options', (q) =>
+    service.datasetRemovalOptions(q.get('dataset') ?? '')) })
   reg({ kind: 'exact', path: `${API_PREFIX}/dataset-audit-start`, handler: writeRoute('audit', (payload) =>
     service.datasetAudits.start(payload)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/dataset-audit-cancel`, handler: writeRoute('audits', (payload) =>
+    service.datasetAudits.cancel(payload?.dataset)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/register`, handler: writeRoute('registration', (payload) => service.registerDataset(payload)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/dataset-remove`, handler: writeRoute('removal', (payload) => service.removeDataset(payload)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/dataset-download`, handler: writeRoute('download', (payload) =>
+    service.datasetDownloads.command(payload)) })
+  reg({ kind: 'exact', path: `${API_PREFIX}/dataset-reveal`, handler: writeRoute('revealed', (payload) =>
+    service.revealDataset(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate`, handler: writeRoute('job', (payload) => service.startCalibration(payload)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/calibrate-cancel`, handler: writeRoute('result', (payload) => service.cancelCalibration(payload?.jobId)) })
   reg({ kind: 'exact', path: `${API_PREFIX}/evaluate`, handler: writeRoute('job', (payload) => service.startEvaluate(payload?.artifactId)) })

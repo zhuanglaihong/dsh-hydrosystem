@@ -105,6 +105,15 @@ export const Config = z.object({
    */
   calibrateTimeoutMs: z.natural().default(1_800_000),
 
+  /**
+   * 可用性核查「准备阶段」的超时（毫秒，默认 2 分钟）。
+   *
+   * 准备阶段指从启动到第一条逐流域进度之间的读取/初始化。大数据集（如 caravan）
+   * 或慢 reader 可能超过 45 秒才发首条进度，旧的 45 秒硬编码会把它们误判为失败。
+   * 这里放宽到 2 分钟并允许配置；整体核查仍受 installTimeoutMs 兜底。
+   */
+  surveyPreparationTimeoutMs: z.natural().default(120_000),
+
   /** 允许内联数组的最大样本数；超出时要求使用文件路径。 */
   maxInlineSamples: z.natural().default(4096),
   /**

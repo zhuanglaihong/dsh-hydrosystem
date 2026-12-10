@@ -55,6 +55,9 @@ function loadClient(options = {}) {
     localStorage,
     console: { warn: (...args) => warnings.push(args.join(' ')), log() {}, error() {} },
     TextDecoder,
+    AbortSignal,
+    setTimeout,
+    clearTimeout,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   };
   vm.createContext(sandbox);
@@ -64,7 +67,7 @@ function loadClient(options = {}) {
   const React = {
     createElement: (type, props, ...children) => ({ type, props, children }),
     useState: options.useState || ((initial) => [typeof initial === 'function' ? initial() : initial, () => {}]),
-    useEffect() {},
+    useEffect: options.useEffect || (() => {}),
   };
   const module = loaded.factory((name) => {
     assert.equal(name, 'react', '客户端只应 require("react")');
@@ -265,13 +268,9 @@ test('TC-17-09b 数据类型只留日常会用的 6 项，每项都有人话标�
 
 test('TC-17-10 数据页有两个数据入口：添加已有数据集 / 下载公开数据集', () => {
   const { module } = loadClient();
-  const { zh } = module.__test.strings;
-  assert.equal(zh.actionAdd, '添加已有数据集');
-  assert.equal(zh.actionDownload, '下载公开数据集');
-  assert.ok(SOURCE.includes("className: 'hyd-actions'"), '按钮组必须在筛选条右侧');
-  assert.ok(SOURCE.includes("setDialog('add')"));
-  assert.ok(SOURCE.includes("setDialog('download')"));
-  assert.ok(module.__test.css().includes('.hyd-btn{'));
+  const tree = module.__test.DataTab({ t: module.__test.t });
+  const actions = collect(tree).find((node) => node.props.className === 'hyd-actions');
+  assert.match(textOf(actions), /添加已有数据集.*下载公开数据集/);
 });
 
 test('TC-17-11 对话框：登记表单与下载候选都按真实动作说清楚', () => {
@@ -352,7 +351,7 @@ test('TC-17-14 下载列表：23 个能下、4 个只给发布页，名字是发
   }
 })
 
-test('TC-17-16 待执行确认框：一句话说明 + 目标目录 + 提示词框 + 确定/取消', () => {
+test('TC-17-16 下载确认框：一句话说明 + 体积/目标目录 + 下载/取消', () => {
   const { module } = loadClient();
   const { zh, en } = module.__test.strings;
   // 一行说清「谁执行、做什么、结果如何」——不再让用户自己把话转给 agent。
@@ -361,20 +360,27 @@ test('TC-17-16 待执行确认框：一句话说明 + 目标目录 + 提示词�
   assert.ok(zh.pendingDownloadLead.includes('自动登记'));
   assert.ok(zh.pendingAddLead.includes('数据台账'));
   // 目录必须带数据集名字（`~/.dsh/hydrosystem/dataset/<id>`），不能只是个根目录。
-  assert.ok(SOURCE.includes("var DATA_HOME_LABEL = '~/.dsh/hydrosystem/dataset'"));
-  assert.ok(SOURCE.includes("DATA_HOME_LABEL + '/' + String(picked"));
-  // 提示词框 + 最后一行「是否现在开始下载？」+ 两个按钮（确定是主按钮）。
-  assert.ok(SOURCE.includes("className: 'hyd-prompt'"));
-  assert.ok(SOURCE.includes("className: 'hyd-confirm'"));
-  assert.ok(SOURCE.includes("pending === 'add' ? t('confirmRegister') : t('confirmDownload')"));
-  const confirmIdx = SOURCE.indexOf("className: 'hyd-confirm'");
-  const seg = SOURCE.slice(confirmIdx, confirmIdx + 700);
+  const api = module.__test;
+  const dialog = api.DataDialog({ t: api.t, pending: 'download', picked: 'camels_ch', datasetsDir: '/test/datasets' });
+  // 确认框现在有两行 .hyd-target：先「预计下载体积」，后「目标目录」。目录在带 code 的那行。
+  const targets = collect(dialog).filter((node) => node.props.className === 'hyd-target');
+  assert.ok(targets.length >= 2, '确认框要同时给出体积与目标目录两行');
+  const target = targets.find((node) => /\/test\/datasets\/camels_ch/.test(textOf(node)));
+  assert.ok(target, '目标目录行要带数据集名字');
+  assert.match(textOf(target), /\/test\/datasets\/camels_ch/);
+  // 下载改由面板内确定性执行：确认框给一句话说明（后台下载 + 完成登记 + 可暂停续传），
+  // 不再放「把提示词转发给 agent」的提示词框。
+  assert.ok(SOURCE.includes("t('downloadConfirmation')"));
+  assert.ok(zh.downloadConfirmation.includes('后台'));
+  assert.ok(zh.downloadConfirmation.includes('暂停'));
+  assert.ok(en.downloadConfirmation.toLowerCase().includes('background'));
+  // 按钮区：取消是次要按钮，下载是主按钮。
+  const footIdx = SOURCE.indexOf("t('btnDownload')");
+  const seg = SOURCE.slice(footIdx - 700, footIdx);
   assert.ok(seg.includes("className: 'hyd-btn ghost'"), '取消是次要按钮');
-  assert.ok(seg.includes("className: 'hyd-btn primary'"), '确定是主按钮');
-  assert.equal(zh.btnConfirm, '确定');
+  assert.ok(seg.includes("className: 'hyd-btn primary'"), '下载是主按钮');
+  assert.equal(zh.btnDownload, '下载');
   assert.equal(zh.btnCancel, '取消');
-  assert.equal(zh.confirmDownload, '是否现在开始下载？');
-  assert.ok(en.confirmDownload.toLowerCase().includes('download'));
   // 旧文案（让用户自己转发）必须消失。
   assert.equal(zh.pendingSay, undefined);
   assert.equal(en.pendingSay, undefined);
@@ -620,7 +626,7 @@ test('TC-17-18 真实通道：体积格式化与工具层同口径；无 fetch �
   assert.equal(app.formatBytesText(null), '—')
 })
 
-test('TC-17-19 点确定 = 开一个会话把提示词发出去（面板不自己跑长任务）', () => {
+test('TC-17-19 登记可交给会话；下载改由面板内确定性执行（不再把下载提示词丢给 agent）', () => {
   const app = loadClient().module.__test
 
   // 没有会话服务时明确失败，而不是假装已开始。
@@ -633,16 +639,19 @@ test('TC-17-19 点确定 = 开一个会话把提示词发出去（面板不自�
     sent.push(prompt)
     return { ok: true, mode: 'session' }
   })
-  const result = app.startAgentPrompt('请帮我下载公开数据集 camels_us')
+  const result = app.startAgentPrompt('请帮我登记这个目录')
   assert.equal(result.ok, true)
   assert.equal(result.mode, 'session')
-  assert.deepEqual(sent, ['请帮我下载公开数据集 camels_us'])
+  assert.deepEqual(sent, ['请帮我登记这个目录'])
 
-  // 确认框必须把提示词一并交出去；面板里不该再出现自己发起的下载请求。
+  // 下载确认按钮现在调 onDownload → downloads.command(id,'start',{confirm:true})，
+  // 由面板内确定性执行；不再把下载提示词交给会话，也不该有旧的 /download 请求。
   const source = SOURCE
-  assert.match(source, /props\.handoff\.start\(String\(picked\.prompt/)
-  assert.match(source, /prompt: code \}/)
+  assert.match(source, /props\.onDownload\(picked\)/)
+  assert.match(source, /downloads\.command\(id, 'start', \{ confirm: true \}\)/)
   assert.doesNotMatch(source, /apiPost\('\/download'/)
+  // 登记仍保留「让 agent 帮我登记」的会话通道（需要现场判断目录层级时才用）。
+  assert.match(source, /props\.handoff\.start\(prompt, id/)
 })
 
 test('TC-17-20 核查：确定性程序就地跑，不开会话', () => {
@@ -660,7 +669,9 @@ test('TC-17-20 核查：确定性程序就地跑，不开会话', () => {
   assert.equal('inspectPrompt' in zh, false, '核查提示词已删除')
 
   assert.equal(zh.dataRunUsability, '核查全部流域')
-  assert.match(SOURCE, /apiPost\('\/dataset-audit-start'/)
+  // 核查启动/取消走 apiDataPost：旧宿主 404/405 会映射成「完全退出 DSH」指引，而不是泛化报错。
+  assert.match(SOURCE, /apiDataPost\('\/dataset-audit-start'/)
+  assert.match(SOURCE, /apiDataPost\('\/dataset-audit-cancel'/)
   assert.match(SOURCE, /h\('progress',/)
   assert.match(zh.dataAuditProgress, /\{done\}\/\{total\}/)
   assert.match(SOURCE, /function CheckResult/)
@@ -698,6 +709,53 @@ test('TC-17-20 核查：确定性程序就地跑，不开会话', () => {
   assert.equal(stored.summary.basinsChecked, 3)
   assert.equal(stored.basins, null, 'lastCheck 没有逐流域明细')
   assert.equal(module.__test.normalizeCheck(null), null)
+})
+
+test('TC-17-20b 逐流域核查：缺测/负值给出具体日期样例', () => {
+  const { module } = loadClient()
+  const t = (key) => module.__test.strings.zh[key] ?? key
+  const issues = module.__test.basinAuditIssues({
+    status: 'review', unit: '1D',
+    missing: { precipitation: 1, potential_evapotranspiration: 0, streamflow: 0 },
+    negative: { precipitation: 0, potential_evapotranspiration: 0, streamflow: 1 },
+    missingSample: { precipitation: ['2001-02-15'] },
+    negativeSample: { streamflow: ['2001-05-20'] },
+  }, t)
+  const joined = issues.join(' | ')
+  assert.match(joined, /降水缺测 1 步/)
+  assert.match(joined, /2001-02-15/)
+  assert.match(joined, /径流有 1 个负值/)
+  assert.match(joined, /2001-05-20/)
+  // 没有样例日期时不硬塞「例如」。
+  const noSample = module.__test.basinAuditIssues({
+    status: 'review', unit: '1D',
+    missing: { precipitation: 3, potential_evapotranspiration: 0, streamflow: 0 },
+    negative: { precipitation: 0, potential_evapotranspiration: 0, streamflow: 0 },
+  }, t).join(' | ')
+  assert.match(noSample, /降水缺测 3 步/)
+  assert.equal(noSample.includes('例如'), false)
+})
+
+test('TC-17-20c 结构性缺测的可选变量单独说明，不按「缺测 N 步」误报', () => {
+  const { module } = loadClient()
+  const t = (key) => module.__test.strings.zh[key] ?? key
+  // CAMELS-CH 观测版无 PET 时序：optionalMissing 命中，PET 的 missing 计数虽为全量也不应渲染成缺测告警。
+  const issues = module.__test.basinAuditIssues({
+    status: 'review', unit: '1D',
+    missing: { precipitation: 0, potential_evapotranspiration: 400, streamflow: 0 },
+    negative: { precipitation: 0, potential_evapotranspiration: 0, streamflow: 0 },
+    optionalMissing: ['potential_evapotranspiration'],
+  }, t).join(' | ')
+  assert.match(issues, /潜在蒸散/)
+  assert.match(issues, /结构性缺失/)
+  assert.equal(issues.includes('缺测 400 步'), false)
+  // 没有 optionalMissing 时不出现该说明。
+  const plain = module.__test.basinAuditIssues({
+    status: 'ready', unit: '1D',
+    missing: { precipitation: 0, potential_evapotranspiration: 0, streamflow: 0 },
+    negative: { precipitation: 0, potential_evapotranspiration: 0, streamflow: 0 },
+  }, t).join(' | ')
+  assert.equal(plain.includes('结构性缺失'), false)
 })
 
 test('TC-17-21 新会话落在当前工作区、用标准模式', () => {
@@ -1156,8 +1214,106 @@ test('TC-17-30 核查区标题不换行、异常要说到「哪一列、什么�
   assert.match(SOURCE, /function anomalyLabelOf\(/);
   assert.match(SOURCE, /className: 'hyd-anoms'/);
   // 公开数据集登记表没有 timeRange/timeUnits：核查实测过一次就该填上。
-  assert.match(SOURCE, /checkedRange && checkedRange\.start && checkedRange\.end/);
-  assert.match(SOURCE, /lastCheck\.interval/);
+  const adapted = module.__test.adaptDataset({ lastCheck: {
+    timeRange: { start: '1980-01-01', end: '2014-12-31' }, interval: '1d',
+  } });
+  assert.deepEqual([...adapted.timeRange], ['1980-01-01', '2014-12-31']);
+  assert.equal(adapted.range, '1980-01-01 ~ 2014-12-31');
+  assert.equal(adapted.step, '1d');
+});
+
+test('数据根已发现的目录可直接登记，地图从对应数据行展开', () => {
+  const state = [];
+  let index = 0;
+  const { module } = loadClient({
+    // 「继续下载」按钮要新版宿主接口（dataActionsVersion>=1）且有 fetch 才渲染。
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, downloads: [] }) }),
+    useState(initial) {
+      const slot = index++;
+      if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+      return [state[slot], (next) => { state[slot] = next; }];
+    },
+  });
+  const api = module.__test;
+  const [first, second] = api.demo.datasets;
+  const render = () => {
+    index = 0;
+    return collect(api.DataTab({ t: api.t, datasets: [first, second], snapshot: {
+      paths: { datasetsDir: '/test/dataset' },
+      dataLayer: { orphanDirs: ['found'], downloadOnlyDirs: ['camels_ch'] },
+      dataActionsVersion: 1,
+    } }));
+  };
+  const nodes = render();
+  nodes.find((node) => node.type === 'button' && textOf(node).includes('登记此目录')).props.onClick();
+  const dialog = render().find((node) => node.type === api.DataDialog);
+  assert.equal(dialog.props.dir, '/test/dataset/found');
+  nodes.filter((node) => node.props.className?.includes('hyd-map-toggle'))[1].props.onClick({ stopPropagation() {} });
+  const body = render().find((node) => node.props.className === 'hyd-table').children.at(-1);
+  assert.equal(body.type, 'tbody');
+  const mapRow = collect(body).find((node) => node.props.className === 'hyd-data-map-row');
+  assert.equal(mapRow.children[0].children[0].props.dataset.id, second.id);
+
+  // 「继续下载」在 DatasetDownloadTasks 子组件里（collect 不展开函数组件），直接渲染它验证：
+  // 仅下载目录（legacy）给出「继续下载」，点了把 id 交给 onPick（DataTab 里即 pickDownload）。
+  const picked = [];
+  const tasks = collect(api.DatasetDownloadTasks({
+    t: api.t,
+    jobs: [{ id: 'camels_ch', path: '/test/dataset/camels_ch', status: 'legacy' }],
+    command: () => Promise.resolve({}), failure: null,
+    onPick: (id) => { picked.push(id); }, handoff: null,
+  }));
+  const resume = tasks.find((node) => node.type === 'button' && textOf(node).includes('继续下载'));
+  assert.ok(resume, '仅下载目录要给出「继续下载」入口');
+  resume.props.onClick();
+  assert.deepEqual(picked, ['camels_ch']);
+});
+
+test('可用性面板显示默认覆盖日期和每个流域的具体复核原因', () => {
+  let index = 0;
+  const { module } = loadClient({ useState(initial) {
+    const value = index++ === 0 ? { usability: { status: 'done', result: {
+      total: 1, counts: { review: 1 }, timeRange: ['2000-01-01', '2001-01-01'],
+      results: [{ id: 'B01', unit: '1D', status: 'review', steps: 367, usableSteps: 359,
+        missing: { streamflow: 7 }, outsideCoverage: { streamflow: 5 }, duplicate: 1 }],
+    } } } : initial;
+    return [value, () => {}];
+  } });
+  const api = module.__test;
+  const tree = api.DatasetAudit({ t: api.t, dataset: { id: 'test', timeRange: ['2000-01-01', '2001-01-01'] } });
+  assert.match(textOf(tree), /默认使用数据集时间覆盖.*2000-01-01.*2001-01-01/);
+  assert.match(textOf(tree), /B01.*径流缺测 7 步.*其中 5 步超出.*重复时间戳 1 处/);
+});
+
+test('删除弹窗对外部目录只提供移除登记', async () => {
+  // 目录归属现在由宿主 GET /dataset-removal-options 异步核实（有意收紧安全），
+  // 不再信客户端传来的 canDeleteSource。测试要让 effect 真的跑、fetch 真的回。
+  const renderWith = async (canDeleteSource) => {
+    const state = [];
+    let index = 0;
+    const { module } = loadClient({
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, options: { path: '/test/source', canDeleteSource } }) }),
+      useEffect(fn) { fn(); },
+      useState(initial) {
+        const slot = index++;
+        if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+        return [state[slot], (next) => { state[slot] = next; }];
+      },
+    });
+    const api = module.__test;
+    const render = () => {
+      index = 0;
+      return textOf(api.DatasetRemoveDialog({ t: api.t, name: 'CAMELS', dataset: { id: 'camels', path: '/test/source' } }));
+    };
+    render();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return render();
+  };
+  const external = await renderWith(false);
+  assert.match(external, /\/test\/source.*仅移除登记/);
+  assert.doesNotMatch(external, /删除源文件并移除登记/);
+  const managed = await renderWith(true);
+  assert.match(managed, /删除源文件并移除登记/);
 });
 
 test('TC-17-31 小按钮不许被表格样式拉满整行（`.hyd-mini` 曾重名）', () => {

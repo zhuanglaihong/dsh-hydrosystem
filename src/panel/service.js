@@ -23,6 +23,8 @@ import {
   readDatasetRecord,
 } from '../data/registry.js'
 import { PUBLIC_SOURCES } from '../data/public-sources.js'
+import { datasetTimeMetadata } from '../data/layouts.js'
+import { managedDatasetSource } from '../data/dataset-removal.js'
 import { handleCatalogAction } from '../packages/hydrodataset/tools/catalog.logic.js'
 import { handleDatasetAction } from '../packages/hydrodataset/tools/dataset.logic.js'
 import { handleInspect } from '../packages/hydroutils/tools/inspect.logic.js'
@@ -30,6 +32,7 @@ import { handleModelAction } from '../packages/hydromodel/tools/model.logic.js'
 import { handleCalibrate, handleEvaluate } from '../packages/hydromodel/tools/run.logic.js'
 import { createJobManager } from './jobs.js'
 import { createDatasetAudits } from './dataset-audits.js'
+import { createDatasetDownloads } from './dataset-downloads.js'
 import { installCalibrationExtras, probeCalibrationExtras } from '../env/calibration-extras.js'
 import { DEFAULT_WARMUP_DAYS, derivePeriods, estimateBudget, modelCatalog, validatePeriods } from './calibration-plan.js'
 
@@ -63,6 +66,7 @@ export function createPanelService(input) {
 
   const datasetDeps = { config, io }
   const datasetAudits = createDatasetAudits({ config, io, invoke })
+  const datasetDownloads = createDatasetDownloads({ config, io, invoke })
 
   // 率定任务管理器：后台跑 handleCalibrate（与工具同源），可取消、刷新不丢。
   // runDeps 来自率定内核，signal 透传到 invokePython → 子进程。
@@ -154,8 +158,10 @@ export function createPanelService(input) {
       return {
         ...item,
         directoryBytes: await safe(() => datasetAudits.sizeFor(record), null),
-        basinCount: typeof record.basinCount === 'number' ? record.basinCount : null,
-        timeRange: Array.isArray(record.timeRange) ? record.timeRange : null,
+        basinCount: item.basinCount ?? (typeof record.basinCount === 'number' ? record.basinCount : null),
+        canDeleteSource: records?.skippedCorrupt === 0 &&
+          (await managedDatasetSource({ config, io }, record, records.items)) !== null,
+        timeRange: datasetTimeMetadata({ ...record, layoutVerified: item.layoutVerified === true }).timeRange,
         updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : null,
         lastCheck: isPlainObject(record.lastCheck) ? record.lastCheck : null,
       }
@@ -170,6 +176,7 @@ export function createPanelService(input) {
 
     return {
       generatedAt: new Date(io.now()).toISOString(),
+      dataActionsVersion: 1,
       env: {
         ready: envStatus?.ready === true,
         python: envStatus?.env?.python ?? null,
@@ -185,12 +192,14 @@ export function createPanelService(input) {
         calibrateDir: config.calibrateDir,
       },
       dataLayer: dataLayer === null
-        ? { ready: false, registeredDatasets: datasets.length, datasetDirBytes: null, orphanDirs: [], hints: ['数据层核查不可用。'] }
+        ? { ready: false, registeredDatasets: datasets.length, datasetDirBytes: null, orphanDirs: [], removalResiduals: [], hints: ['数据层核查不可用。'] }
         : {
           ready: dataLayer.ready === true,
           registeredDatasets: dataLayer.registeredDatasets ?? datasets.length,
           datasetDirBytes: dataLayer.datasetDirBytes ?? null,
           orphanDirs: Array.isArray(dataLayer.orphanDirs) ? dataLayer.orphanDirs : [],
+          downloadOnlyDirs: Array.isArray(dataLayer.downloadOnlyDirs) ? dataLayer.downloadOnlyDirs : [],
+          removalResiduals: Array.isArray(dataLayer.removalResiduals) ? dataLayer.removalResiduals : [],
           hints: Array.isArray(dataLayer.hints) ? dataLayer.hints : [],
         },
       datasets,
@@ -207,6 +216,36 @@ export function createPanelService(input) {
   // 旧面板缓存仍可提交，但也统一启动全量核查。
   function checkDataset(params) {
     return datasetAudits.start({ dataset: params?.dataset, kind: 'check_usability', timeRange: params?.timeRange })
+  }
+
+  function removeDataset(params) {
+    const id = params?.dataset
+    if (typeof params?.path !== 'string') {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '请从数据列表选择要移除的数据集。')
+    }
+    if (jobManager?.list().some((job) => job.dataset === id && job.status === 'running')) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '该数据集有模型任务正在运行，请等待完成后再移除。')
+    }
+    return handleDatasetAction({
+      action: 'remove', id, expectedPath: params.path, deleteManagedFiles: params.deleteManagedFiles,
+      confirm: params.confirm,
+    }, datasetDeps)
+  }
+
+  async function datasetRemovalOptions(id) {
+    if (typeof id !== 'string' || !DATASET_ID_PATTERN.test(id)) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '请选择要删除的数据集。')
+    }
+    const records = await listDatasetRecords(io, config.registryDir)
+    const record = records.items.find((item) => item.id === id)
+    if (!record || typeof record.path !== 'string') {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '这条登记已变更，请刷新数据列表。')
+    }
+    return {
+      path: record.path,
+      canDeleteSource: records.skippedCorrupt === 0 &&
+        (await managedDatasetSource(datasetDeps, record, records.items)) !== null,
+    }
   }
 
   /**
@@ -441,9 +480,7 @@ export function createPanelService(input) {
     const found = await readDatasetRecord(io, config.registryDir, id)
     const record = found.ok === true ? found.record : null
 
-    // 登记表里的 timeRange 只有「自制/长序列」在登记时扫出来；公开数据集（camels_us /
-    // caravan 等）登记时不扫描（避免为了填一行元数据去摸 14 GiB），所以它是 null。
-    // 不能因此让「选模型 + 选数据集」走不下去：读一个流域出来取真实首尾日期。
+    // 缺少登记范围和已知发行范围时，再读取一个流域为率定向导提供默认时间窗。
     /** @type {{start: string, end: string}|null} */
     let timeRange = record && Array.isArray(record.timeRange) && record.timeRange.length === 2
       ? { start: String(record.timeRange[0]), end: String(record.timeRange[1]) }
@@ -664,7 +701,30 @@ export function createPanelService(input) {
    */
   async function revealArtifact(artifactId) {
     const detail = await artifactDetail(artifactId)
-    const dir = detail.dir
+    return openFolder(detail.dir)
+  }
+
+  async function revealDataset(params) {
+    const id = params?.dataset
+    let dir
+    if (params?.root === true) {
+      dir = config.datasetsDir
+    } else {
+      if (typeof id !== 'string' || !DATASET_ID_PATTERN.test(id)) {
+        throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '请选择已登记的数据集。')
+      }
+      const found = await readDatasetRecord(io, config.registryDir, id)
+      if (!found.ok) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '这条登记已变更，请刷新数据列表。')
+      dir = found.record.path
+    }
+    if (typeof dir !== 'string' || !isAbsolute(dir) ||
+        (await io.fs.stat(dir).catch(() => null))?.isDirectory !== true) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '数据目录不存在或不可访问。')
+    }
+    return openFolder(dir)
+  }
+
+  async function openFolder(dir) {
     const name = String(io?.platform ?? '')
     const command = name === 'darwin' ? 'open' : name === 'win32' ? 'explorer' : name === 'linux' ? 'xdg-open' : null
     if (command === null || name === '') {
@@ -692,8 +752,12 @@ export function createPanelService(input) {
   return {
     snapshot,
     datasetAudits,
+    datasetDownloads,
     checkDataset,
     registerDataset,
+    removeDataset,
+    datasetRemovalOptions,
+    revealDataset,
     revealArtifact,
     clearFinishedJobs,
     artifactFile,
@@ -713,6 +777,7 @@ export function createPanelService(input) {
     dispose() {
       disposed = true
       datasetAudits.dispose()
+      datasetDownloads.dispose()
       if (jobManager) jobManager.dispose()
     },
   }

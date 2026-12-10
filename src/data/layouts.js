@@ -59,6 +59,8 @@ export const PUBLIC_ROOT_DIRS = Object.freeze({
  *
  * @type {Readonly<Record<string, readonly (readonly string[])[]>>}
  */
+export const CAMELS_CH_LAYOUT = Object.freeze(['CAMELS_CH', 'camels_ch', 'camels_ch'])
+
 export const PUBLIC_SUFFIXES = Object.freeze({
   camels_us: Object.freeze([
     Object.freeze([
@@ -68,6 +70,7 @@ export const PUBLIC_SUFFIXES = Object.freeze({
       'usgs_streamflow',
     ]),
   ]),
+  camels_ch: Object.freeze([Object.freeze([...CAMELS_CH_LAYOUT, 'static_attributes', 'CAMELS_CH_glacier_attributes.csv'])]),
   caravan: Object.freeze([Object.freeze(['CARAVAN', 'Caravan', 'Caravan'])]),
   hysets: Object.freeze([Object.freeze(['HYSETS', 'HYSETS_watershed_properties.txt'])]),
   lamah_ce: Object.freeze([
@@ -106,4 +109,21 @@ export function suffixesFor(reader) {
  */
 export function canVerifyLayout(reader) {
   return suffixesFor(reader).length > 0
+}
+
+/**
+ * Published period and step of the US daily release identified by the CAMELS-US layout.
+ * @param {Record<string, unknown>} record
+ * @returns {{timeUnits: string[]|null, timeRange: [string, string]|null}}
+ */
+export function datasetTimeMetadata(record) {
+  const camelsUs = record.reader === 'camels_us' && record.layoutVerified === true
+  const range = record.timeRange
+  const units = Array.isArray(record.timeUnits) ? record.timeUnits.map(String) : []
+  return {
+    timeUnits: units.length ? units : camelsUs ? ['1D'] : null,
+    timeRange: Array.isArray(range) && range.length === 2 &&
+      typeof range[0] === 'string' && range[0] && typeof range[1] === 'string' && range[1]
+      ? [range[0], range[1]] : camelsUs ? ['1980-01-01', '2014-12-31'] : null,
+  }
 }

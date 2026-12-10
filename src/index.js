@@ -151,7 +151,7 @@ export function apply(ctx, config) {
     // 面板（侧栏 UI）：只读快照 + 确定性核查 + 率定任务，数据与工具**同一份来源**——
     // 环境看 `createEnvAdapter`、登记表看 `hydro_dataset list`、产物看产物库、核查看
     // `hydro_inspect` 同一份 handleInspect、率定看 `hydro_calibrate` 同一份 handleCalibrate。
-    // 下载/登记这类要决策、要可见过程的动作，用户点「确定」后由面板开一个新会话交给 agent。
+    // 下载和登记由面板调用数据工具，下载进度与后台任务状态由宿主维护。
     // 宿主没有 `webServer` 时只 warn，工具照常可用（面板退化为静态骨架）。
     const panelService = createPanelService({
       config: resolved,

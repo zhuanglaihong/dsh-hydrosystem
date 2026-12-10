@@ -47,17 +47,23 @@ class CommonPrefixTest(unittest.TestCase):
 
 
 class SafeMembersTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix='hydro-safe-members-')
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
     def test_rejects_absolute(self):
         with self.assertRaises(pd.DownloadError) as ctx:
-            pd._safe_members(['/etc/passwd'])
+            pd._safe_members(self.root, ['/etc/passwd'])
         self.assertEqual(ctx.exception.code, 'UPSTREAM_ERROR')
 
     def test_rejects_traversal(self):
         with self.assertRaises(pd.DownloadError):
-            pd._safe_members(['ok/a.csv', '../evil.csv'])
+            pd._safe_members(self.root, ['ok/a.csv', '../evil.csv'])
 
     def test_accepts_normal(self):
-        pd._safe_members(['ok/a.csv', 'ok/sub/b.csv'])
+        pd._safe_members(self.root, ['ok/a.csv', 'ok/sub/b.csv'])
 
 
 class ArchiveDetectionTest(unittest.TestCase):

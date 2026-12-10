@@ -1,0 +1,48 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "basin_id": "demo_west",
+        "name": "示例西部流域",
+        "area_km2": 182.6
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              110.12,
+              30.57
+            ],
+            [
+              110.18,
+              30.53
+            ],
+            [
+              110.26,
+              30.55
+            ],
+            [
+              110.31,
+              30.61
+            ],
+            [
+              110.26,
+              30.7
+            ],
+            [
+              110.17,
+              30.68
+            ],
+            [
+              110.12,
+              30.57
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

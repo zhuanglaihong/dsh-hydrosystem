@@ -52,6 +52,7 @@ const DEFAULT_HYDROUTILS_VERSION = '0.2.0'
 const DEFAULT_INSTALL_TIMEOUT_MS = 900_000
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 21_600_000
 const DEFAULT_CALIBRATE_TIMEOUT_MS = 1_800_000
+const DEFAULT_SURVEY_PREPARATION_TIMEOUT_MS = 120_000
 /**
  * 默认的内联数组样本上限。
  *
@@ -122,6 +123,7 @@ const DEFAULT_ENABLED_PACKAGES = /** @type {const} */ (['hydroutils', 'hydrodata
  * @property {number} installTimeoutMs - 单次环境安装超时（毫秒）。
  * @property {number} downloadTimeoutMs - 单次公开数据集下载超时（毫秒，默认 6 小时）。
  * @property {number} calibrateTimeoutMs - 单次率定超时上限（毫秒，默认 30 分钟；precise 档另给更宽上限）。
+ * @property {number} surveyPreparationTimeoutMs - 可用性核查准备阶段超时（毫秒，默认 2 分钟）。
  * @property {number} maxInlineSamples - 允许内联的最大样本数。
  * @property {number} maxInspectColumns - hydro_inspect 返回的最大列数（正整数）。
  * @property {number} maxSeriesCells - hydro_series 规模守卫上限（流域×步数×变量）。
@@ -233,6 +235,7 @@ export function normalizeConfig(raw, env = process.env) {
     installTimeoutMs: toCount(config.installTimeoutMs, DEFAULT_INSTALL_TIMEOUT_MS),
     downloadTimeoutMs: toCount(config.downloadTimeoutMs, DEFAULT_DOWNLOAD_TIMEOUT_MS),
     calibrateTimeoutMs: toCount(config.calibrateTimeoutMs, DEFAULT_CALIBRATE_TIMEOUT_MS),
+    surveyPreparationTimeoutMs: toCount(config.surveyPreparationTimeoutMs, DEFAULT_SURVEY_PREPARATION_TIMEOUT_MS),
     maxInlineSamples: toCount(config.maxInlineSamples, DEFAULT_MAX_INLINE_SAMPLES),
     maxInspectColumns: toPositiveCount(config.maxInspectColumns, DEFAULT_MAX_INSPECT_COLUMNS),
     maxSeriesCells: toPositiveCount(config.maxSeriesCells, DEFAULT_MAX_SERIES_CELLS),

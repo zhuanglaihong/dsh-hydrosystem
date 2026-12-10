@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { ERROR_CODES, HydroToolError } from '../bridge/errors.js'
 import { directoryBytes } from './doctor.js'
 import { DATASET_ID_PATTERN, readDatasetRecord } from './registry.js'
+import { inspectCamelsCh } from './camels-ch.js'
 
 export const SURVEY_ACTIONS = Object.freeze(['size', 'basin_map', 'check_integrity', 'check_usability'])
 const PYTHON_OPS = {
@@ -23,18 +24,25 @@ export async function surveyRecord(dataset, { config, io }) {
   return found.record
 }
 
-function readTimeRange(value) {
-  if (value === undefined || value === null) return null
+function validTimeRange(value) {
   function valid(day) {
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false
     const date = new Date(day + 'T00:00:00Z')
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day
   }
-  if (!Array.isArray(value) || value.length !== 2 || !value.every(valid) || value[0] > value[1] ||
-      value[0] < '1678-01-01' || value[1] > '2261-12-31') {
+  return Array.isArray(value) && value.length === 2 && value.every(valid) && value[0] <= value[1] &&
+    value[0] >= '1678-01-01' && value[1] <= '2261-12-31'
+}
+
+function auditTimeRange(value, record) {
+  if (value != null) {
+    if (validTimeRange(value)) return value
     throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '日期范围必须由两个有效且按顺序排列的 YYYY-MM-DD 组成。')
   }
-  return value
+  if (validTimeRange(record.timeRange)) return record.timeRange
+  const covered = record.lastCheck?.timeRange
+  const legacyRange = covered && [covered.start, covered.end]
+  return validTimeRange(legacyRange) ? legacyRange : null
 }
 
 export async function runDatasetSurvey(action, input, deps, options = {}) {
@@ -43,13 +51,24 @@ export async function runDatasetSurvey(action, input, deps, options = {}) {
   if (action === 'size') {
     return { bytes: await directoryBytes(deps.io, record.path, 0, true) }
   }
+  const timeRange = action === 'check_usability' ? auditTimeRange(input.timeRange, record) : null
+  let camelsCh = null
+  if (record.reader === 'camels_ch' && (action === 'check_integrity' || action === 'check_usability')) {
+    const scan = await inspectCamelsCh(deps.io, record.path)
+    if (action === 'check_integrity') return scan.integrity
+    if (scan.requiredMissing.length) {
+      return { status: 'blocked', reason: 'incomplete-release', timeRange, total: 0,
+        missing: scan.requiredMissing, missingCount: scan.requiredMissing.length }
+    }
+    camelsCh = { base: scan.base, ids: scan.ids }
+  }
   const op = PYTHON_OPS[action]
   if (!op || typeof deps.invoke !== 'function') {
     throw new HydroToolError(ERROR_CODES.ENV_NOT_READY, '当前 Python 环境无法执行数据集检查。')
   }
-  const timeRange = action === 'check_usability' ? readTimeRange(input.timeRange) : null
   const response = await deps.invoke('./python/dataset_ops.py', {
     op, reader: record.reader, uri: record.path, timeUnits: record.timeUnits, timeRange,
+    ...(camelsCh ? { camelsCh } : {}),
   }, { operation: action, ...options.python })
   return response.data
 }

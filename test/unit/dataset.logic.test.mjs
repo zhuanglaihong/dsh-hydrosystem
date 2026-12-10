@@ -326,7 +326,7 @@ describe('hydro_dataset.register_local：登记结果（TC-11-07…12）', () =>
     const result = await run(io, { action: 'register_local', id: 'camels_us' })
     assert.equal(result.registered.path, join(DATASETS_DIR, 'camels_us'))
     assert.equal(result.registered.kind, 'public')
-    assert.equal(result.registered.ready, true, '公开数据集目录有内容即算就绪（结构由上游决定）')
+    assert.equal(result.registered.ready, false, '有文件但未命中已知发行布局时不能报就绪')
 
     const ghostIo = createFakeIo({ dirs: [DATASETS_DIR, REGISTRY_DIR] })
     await assert.rejects(

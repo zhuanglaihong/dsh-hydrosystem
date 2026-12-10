@@ -239,6 +239,16 @@ function dataLayerSchema() {
             required: true,
             description: '数据目录里有目录但无登记表的数据集名（重装后可据此找回）。',
           },
+          downloadOnlyDirs: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '默认数据根下下载或部分解压尚未完成的目录。',
+          },
+          removalResiduals: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '删除数据集后未能清理的 .hydro-removal-* 暂存目录（登记已移除，原文件仍在，可手动删除）。',
+          },
           hints: {
             type: 'array',
             items: { type: 'string' },

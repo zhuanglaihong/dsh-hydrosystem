@@ -237,7 +237,7 @@ export async function probePublicRoot({ io, startPath, reader }) {
       return describe(resolve(startPath), 'as-given', true, matched, startPath, suffixes)
     }
     // 没有核对过的后缀时，靠"子目录名 == 数据集顶层目录名"退一步判断（未验证）。
-    if (rootDirs.includes(name)) {
+    if (!canVerifyLayout(reader) && rootDirs.includes(name)) {
       return {
         uri: resolve(startPath),
         how: 'as-given',

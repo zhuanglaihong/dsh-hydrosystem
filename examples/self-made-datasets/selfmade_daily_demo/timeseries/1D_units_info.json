@@ -1,0 +1,5 @@
+{
+  "precipitation": "mm/d",
+  "potential_evapotranspiration": "mm/d",
+  "streamflow": "mm/d"
+}
