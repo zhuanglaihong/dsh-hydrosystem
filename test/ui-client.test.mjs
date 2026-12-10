@@ -1537,6 +1537,62 @@ test('TC-17-40 产物 ID 可点击打开所在文件夹（宿主按 id 重算目
   assert.deepEqual(module.__test.strings.zh.artifactRevealHint.length > 0, true);
 });
 
+test('TC-17-54 复用已有结果的率定任务要说明「0 秒」是复用，不是没算', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  const base = {
+    id: 'cal-1', kind: 'calibrate', dataset: 'camels_us', model: 'xaj', basins: ['02202600'],
+    status: 'done', startedAt: '2026-12-10T10:00:00Z', endedAt: '2026-12-10T10:00:00Z', elapsedSeconds: 0,
+    settings: { modelName: 'xaj', preset: 'fast' }, progress: [],
+  };
+  const reused = collect(app.JobStrip({ t: app.t, jobs: [{ ...base, result: { reused: true } }], now: Date.parse('2026-12-10T10:01:00Z'), onCancel() {} }));
+  assert.ok(reused.some((node) => /这次复用了已有结果/.test(textOf(node))), '复用要写出来');
+  const fresh = collect(app.JobStrip({ t: app.t, jobs: [{ ...base, elapsedSeconds: 1001, result: { reused: false } }], now: Date.parse('2026-12-10T10:20:00Z'), onCancel() {} }));
+  assert.equal(fresh.some((node) => /这次复用了已有结果/.test(textOf(node))), false);
+});
+
+test('TC-17-53 评估起不来时界面要把原因说出来（并发满/环境没准备好都不能静默）', () => {
+  const { module } = loadClient();
+  const app = module.__test;
+  const artifactId = 'camels_us/b1/calibration/xaj-sce_ua-deadbeef';
+  const snapshot = {
+    artifacts: {
+      recent: [{ artifactId, class: 'calibration', dataset: 'camels_us', basins: ['b1'], createdAt: '2026-12-10T10:00:00Z' }],
+      byClass: { calibration: 1 },
+    },
+  };
+  const detail = {
+    artifactId,
+    meta: { artifactId, class: 'calibration', dataset: 'camels_us', basins: ['b1'], extra: { result: { model: 'xaj' } } },
+    files: [],
+  };
+  function render(evaluateError) {
+    return app.ArtifactsTab({
+      t: app.t,
+      snapshot,
+      jobs: [],
+      now: Date.parse('2026-12-10T10:05:00Z'),
+      onEvaluate() {},
+      onReveal() {},
+      evaluating: false,
+      detail,
+      evaluateError,
+    });
+  }
+  const message = '已有 2 个率定在跑（上限 2）。请等一个完成，或取消后再启动。';
+  const failed = collect(render({ artifactId, message }));
+  const notice = failed.find((node) => node.props && node.props.role === 'alert');
+  assert.ok(notice, '失败原因要渲染成 alert');
+  assert.match(textOf(notice), /已有 2 个率定在跑/);
+
+  // 换一个产物时不能把上一条的错误挂在新产物下面
+  const other = render({ artifactId: 'camels_us/b1/calibration/other', message });
+  assert.equal(collect(other).some((node) => node.props && node.props.role === 'alert'), false);
+  // 没有错误时不显示任何 alert
+  const clean = render(null);
+  assert.equal(collect(clean).some((node) => node.props && node.props.role === 'alert'), false);
+});
+
 test('模型接入在右栏打开，核对阶段只检查，确认阶段才执行并选中新版本', async () => {
   const states = [];
   let position = 0;

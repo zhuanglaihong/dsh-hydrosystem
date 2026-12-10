@@ -147,19 +147,41 @@ test('TC-20-05 并发有帽：到帽后拒绝新任务并说清楚（不偷偷�
   assert.equal(fourth.ok, true)
 })
 
-test('TC-20-06 刷新不丢 + 对账：磁盘上 running 的任务在重启后标 interrupted，绝不假装还在跑', async () => {
+test('TC-20-06 刷新不丢 + 对账：父进程换过（pid 不同）的任务标 interrupted，绝不假装还在跑', async () => {
   const io = fakeIo()
   const first = createJobManager({ io, jobsDir: JOBS_DIR, runCalibration: controllable().run })
   const started = await first.start(PAYLOAD)
   if (started.ok !== true) return
 
-  // 模拟宿主进程退出后重启：同一磁盘，新管理器
+  // 模拟宿主进程退出后重启：同一磁盘、记录里是旧进程的 pid。
+  const file = join(JOBS_DIR, started.job.id + '.json')
+  const record = JSON.parse(String(io.files.get(file)))
+  record.pid = Number(record.pid ?? 0) + 1
+  io.files.set(file, JSON.stringify(record))
+
   const second = createJobManager({ io, jobsDir: JOBS_DIR, runCalibration: controllable().run })
   await second.reconcile()
   const view = second.get(started.job.id)
   assert.equal(view?.status, 'interrupted', '失去父进程的任务必须如实标 interrupted')
   assert.match(String(view?.note), /无法接管/)
-  assert.match(String(io.files.get(join(JOBS_DIR, started.job.id + '.json'))), /interrupted/, '对账结果要写回磁盘')
+  assert.match(String(io.files.get(file)), /interrupted/, '对账结果要写回磁盘')
+})
+
+test('TC-20-10 同一进程里的第二个实例对账时，不碰正在跑的任务（真机 xaj 踩过：被误标 interrupted 而子进程还在算）', async () => {
+  const io = fakeIo()
+  const runner = controllable()
+  const first = createJobManager({ io, jobsDir: JOBS_DIR, runCalibration: runner.run })
+  const started = await first.start(PAYLOAD)
+  if (started.ok !== true) return
+  assert.equal(started.job.pid, process.pid, '任务要记住是哪个进程起的')
+
+  // 同一个进程里又建了一个管理器（面板重建 / 冒烟脚本 / 插件重载前的旧实例）
+  const second = createJobManager({ io, jobsDir: JOBS_DIR, runCalibration: controllable().run })
+  await second.reconcile()
+
+  assert.equal(first.get(started.job.id)?.status, 'running', '还在跑的任务不能被别人对账成中断')
+  const onDisk = JSON.parse(String(io.files.get(join(JOBS_DIR, started.job.id + '.json'))))
+  assert.equal(onDisk.status, 'running')
 })
 
 test('TC-20-07 对账容错：损坏的任务文件跳过，不影响其它任务', async () => {

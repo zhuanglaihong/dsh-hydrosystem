@@ -29,7 +29,7 @@ import { handleCatalogAction } from '../packages/hydrodataset/tools/catalog.logi
 import { handleDatasetAction } from '../packages/hydrodataset/tools/dataset.logic.js'
 import { handleInspect } from '../packages/hydroutils/tools/inspect.logic.js'
 import { handleModelAction } from '../packages/hydromodel/tools/model.logic.js'
-import { handleCalibrate, handleEvaluate } from '../packages/hydromodel/tools/run.logic.js'
+import { handleCalibrate, handleEvaluate, readParamRanges, readPreset } from '../packages/hydromodel/tools/run.logic.js'
 import { createJobManager } from './jobs.js'
 import { createDatasetAudits } from './dataset-audits.js'
 import { createDatasetDownloads } from './dataset-downloads.js'
@@ -566,6 +566,19 @@ export function createPanelService(input) {
     const check = validatePeriods(payload?.trainPeriod, payload?.testPeriod)
     if (check.ok !== true) throw new HydroToolError(ERROR_CODES.INVALID_INPUT, check.message)
     const basins = Array.isArray(payload?.basins) ? payload.basins : []
+    // 以下几条以前要等后台子进程起来才报，用户看到的是「任务已创建 → 失败」。
+    // 入口就拒掉，按钮点下去立刻有明确提示（界面已挡，但接口也得挡）。
+    if (!payload?.dataset || !payload?.model) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '率定需要数据集与模型。', {
+        details: { hint: '先选一个数据集，再选要率定的模型。' },
+      })
+    }
+    if (basins.length === 0) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '请至少选一个流域再开始率定。', {
+        details: { hint: '在流域列表里勾一个，或直接给 basinId。' },
+      })
+    }
+    readPreset(payload?.preset)
     let external = null
     if (payload?.modelRef !== undefined) {
       external = await hydromodel.externalModels.get(payload.modelRef)
@@ -578,7 +591,19 @@ export function createPanelService(input) {
     if (basins.length > 32) {
       throw new HydroToolError(ERROR_CODES.INVALID_INPUT, '一次最多率定 32 个流域，请分批。')
     }
-    const requestedRanges = isPlainObject(payload.paramRanges) ? payload.paramRanges : {}
+    const ranges = readParamRanges(payload?.paramRanges)
+    if (ranges !== null) {
+      const known = external
+        ? (external.parameters ?? []).map((item) => item.name)
+        : ((await modelParams(String(payload.model)))?.parameters ?? []).map((item) => item.name)
+      const unknown = Object.keys(ranges).filter((name) => !known.includes(name))
+      if (unknown.length > 0) {
+        throw new HydroToolError(ERROR_CODES.INVALID_INPUT, `${String(payload.model)} 没有这些参数：${unknown.join('、')}。`, {
+          details: { hint: `可用参数：${known.join(' / ')}。` },
+        })
+      }
+    }
+    const requestedRanges = ranges ?? {}
     const defaultRanges = Object.fromEntries((external?.parameters ?? []).map((item) => [item.name, [item.min, item.max]]))
     const result = await jobManager.start(payload, { settings: {
       modelName: external?.name ?? payload.model,
@@ -638,13 +663,22 @@ export function createPanelService(input) {
       dataset: typeof detail.meta?.dataset === 'string' ? detail.meta.dataset : undefined,
       basinId: basins[0],
       period: Array.isArray(result.testPeriod) && result.testPeriod.length === 2 ? result.testPeriod : undefined,
+      // 面板上训练期给 9 个指标，验证期只算 3 个，剩下 6 行就只能显示「—」。
+      // 同一套指标两边都有，用户才能对比（真机 xaj 反馈过这一屏）。
+      metrics: ['NSE', 'KGE', 'RMSE', 'Bias', 'ubRMSE', 'Corr', 'R2', 'FHV', 'FLV'],
       force: true,
       ...(typeof result.modelRef === 'string' ? { modelRef: result.modelRef } : {}),
     }
-    return jobManager.start(payload, { kind: 'evaluate', settings: {
+    const started = await jobManager.start(payload, { kind: 'evaluate', settings: {
       testPeriod: payload.period,
       parameters: result.bestParams,
     } })
+    // 与 startCalibration 同一个返回形状：失败要抛出去（否则并发满了点「验证期评估」
+    // 会拿到 200 却什么都不发生，界面上毫无提示）。
+    if (started.ok !== true) {
+      throw new HydroToolError(ERROR_CODES.INVALID_INPUT, started.message, { details: { code: started.code } })
+    }
+    return started.job
   }
 
   /**

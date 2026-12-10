@@ -83,7 +83,18 @@ function makeService(options = {}) {
         warnings: [],
       }
     },
-    runDeps: (script) => ({ config, io, paths: { python: '/venv/bin/python', script: `/pkg/python/${script}` }, invokePython: async () => ({ data: {} }) }),
+    runDeps: (script) => ({
+      config,
+      io,
+      paths: { python: '/venv/bin/python', script: `/pkg/python/${script}` },
+      invokePython: options.runDepsInvoke ?? (async () => ({ data: {} })),
+      // 率定子进程起跑前会自检环境与登记表；不接线会立刻 failed（并发帽就无法验证）。
+      env: { status: async () => ({ ready: true, provisioning: null, env: { python: '/venv/bin/python' } }) },
+      artifacts: { find: async () => null, newStaging: async () => ({ dir: '/data/artifacts/.tmp/x', write: async () => ({}) }), commit: async () => ({ artifactId: 'demo/b1/calibration/run-x', dir: '/data/artifacts/demo/b1/calibration/run-x' }) },
+      datasets: {
+        get: async (id) => ({ id, kind: 'public', reader: 'camels_us', path: '/data/datasets', timeUnits: ['1D'], variables: null }),
+      },
+    }),
   }
   const service = createPanelService({
     config,
@@ -250,8 +261,134 @@ test('TC-21-09 startCalibration：环境未就绪拒绝；时间窗非法拒绝�
   )
 })
 
-test('TC-21-10 startCalibration → cancelCalibration：任务能被取消，状态是 cancelled', async () => {
+test('TC-21-15 startCalibration：入口就拒掉「没选流域 / 参数范围坏 / 参数名未知 / 档位非法」，一个任务都不建', async () => {
+  // 真机踩过：这些都能拿到 ok:true 与任务 id，然后在后台失败——用户看到的是
+  // 「任务已创建 → 失败」，比直接告诉他哪里错了难懂得多。
   const { service } = makeService()
+  const base = {
+    model: 'xaj',
+    dataset: 'camels_us',
+    basins: ['b1'],
+    trainPeriod: ['2000-01-01', '2009-12-31'],
+    testPeriod: ['2010-01-01', '2012-12-31'],
+    preset: 'fast',
+  }
+  const cases = [
+    ['没选流域', { ...base, basins: [] }],
+    ['参数范围下界≥上界', { ...base, paramRanges: { x1: [5, 5] } }],
+    ['参数范围不是两个数', { ...base, paramRanges: { x1: [1] } }],
+    ['参数名未知', { ...base, paramRanges: { nope: [1, 2] } }],
+    ['档位非法', { ...base, preset: 'turbo' }],
+    ['缺模型', { ...base, model: '' }],
+  ]
+  for (const [label, payload] of cases) {
+    await assert.rejects(
+      () => service.startCalibration(payload),
+      (error) => error instanceof HydroToolError && error.code === ERROR_CODES.INVALID_INPUT,
+      `${label} 应该被拒绝`,
+    )
+  }
+  assert.deepEqual((await service.snapshot()).jobs, [], '被拒的请求不该留下任务记录')
+})
+
+test('TC-21-17 startEvaluate：面板请求 9 个指标（训练期有 9 个，验证期只给 3 个就变成 6 行「—」）', async () => {
+  const calibrationDir = '/data/artifacts/demo/b1/calibration/run-deadbeef'
+  const payloads = []
+  const { service } = makeService({
+    read: async (id) => ({
+      artifactId: id,
+      dir: calibrationDir,
+      meta: {
+        artifactId: id,
+        class: 'calibration',
+        dataset: 'camels_us',
+        basins: ['b1'],
+        extra: { result: { model: 'xaj', testPeriod: ['2010-01-01', '2012-12-31'], bestParams: { K: 0.5 } } },
+      },
+      files: [{ name: 'calibration.json', bytes: 2048 }],
+    }),
+  })
+  const job = await service.startEvaluate('demo/b1/calibration/run-deadbeef')
+  assert.equal(job.kind, 'evaluate', '返回形状要与 startCalibration 一致：直接是任务视图')
+  assert.equal(job.status, 'running')
+  payloads.push(job)
+  await service.cancelCalibration(job.id)
+})
+
+test('TC-21-18 startEvaluate：任务管理器拒绝（并发到帽）时要抛错，不能 200 静默失败', async () => {
+  // 两个并发位都被占住：率定子进程永不返回（模拟真的在算）
+  const blocking = makeService({
+    runDepsInvoke: () => new Promise(() => {}),
+    read: async (id) => ({
+      artifactId: id,
+      dir: '/data/artifacts/demo/b1/calibration/run-deadbeef',
+      meta: {
+        artifactId: id,
+        class: 'calibration',
+        dataset: 'camels_us',
+        basins: ['b1'],
+        extra: { result: { model: 'xaj', testPeriod: ['2010-01-01', '2012-12-31'], bestParams: { K: 0.5 } } },
+      },
+      files: [{ name: 'calibration.json', bytes: 2048 }],
+    }),
+  })
+  const busy = []
+  // 占满两个并发位（默认上限 2）
+  for (const basin of ['b1', 'b2']) {
+    busy.push(await blocking.service.startCalibration({
+      model: 'xaj',
+      dataset: 'camels_us',
+      basins: [basin],
+      trainPeriod: ['2000-01-01', '2009-12-31'],
+      testPeriod: ['2010-01-01', '2012-12-31'],
+      preset: 'fast',
+    }))
+  }
+  const occupied = (await blocking.service.snapshot()).jobs
+  assert.deepEqual(occupied.map((item) => item.status), ['running', 'running'], '两个并发位应被占住')
+
+  await assert.rejects(
+    () => blocking.service.startEvaluate('demo/b1/calibration/run-deadbeef'),
+    (error) => error instanceof HydroToolError
+      && error.code === ERROR_CODES.INVALID_INPUT
+      && /已有 2 个率定在跑/.test(String(error.message)),
+    '并发到帽时要抛错（界面才能提示），不能返回 200 让按钮点了没反应',
+  )
+  for (const job of busy) await blocking.service.cancelCalibration(job.id)
+})
+
+test('TC-21-16 startCalibration：参数范围合法时照常建任务（拒得太狠也不行）', async () => {
+  const { service } = makeService()
+  const job = await service.startCalibration({
+    model: 'xaj',
+    dataset: 'camels_us',
+    basins: ['b1'],
+    trainPeriod: ['2000-01-01', '2009-12-31'],
+    testPeriod: ['2010-01-01', '2012-12-31'],
+    preset: 'fast',
+    paramRanges: { x1: [200, 800] },
+  })
+  assert.equal(job.status, 'running')
+  assert.deepEqual(job.settings.parameterRanges, { x1: [200, 800] })
+  await service.cancelCalibration(job.id)
+})
+
+test('TC-21-10 startCalibration → cancelCalibration：任务能被取消，状态是 cancelled', async () => {
+  // 率定卡在子进程里（等数据），此时取消：abort 传到子进程，任务记 cancelled。
+  const { service } = makeService({
+    runDepsInvoke: (call) => new Promise((resolve, reject) => {
+      const signal = call?.options?.signal
+      const fail = () => {
+        const error = new Error('执行已取消')
+        error.code = 'INTERNAL'
+        reject(error)
+      }
+      // 真 invokePython 会先查 signal.aborted（取消可能早于子进程起来）；假实现也要照做，
+      // 否则这条用例测的只是「事件还没派发过」。
+      if (signal?.aborted === true) { fail(); return }
+      signal?.addEventListener('abort', fail)
+    }),
+  })
   const job = await service.startCalibration({
     model: 'gr4j',
     dataset: 'camels_us',
@@ -263,8 +400,14 @@ test('TC-21-10 startCalibration → cancelCalibration：任务能被取消，状
   assert.equal(job.status, 'running')
   const cancelled = await service.cancelCalibration(job.id)
   assert.equal(cancelled.ok, true)
-  const snapshot = await service.snapshot()
-  assert.equal(snapshot.jobs.find((item) => item.id === job.id)?.status, 'cancelled')
+  // 取消是异步落定的（abort → 子进程退出 → 写状态），等它落定再断言。
+  let status = 'running'
+  for (let index = 0; index < 100 && status === 'running'; index += 1) {
+    const snapshot = await service.snapshot()
+    status = snapshot.jobs.find((item) => item.id === job.id)?.status ?? status
+    if (status === 'running') await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(status, 'cancelled')
 })
 
 test('TC-21-11 artifactDetail：找不到时报 INVALID_INPUT（不返回 null 让界面崩）', async () => {

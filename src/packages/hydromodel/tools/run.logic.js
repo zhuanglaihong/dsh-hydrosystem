@@ -177,10 +177,12 @@ function positiveNumber(value, field) {
  * 所以这里只做形状校验，**合并交给 Python 侧**——它手里才有 `MODEL_PARAM_DICT`
  * 的权威参数名与默认范围，参数名写错时能给出「可用参数是哪些」。
  *
+ * 面板也要用它：入口处就把形状错的参数范围拒掉，而不是建了任务再在后台失败。
+ *
  * @param {unknown} raw 用户输入
  * @returns {Record<string, [number, number]> | null}
  */
-function readParamRanges(raw) {
+export function readParamRanges(raw) {
   if (raw === undefined || raw === null) return null
   if (!isPlainObject(raw)) {
     throw new HydroToolError(

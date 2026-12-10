@@ -6603,6 +6603,7 @@ function publicAliasOf(value) {
                     job.kind === 'evaluate' ? h('span', { className: 'hyd-tag' }, t('jobEvaluate')) : null,
                   ),
                   h('span', { className: 'line2' }, [job.dataset, running && phase ? jobPhaseText(t, phase.phase) : '',
+                    job.result && job.result.reused === true ? t('artifactReused') : '',
                     fillText(t('jobElapsed'), { s: String(Math.round(job.elapsedSeconds || 0)) })].filter(Boolean).join(' · ')),
                 ),
                 h('span', { 'aria-hidden': 'true' }, opened ? '⌃' : '⌄'),
@@ -7670,6 +7671,9 @@ function classLabel(t, value) {
                                       disabled: props.evaluating === true,
                                       onClick: function () { props.onEvaluate(artifactIdOf(current)); },
                                     }, props.evaluating === true ? t('jobRunning') : t('artifactEvaluate')),
+                                    props.evaluateError && props.evaluateError.artifactId === artifactIdOf(current)
+                                      ? h('p', { className: 'hyd-audit-notice', role: 'alert' }, props.evaluateError.message)
+                                      : null,
                                     h('div', { className: 'hyd-note dim' }, t('artifactEvaluateHint')),
                                   )
                                 : null,
@@ -8056,8 +8060,12 @@ function classLabel(t, value) {
           });
         };
         var [evaluatingId, setEvaluatingId] = React.useState(null);
+        // 评估起不来（并发满 / 产物不对 / 环境没准备好）必须在界面上说出来：
+        // 以前只打一行 console.warn，用户看到的只是按钮转一下就没了。
+        var [evaluateError, setEvaluateError] = React.useState(null);
         var startEvaluate = function (artifactId) {
           setEvaluatingId(artifactId);
+          setEvaluateError(null);
           return apiPost('/evaluate', { artifactId: artifactId })
             .then(function () {
               setEvaluatingId(null);
@@ -8065,7 +8073,7 @@ function classLabel(t, value) {
             })
             .catch(function (error) {
               setEvaluatingId(null);
-              console.warn('[hydrosystem] 评估没能启动：', error);
+              setEvaluateError({ artifactId: String(artifactId), message: errorText(error) });
             });
         };
         // 装率定依赖（hydromodel / numba / spotpy）：第一次点要几分钟，走后台任务，
@@ -8275,6 +8283,7 @@ function classLabel(t, value) {
                 onEvaluate: startEvaluate,
                 onReveal: revealArtifact,
                 evaluating: evaluatingId !== null,
+                evaluateError: evaluateError,
               })
             : null,
         );

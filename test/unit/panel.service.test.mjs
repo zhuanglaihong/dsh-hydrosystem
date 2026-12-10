@@ -228,11 +228,12 @@ test('TC-18-27 startEvaluate：只接受率定产物，从 meta 取参数起评�
   // 真起任务要 spawn Python，这里只验证「参数能从产物里恢复出来」：runDeps 是假的，
   // 所以任务会立刻失败——但 payload 已经落盘，可用 disk 内容断言。
   const startedJob = await service.startEvaluate('ok-artifact')
-  assert.equal(startedJob.ok, true)
-  assert.equal(startedJob.job.kind, 'evaluate')
-  assert.equal(startedJob.job.dataset, 'camels_us')
-  assert.equal(startedJob.job.model, 'gr4j')
-  started.push(startedJob.job)
+  // 返回形状与 startCalibration 一致：直接是任务视图（以前多包一层 {ok, job}，
+  // 路由再包一次就变成 job.job，并发到帽时的拒绝也会被吞成 200）。
+  assert.equal(startedJob.kind, 'evaluate')
+  assert.equal(startedJob.dataset, 'camels_us')
+  assert.equal(startedJob.model, 'gr4j')
+  started.push(startedJob)
   assert.equal(started.length, 1)
   service.dispose()
 })

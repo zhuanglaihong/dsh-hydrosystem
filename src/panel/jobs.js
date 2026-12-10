@@ -30,6 +30,7 @@ import { join } from 'node:path'
  * @property {string[]} basins
  * @property {string} preset
  * @property {'calibrate'|'evaluate'} kind
+ * @property {number|null} [pid] - 起这个任务的宿主进程号（reconcile 对账用）
  * @property {Record<string, any>} [settings]
  * @property {Array<Record<string, any>>} [progress]
  * @property {JobStatus} status
@@ -59,6 +60,8 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
   const cap = Number.isInteger(maxConcurrent) && maxConcurrent > 0 ? maxConcurrent : DEFAULT_MAX_CONCURRENT
   /** @type {Map<string, {view: JobView, controller: AbortController|null}>} */
   const jobs = new Map()
+  /** @type {number|null} */
+  const ownPid = typeof process === 'object' && Number.isInteger(process.pid) ? process.pid : null
   let disposed = false
   let counter = 0
 
@@ -129,6 +132,8 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
       preset: String(payload?.preset ?? 'fast'),
       status: 'running',
       kind,
+      // 谁在跑这个任务：reconcile 靠它区分「父进程没了」与「另一个实例正在跑」。
+      pid: ownPid,
       ...(options.settings ? { settings: options.settings } : {}),
       ...(basins.length > 0 ? { progress: basins.map((basinId) => ({ basinId, phase: 'waiting' })) } : {}),
       startedAt: new Date(clock()).toISOString(),
@@ -259,6 +264,10 @@ export function createJobManager({ io, jobsDir, runCalibration, logger, now, max
         const view = JSON.parse(text)
         if (!view || typeof view.id !== 'string') continue
         if (view.status === 'running') {
+          // 同一个宿主进程里可能有第二个服务实例（面板重建、冒烟脚本、插件重载前的旧实例）。
+          // 那种情况任务还在跑，不能标成「父进程已退出」——否则界面上会显示已中断，
+          // 而子进程还在算、最后又会把状态写回 done（真机踩过）。
+          if (view.pid === ownPid) continue
           view.status = 'interrupted'
           view.endedAt = view.endedAt || new Date(clock()).toISOString()
           view.note = '宿主进程曾退出，这个任务失去了父进程，无法接管。请重新启动一次率定。'
